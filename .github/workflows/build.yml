@@ -105,10 +105,22 @@ jobs:
           echo "cmake.dir=${CMAKE_DIR}" >> local.properties.tmp
           mv local.properties.tmp local.properties
 
+      - name: Cache NDK 31.0.16996043
+        uses: actions/cache@main
+        with:
+          path: ${{ env.ANDROID_HOME }}/ndk/31.0.16996043
+          key: mtermux-ndk-31.0.16996043-${{ runner.os }}
+
       - name: SDK Licenses & NDK/Build-Tools
         run: |
-          JAVA_HOME="${JAVA_HOME_25_X64:-$JAVA_HOME}" yes 2>/dev/null | ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null 2>&1 || true
-          JAVA_HOME="${JAVA_HOME_25_X64:-$JAVA_HOME}" ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager --install "build-tools;37.0.2" "ndk;31.0.16996043" > /dev/null 2>&1 || true
+          SDKM="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          JAVA_HOME="${JAVA_HOME_25_X64:-$JAVA_HOME}" yes 2>/dev/null | "$SDKM" --channel=1 --licenses >/dev/null 2>&1 || true
+          JAVA_HOME="${JAVA_HOME_25_X64:-$JAVA_HOME}" "$SDKM" --install "build-tools;37.0.2"
+          if [ ! -d "${ANDROID_HOME}/ndk/31.0.16996043" ]; then
+            JAVA_HOME="${JAVA_HOME_25_X64:-$JAVA_HOME}" "$SDKM" --channel=1 --install "ndk;31.0.16996043" ||             JAVA_HOME="${JAVA_HOME_25_X64:-$JAVA_HOME}" "$SDKM" --channel=3 --install "ndk;31.0.16996043"
+          fi
+          ls -la "${ANDROID_HOME}/ndk"
+          test -d "${ANDROID_HOME}/ndk/31.0.16996043"
 
       - name: Bootstrap
         run: |
