@@ -121,7 +121,7 @@ private const val COLOR_HANDLE_STEM = 0xFFC4C6CC.toInt()
 private const val COLOR_HANDLE_RING = 0xFF9EA0A8.toInt()
 private const val COLOR_HANDLE_FILL = 0xFFE8EAEF.toInt()
 
-private const val PREFS_NAME = "mtermux_prefs"
+internal const val PREFS_NAME = "mtermux_prefs"
 private const val KEY_EXTRA_KEYS_SPEC = "extra_keys_spec_v3"
 private const val MAX_EXTRA_KEYS_PER_ROW = 8
 private const val KEY_UI_THEME_INDEX = "ui_theme_index_v1"
@@ -140,7 +140,7 @@ private const val KEY_SFTP_LAST_SAVED_PATH = "sftp_last_saved_path_v1"
 private const val KEY_COPY_ON_SELECT = "copy_on_select_v1"
 private const val KEY_KEEP_SCREEN_ON = "keep_screen_on_v1"
 private const val KEY_AUTO_HIDE_EXTRA_KEYS = "auto_hide_extra_keys_v1"
-private const val KEY_APP_LANG = "app_lang_v1" // 0: Auto, 1: RU, 2: EN
+internal const val KEY_APP_LANG = "app_lang_v1" // 0: Auto, 1: RU, 2: EN
 internal const val ACTION_EXIT_APP = "com.mtermux.ACTION_EXIT_APP"
 private const val COLOR_PASTEL_RED = 0xFFF28B82.toInt()
 
@@ -6497,65 +6497,9 @@ class TermuxActivity : Activity() {
         return groupLayout
     }
 
-    // SSH Server Persistence (Android Keystore AES-256-GCM encryption for secrets) & C++26 Bridge
-    private fun getOrCreateSshKeystoreKey(): javax.crypto.SecretKey? {
-        return try {
-            val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            val alias = "mtermux_ssh_secrets_v1"
-            (ks.getKey(alias, null) as? javax.crypto.SecretKey) ?: run {
-                val kg = javax.crypto.KeyGenerator.getInstance(
-                    android.security.keystore.KeyProperties.KEY_ALGORITHM_AES,
-                    "AndroidKeyStore"
-                )
-                val spec = android.security.keystore.KeyGenParameterSpec.Builder(
-                    alias,
-                    android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or
-                        android.security.keystore.KeyProperties.PURPOSE_DECRYPT
-                )
-                    .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    .build()
-                kg.init(spec)
-                kg.generateKey()
-            }
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    private fun encryptSshSecret(plain: String): String {
-        if (plain.isEmpty() || plain.startsWith("encv1:")) return plain
-        return try {
-            val key = getOrCreateSshKeystoreKey() ?: return plain
-            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
-            val iv = cipher.iv
-            val ct = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
-            val combined = ByteArray(iv.size + ct.size)
-            System.arraycopy(iv, 0, combined, 0, iv.size)
-            System.arraycopy(ct, 0, combined, iv.size, ct.size)
-            "encv1:" + android.util.Base64.encodeToString(combined, android.util.Base64.NO_WRAP)
-        } catch (_: Throwable) {
-            plain
-        }
-    }
-
-    private fun decryptSshSecret(stored: String): String {
-        if (!stored.startsWith("encv1:")) return stored
-        return try {
-            val key = getOrCreateSshKeystoreKey() ?: return ""
-            val combined = android.util.Base64.decode(stored.removePrefix("encv1:"), android.util.Base64.NO_WRAP)
-            if (combined.size <= 12) return ""
-            val iv = combined.copyOfRange(0, 12)
-            val ct = combined.copyOfRange(12, combined.size)
-            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, iv))
-            String(cipher.doFinal(ct), Charsets.UTF_8)
-        } catch (_: Throwable) {
-            ""
-        }
-    }
+    // SSH Server Persistence (delegated to SshCryptoStore Android Keystore AES-256-GCM vault)
+    private fun encryptSshSecret(plain: String): String = SshCryptoStore.encryptSecret(plain)
+    private fun decryptSshSecret(stored: String): String = SshCryptoStore.decryptSecret(stored)
 
     private fun loadSshServers(): MutableList<SshServerProfile> {
         val rawV3 = prefs.getString("ssh_servers_v3", null)
@@ -18403,6 +18347,24 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 pasteFromClipboard()
                 return true
             }
+            if (TerminalShortcuts.handleKeyDown(keyCode, event, object : TerminalShortcuts.Host {
+                override fun onShortcutCopy() {
+                    val sel = nativeGetSelectedText()
+                    if (sel.isNotEmpty()) {
+                        copyToClipboard(sel, showToast = true)
+                        stopTextSelection()
+                    } else {
+                        showTranscriptCopyDialog()
+                    }
+                }
+                override fun onShortcutPaste() = pasteFromClipboard()
+                override fun onShortcutNewSession() = createSession(asRoot = false)
+                override fun onShortcutCloseSession() = closeCurrentSession()
+                override fun onShortcutAdjustFontScale(delta: Float) = setCustomFontScale(fontScale + delta)
+                override fun onShortcutResetFontScale() = setCustomFontScale(1.0f)
+            })) {
+                return true
+            }
             if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
                 if (event.repeatCount == 0) {
                     val mask = nativeDispatchCustomKey("CTRL")
@@ -18627,98 +18589,4 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             fileNameStr: String
         ): IntArray
     }
-}
-
-class KeepAliveService : Service() {
-
-    private fun buildMinimalNotification(): Notification {
-        val chId = "termux_session_channel"
-        val nm = getSystemService(NotificationManager::class.java)
-        nm?.createNotificationChannel(
-            NotificationChannel(chId, "MTermux", NotificationManager.IMPORTANCE_LOW).apply {
-                setShowBadge(false)
-                enableVibration(false)
-                setSound(null, null)
-            }
-        )
-
-        val openPi = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, TermuxActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        val exitIntent = Intent(this, KeepAliveService::class.java).apply {
-            action = ACTION_EXIT_APP
-        }
-        val exitPi = PendingIntent.getService(
-            this,
-            1,
-            exitIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        val lang = prefs.getInt(KEY_APP_LANG, 0)
-        val langCode = MTermuxI18n.resolveLangCode(lang)
-        val exitLabel = MTermuxI18n.translate(langCode, "Выход", "Exit", "Вихід")
-
-        val exitAction = Notification.Action.Builder(null, exitLabel, exitPi).build()
-
-        return Notification.Builder(this, chId)
-            .setContentTitle("MTermux")
-            .setSmallIcon(R.drawable.ic_stat_terminal)
-            .setContentIntent(openPi)
-            .setOngoing(true)
-            .addAction(exitAction)
-            .build()
-    }
-
-    override fun onCreate() {
-        super.onCreate()
-        try {
-            startForeground(1, buildMinimalNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } catch (_: Throwable) {
-        }
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-    }
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_EXIT_APP) {
-            try {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } catch (_: Throwable) {
-            }
-            try {
-                val nm = getSystemService(NotificationManager::class.java)
-                nm?.cancelAll()
-            } catch (_: Throwable) {
-            }
-            stopSelf()
-            TermuxActivity.activeInstance?.exitAppCompletely() ?: run {
-                try {
-                    TermuxActivity.nativeDestroyAll()
-                } catch (_: Throwable) {
-                }
-                kotlin.system.exitProcess(0)
-            }
-            return START_NOT_STICKY
-        }
-        try {
-            startForeground(1, buildMinimalNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } catch (_: Throwable) {
-            try {
-                val nm = getSystemService(NotificationManager::class.java)
-                nm?.notify(1, buildMinimalNotification())
-            } catch (_: Throwable) {
-            }
-        }
-        return START_STICKY
-    }
-
-    override fun onBind(intent: Intent?): IBinder? = null
 }

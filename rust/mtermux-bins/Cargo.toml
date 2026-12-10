@@ -1,0 +1,16 @@
+[package]
+name = "mtermux-bins"
+version = "7.2.0-beta1"
+edition = "2024"
+description = "Pure Rust CLI helper binaries for MTermux (mtermux-open, mtermux-clip)"
+
+[[bin]]
+name = "mtermux-open"
+path = "src/bin/mtermux_open.rs"
+
+[[bin]]
+name = "mtermux-clip"
+path = "src/bin/mtermux_clip.rs"
+
+[dependencies]
+mtermux-core-rs = { path = "../mtermux-core-rs" }

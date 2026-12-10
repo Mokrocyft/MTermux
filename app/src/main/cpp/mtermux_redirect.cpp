@@ -25,6 +25,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include "mtermux_rust.h"
 
 #include <algorithm>
 #include <atomic>
@@ -96,69 +97,16 @@ struct PathBuf {
             return;
         }
 
-        const char* hit = strstr(in, "com.termux");
-        if (!hit) return;
-
-        size_t inLen = strlen(in);
-        if (inLen + 64 >= sizeof(buf)) return;
-
-        size_t outIdx = 0;
-        for (size_t i = 0; i < inLen && outIdx + 24 < sizeof(buf);) {
-            if (i + TOKEN_16_LEN <= inLen && memcmp(in + i, OLD_FILES_16, TOKEN_16_LEN) == 0) {
-                memcpy(buf + outIdx, NEW_FILES_16, TOKEN_16_LEN);
-                outIdx += TOKEN_16_LEN;
-                i += TOKEN_16_LEN;
-            } else if (i + TOKEN_16_LEN <= inLen && memcmp(in + i, OLD_CACHE_16, TOKEN_16_LEN) == 0) {
-                memcpy(buf + outIdx, NEW_CACHE_16, TOKEN_16_LEN);
-                outIdx += TOKEN_16_LEN;
-                i += TOKEN_16_LEN;
-            } else if (i + 10 <= inLen && memcmp(in + i, "com.termux", 10) == 0 &&
-                       (in[i + 10] == '\0' || in[i + 10] == '/')) {
-                // Rewrites "./data/data/com.termux" or "/data/data/com.termux/" -> ".../com.mtermux..."
-                memcpy(buf + outIdx, "com.mtermux", 11);
-                outIdx += 11;
-                i += 10;
-            } else {
-                buf[outIdx++] = in[i++];
-            }
+        if (mtermux_rs_rewrite_termux_path(in, buf, sizeof(buf))) {
+            ptr = buf;
         }
-        buf[outIdx] = '\0';
-        ptr = buf;
     }
 };
 
 // Returns true if path refers to a container prefix directory (/, /data, /data/data, /data/data/com.mtermux, etc.)
 // that dpkg inspects or touches when unpacking data.tar.xz
 static bool isContainerParentDir(const char* p) noexcept {
-    if (!p) return false;
-    while (p[0] == '.' && p[1] == '/') p += 2;
-    while (p[0] == '/') p++;
-    if (p[0] == '\0' || strcmp(p, ".") == 0) return true;
-
-    char norm[256];
-    size_t len = strlen(p);
-    if (len >= sizeof(norm)) return false;
-    memcpy(norm, p, len + 1);
-    while (len > 0 && norm[len - 1] == '/') {
-        norm[--len] = '\0';
-    }
-
-    return strcmp(norm, "data") == 0 ||
-           strcmp(norm, "data/data") == 0 ||
-           strcmp(norm, "data/user") == 0 ||
-           strcmp(norm, "data/user/0") == 0 ||
-           strcmp(norm, "data/data/com.mtermux") == 0 ||
-           strcmp(norm, "data/data/com.mtermux/file") == 0 ||
-           strcmp(norm, "data/data/com.mtermux/files") == 0 ||
-           strcmp(norm, "data/data/com.mtermux/cach") == 0 ||
-           strcmp(norm, "data/data/com.mtermux/cache") == 0 ||
-           strcmp(norm, "data/data/com.mtermux/file/usr") == 0 ||
-           strcmp(norm, "data/data/com.mtermux/files/usr") == 0 ||
-           strcmp(norm, "data/user/0/com.mtermux") == 0 ||
-           strcmp(norm, "data/user/0/com.mtermux/file") == 0 ||
-           strcmp(norm, "data/user/0/com.mtermux/files") == 0 ||
-           strcmp(norm, "data/user/0/com.mtermux/file/usr") == 0 ||
-           strcmp(norm, "data/user/0/com.mtermux/files/usr") == 0;
+    return mtermux_rs_is_container_parent_dir(p);
 }
 
 static void fillSyntheticDirStat(struct stat* st) noexcept {
@@ -172,20 +120,12 @@ static void fillSyntheticDirStat(struct stat* st) noexcept {
 }
 
 static bool replaceAll16(uint8_t* data, size_t size, const char* oldTok, const char* newTok) noexcept {
-    if (!data || size < TOKEN_16_LEN) return false;
-    bool changed = false;
-    uint8_t* cur = data;
-    size_t rem = size;
-    while (rem >= TOKEN_16_LEN) {
-        auto* hit = static_cast<uint8_t*>(memmem(cur, rem, oldTok, TOKEN_16_LEN));
-        if (!hit) break;
-        memcpy(hit, newTok, TOKEN_16_LEN);
-        changed = true;
-        size_t adv = static_cast<size_t>(hit - cur) + TOKEN_16_LEN;
-        cur += adv;
-        rem -= adv;
-    }
-    return changed;
+    return mtermux_rs_replace_all_16(
+        data,
+        size,
+        reinterpret_cast<const uint8_t*>(oldTok),
+        reinterpret_cast<const uint8_t*>(newTok)
+    );
 }
 
 static int rawOpenAt(int dirfd, const char* path, int flags, mode_t mode) noexcept {

@@ -48,6 +48,35 @@ jobs:
             25
           check-latest: true
 
+      - name: Cache Rust Cargo & Target
+        uses: actions/cache@main
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/registry
+            rust/target
+          key: mtermux-rust-v1-${{ runner.os }}-${{ hashFiles('rust/Cargo.toml', 'rust/**/Cargo.toml', 'rust/**/*.rs') }}
+          restore-keys: |
+            mtermux-rust-v1-${{ runner.os }}-
+
+      - name: Setup Rust Toolchain (stable + aarch64-linux-android)
+        run: |
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustup target add aarch64-linux-android
+          rustc --version
+          cargo --version
+
+      - name: Run Rust Unit Tests & Static Checks
+        run: |
+          RUSTFLAGS="-D warnings" cargo test --manifest-path rust/Cargo.toml --workspace -- --nocapture
+          python3 -m py_compile scripts/update_bootstrap.py
+
       - name: CCache
         uses: hendrikmuhs/ccache-action@main
         with:
@@ -72,9 +101,9 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
             app/.cxx
-          key: mtermux-gradle-cxx-v6-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml', 'app/src/main/cpp/CMakeLists.txt') }}
+          key: mtermux-gradle-cxx-v7-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml', 'app/src/main/cpp/CMakeLists.txt', 'rust/Cargo.toml', 'rust/**/Cargo.toml') }}
           restore-keys: |
-            mtermux-gradle-cxx-v6-${{ runner.os }}-
+            mtermux-gradle-cxx-v7-${{ runner.os }}-
 
       - name: Cache CMake 4.5.1
         id: cache-cmake
@@ -133,6 +162,25 @@ jobs:
           fi
           ls -la "${ANDROID_HOME}/ndk"
           test -d "${ANDROID_HOME}/ndk/31.0.16996043"
+
+      - name: Build Rust Native Core & CLI Binaries (aarch64-linux-android)
+        run: |
+          NDK_BIN="${ANDROID_HOME}/ndk/31.0.16996043/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          ANDROID_CLANG=$(find "$NDK_BIN" -maxdepth 1 -name 'aarch64-linux-android*-clang' | sort -V | tail -n 1)
+          echo "Using NDK Rust linker: ${ANDROID_CLANG}"
+          test -x "$ANDROID_CLANG"
+
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_CLANG"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="${NDK_BIN}/llvm-ar"
+          export RUSTFLAGS="-D warnings -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
+
+          cargo build --manifest-path rust/Cargo.toml --release --target aarch64-linux-android --workspace
+
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          cp -f rust/target/aarch64-linux-android/release/mtermux-open app/src/main/jniLibs/arm64-v8a/libmtermux-open.so
+          cp -f rust/target/aarch64-linux-android/release/mtermux-clip app/src/main/jniLibs/arm64-v8a/libmtermux-clip.so
+          chmod 755 app/src/main/jniLibs/arm64-v8a/libmtermux-open.so app/src/main/jniLibs/arm64-v8a/libmtermux-clip.so
+          ls -lh rust/target/aarch64-linux-android/release/libmtermux_core_rs.a app/src/main/jniLibs/arm64-v8a/
 
       - name: Bootstrap
         run: |
@@ -220,6 +268,7 @@ jobs:
           os_name = sh("grep PRETTY_NAME /etc/os-release | cut -d= -f2 | tr -d '\"'") or sh("uname -sr")
           kernel = sh("uname -r")
           java_ver = sh("java -version").splitlines()[0] if sh("java -version") else "Unknown"
+          rust_ver = sh("rustc --version")
           python_ver = sh("python3 --version")
           node_ver = sh("node -v")
           cmake_ver = sh("cmake --version").splitlines()[0] if sh("cmake --version") else "N/A"
@@ -269,7 +318,7 @@ jobs:
           now_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
           md = f"""# ✦ MTermux Release — Build & Dependency Telemetry
 
-          > **Material 3 Expressive Edition (`com.mtermux`)** • Built on `{now_utc}`
+          > **Material 3 Expressive Edition (`com.mtermux`, Hybrid Rust + C++26 Core)** • Built on `{now_utc}`
 
           ## 1. Выходные артефакты (Release Artifacts)
           | Файл | Размер | SHA-256 / Статус |
@@ -282,6 +331,7 @@ jobs:
           | Компонент | Версия / Конфигурация |
           | :--- | :--- |
           | **Образ ОС (CI Runner)** | `{os_name}` (Kernel `{kernel}`) |
+          | **Ядро Rust** | `{rust_ver}` (`edition 2024`, `aarch64-linux-android`, 16 KB page aligned, `cargo test` passed) |
           | **Стандарт C++ ядра** | `ISO C++26 (-std=c++26, -O3, ARMv8.2-A + Crypto + DotProd + FP16)` |
           | **Версия Kotlin** | `{versions.get('kotlin', '2.5.0')}` |
           | **Android Gradle Plugin (AGP)** | `{versions.get('agp', '9.6.0-alpha08')}` |

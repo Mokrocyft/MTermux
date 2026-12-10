@@ -29,6 +29,21 @@ set(COMMON_CXX_FLAGS
     -fvisibility=hidden -fdata-sections -ffunction-sections
 )
 
+# Locate pre-built Rust core staticlib (built by Cargo for aarch64-linux-android)
+if(NOT DEFINED MTERMUX_RUST_LIB OR MTERMUX_RUST_LIB STREQUAL "")
+    get_filename_component(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSOLUTE)
+    set(MTERMUX_RUST_LIB "${REPO_ROOT}/rust/target/aarch64-linux-android/release/libmtermux_core_rs.a")
+endif()
+
+if(NOT EXISTS "${MTERMUX_RUST_LIB}")
+    message(FATAL_ERROR "Missing Rust staticlib at ${MTERMUX_RUST_LIB}. Build it with Cargo for aarch64-linux-android first.")
+endif()
+
+add_library(mtermux-rust-core STATIC IMPORTED GLOBAL)
+set_target_properties(mtermux-rust-core PROPERTIES
+    IMPORTED_LOCATION "${MTERMUX_RUST_LIB}"
+)
+
 set_source_files_properties(termux-bootstrap-zip.S PROPERTIES
     OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/bootstrap-aarch64.zip"
 )
@@ -63,11 +78,14 @@ find_library(log-lib log)
 find_library(z-lib z)
 
 target_link_libraries(mtermux-core
+    mtermux-rust-core
     ${log-lib}
     ${z-lib}
+    dl
 )
 
 target_link_libraries(mtermux-redirect
+    mtermux-rust-core
     dl
 )
 
@@ -82,44 +100,8 @@ set(COMMON_LINK_FLAGS
 target_link_options(mtermux-core PRIVATE ${COMMON_LINK_FLAGS})
 target_link_options(mtermux-redirect PRIVATE ${COMMON_LINK_FLAGS})
 
-add_executable(mtermux-open
-    mtermux_open.cpp
-)
-
-add_executable(mtermux-clip
-    mtermux_clip.cpp
-)
-
-set_target_properties(mtermux-open PROPERTIES
-    OUTPUT_NAME "mtermux-open"
-    PREFIX "lib"
-    SUFFIX ".so"
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}"
-)
-
-set_target_properties(mtermux-clip PROPERTIES
-    OUTPUT_NAME "mtermux-clip"
-    PREFIX "lib"
-    SUFFIX ".so"
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}"
-)
-
-target_compile_options(mtermux-open PRIVATE
-    $<$<COMPILE_LANGUAGE:CXX>:${COMMON_CXX_FLAGS} -fPIE>
-)
-
-target_compile_options(mtermux-clip PRIVATE
-    $<$<COMPILE_LANGUAGE:CXX>:${COMMON_CXX_FLAGS} -fPIE>
-)
-
-if(HAS_ARMV8_2)
-    target_compile_options(mtermux-open PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-march=armv8.2-a+crypto+dotprod+fp16>)
-    target_compile_options(mtermux-clip PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-march=armv8.2-a+crypto+dotprod+fp16>)
-endif()
-
-target_link_options(mtermux-open PRIVATE ${COMMON_LINK_FLAGS} -pie)
-target_link_options(mtermux-clip PRIVATE ${COMMON_LINK_FLAGS} -pie)
-
+# Note: libmtermux-open.so and libmtermux-clip.so are now built in pure Rust
+# from rust/mtermux-bins and packaged via app/src/main/jniLibs/arm64-v8a/.
 add_executable(mtermux-exec
     mtermux_exec.cpp
 )

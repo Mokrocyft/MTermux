@@ -1,0 +1,97 @@
+package com.mtermux.app
+
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * Android Keystore AES-256-GCM vault for SSH profile secrets and shared input validators.
+ */
+object SshCryptoStore {
+    private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+    private const val KEY_ALIAS = "mtermux_ssh_secrets_v1"
+    private const val CIPHER_TRANSFORMATION = "AES/GCM/NoPadding"
+    private const val PREFIX_V1 = "encv1:"
+    private const val GCM_IV_LEN = 12
+    private const val GCM_TAG_BITS = 128
+
+    private val PKG_NAME_REGEX = Regex("^[a-z0-9][a-z0-9.+_-]{0,127}$")
+
+    private fun getOrCreateKey(): SecretKey? {
+        return try {
+            val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+            (ks.getKey(KEY_ALIAS, null) as? SecretKey) ?: run {
+                val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+                val spec = KeyGenParameterSpec.Builder(
+                    KEY_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+                )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build()
+                kg.init(spec)
+                kg.generateKey()
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun encryptSecret(plain: String): String {
+        if (plain.isEmpty() || plain.startsWith(PREFIX_V1)) return plain
+        return try {
+            val key = getOrCreateKey() ?: return plain
+            val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv
+            val ct = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+            val combined = ByteArray(iv.size + ct.size)
+            System.arraycopy(iv, 0, combined, 0, iv.size)
+            System.arraycopy(ct, 0, combined, iv.size, ct.size)
+            PREFIX_V1 + Base64.encodeToString(combined, Base64.NO_WRAP)
+        } catch (_: Throwable) {
+            plain
+        }
+    }
+
+    fun decryptSecret(stored: String): String {
+        if (!stored.startsWith(PREFIX_V1)) return stored
+        return try {
+            val key = getOrCreateKey() ?: return ""
+            val combined = Base64.decode(stored.removePrefix(PREFIX_V1), Base64.NO_WRAP)
+            if (combined.size <= GCM_IV_LEN) return ""
+            val iv = combined.copyOfRange(0, GCM_IV_LEN)
+            val ct = combined.copyOfRange(GCM_IV_LEN, combined.size)
+            val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+            String(cipher.doFinal(ct), Charsets.UTF_8)
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    fun isValidPackageName(name: String): Boolean = PKG_NAME_REGEX.matches(name)
+
+    fun isAllowedExternalUrl(url: String): Boolean {
+        val lower = url.trim().lowercase()
+        return lower.startsWith("https://") || lower.startsWith("http://")
+    }
+
+    fun sanitizeImportFileName(rawName: String?): String {
+        val base = (rawName ?: "")
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .replace("\u0000", "")
+            .trim()
+        if (base.isEmpty() || base == "." || base == ".." || base.contains("..")) {
+            return "imported_${System.currentTimeMillis()}"
+        }
+        return base
+    }
+}

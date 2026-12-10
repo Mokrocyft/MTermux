@@ -1,0 +1,11 @@
+[package]
+name = "mtermux-core-rs"
+version = "7.2.0-beta1"
+edition = "2024"
+description = "Memory-safe Rust core algorithms for MTermux (OKLCH, M3 Geometry, Syntax Lexer, MD5, dpkg, SSH, Redirect, Security)"
+
+[lib]
+name = "mtermux_core_rs"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]

@@ -5,6 +5,7 @@
 #endif
 
 #include <jni.h>
+#include "mtermux_rust.h"
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
@@ -765,93 +766,9 @@ static bool extractBootstrapInCpp26(const uint8_t* zipData, size_t zipSize) noex
     // Recompute MD5 hashes for Conffiles in STAGING_PATH/var/lib/dpkg/status after in-place patching
     {
         auto computeFileMd5Hex = [](const std::string& fpath) noexcept -> std::string {
-            int fd = open(fpath.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-            if (fd < 0) return {};
-            struct stat st{};
-            if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { close(fd); return {}; }
-
-            static constexpr uint32_t kS[64] = {
-                7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,
-                5, 9,14,20,5, 9,14,20,5, 9,14,20,5, 9,14,20,
-                4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,
-                6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21
-            };
-            static constexpr uint32_t kK[64] = {
-                0xd76aa478u,0xe8c7b756u,0x242070dbu,0xc1bdceeeu,0xf57c0fafu,0x4787c62au,0xa8304613u,0xfd469501u,
-                0x698098d8u,0x8b44f7afu,0xffff5bb1u,0x895cd7beu,0x6b901122u,0xfd987193u,0xa679438eu,0x49b40821u,
-                0xf61e2562u,0xc040b340u,0x265e5a51u,0xe9b6c7aau,0xd62f105du,0x02441453u,0xd8a1e681u,0xe7d3fbc8u,
-                0x21e1cde6u,0xc33707d6u,0xf4d50d87u,0x455a14edu,0xa9e3e905u,0xfcefa3f8u,0x676f02d9u,0x8d2a4c8au,
-                0xfffa3942u,0x8771f681u,0x6d9d6122u,0xfde5380cu,0xa4beea44u,0x4bdecfa9u,0xf6bb4b60u,0xbebfbc70u,
-                0x289b7ec6u,0xeaa127fau,0xd4ef3085u,0x04881d05u,0xd9d4d039u,0xe6db99e5u,0x1fa27cf8u,0xc4ac5665u,
-                0xf4292244u,0x432aff97u,0xab9423a7u,0xfc93a039u,0x655b59c3u,0x8f0ccc92u,0xffeff47du,0x85845dd1u,
-                0x6fa87e4fu,0xfe2ce6e0u,0xa3014314u,0x4e0811a1u,0xf7537e82u,0xbd3af235u,0x2ad7d2bbu,0xeb86d391u
-            };
-            uint32_t a0 = 0x67452301u, b0 = 0xefcdab89u, c0 = 0x98badcfeu, d0 = 0x10325476u;
-            uint64_t totalBits = 0;
-            uint8_t block[64];
-            size_t blockLen = 0;
-
-            auto processBlock = [&](const uint8_t* blk) noexcept {
-                uint32_t M[16];
-                for (int j = 0; j < 16; ++j) M[j] = readLe32(blk + j * 4);
-                uint32_t A = a0, B = b0, C = c0, D = d0;
-                for (int j = 0; j < 64; ++j) {
-                    uint32_t F = 0, g = 0;
-                    if (j < 16)      { F = (B & C) | ((~B) & D); g = static_cast<uint32_t>(j); }
-                    else if (j < 32) { F = (D & B) | ((~D) & C); g = static_cast<uint32_t>((5 * j + 1) & 15); }
-                    else if (j < 48) { F = B ^ C ^ D;            g = static_cast<uint32_t>((3 * j + 5) & 15); }
-                    else             { F = C ^ (B | (~D));       g = static_cast<uint32_t>((7 * j) & 15); }
-                    F = F + A + kK[j] + M[g];
-                    A = D;
-                    D = C;
-                    C = B;
-                    B = B + ((F << kS[j]) | (F >> (32u - kS[j])));
-                }
-                a0 += A; b0 += B; c0 += C; d0 += D;
-            };
-
-            uint8_t ioBuf[16384];
-            for (;;) {
-                ssize_t n = read(fd, ioBuf, sizeof(ioBuf));
-                if (n < 0) { if (errno == EINTR) continue; close(fd); return {}; }
-                if (n == 0) break;
-                totalBits += static_cast<uint64_t>(n) * 8u;
-                size_t off = 0;
-                while (off < static_cast<size_t>(n)) {
-                    size_t take = std::min(64u - blockLen, static_cast<size_t>(n) - off);
-                    memcpy(block + blockLen, ioBuf + off, take);
-                    blockLen += take;
-                    off += take;
-                    if (blockLen == 64) {
-                        processBlock(block);
-                        blockLen = 0;
-                    }
-                }
-            }
-            close(fd);
-
-            block[blockLen++] = 0x80u;
-            if (blockLen > 56) {
-                memset(block + blockLen, 0, 64 - blockLen);
-                processBlock(block);
-                blockLen = 0;
-            }
-            memset(block + blockLen, 0, 56 - blockLen);
-            for (int j = 0; j < 8; ++j) block[56 + j] = static_cast<uint8_t>((totalBits >> (j * 8)) & 0xFFu);
-            processBlock(block);
-
-            uint32_t digest[4] = {a0, b0, c0, d0};
-            static constexpr char kHex[] = "0123456789abcdef";
-            std::string hex;
-            hex.reserve(32);
-            for (int w = 0; w < 4; ++w) {
-                for (int b = 0; b < 4; ++b) {
-                    uint8_t v = static_cast<uint8_t>((digest[w] >> (b * 8)) & 0xFFu);
-                    hex.push_back(kHex[v >> 4]);
-                    hex.push_back(kHex[v & 0x0Fu]);
-                }
-            }
-            return hex;
+            char hex[33];
+            if (!mtermux_rs_md5_file_hex(fpath.c_str(), hex)) return {};
+            return std::string(hex, 32);
         };
 
         std::string statusFile = std::string(STAGING_PATH) + "/var/lib/dpkg/status";
@@ -4382,90 +4299,10 @@ Java_com_mtermux_app_TermuxActivity_nativeBuildSshCommand(
 JNIEXPORT jstring JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeParseSshCommand(
     JNIEnv* env, jclass /*clazz*/, jstring jRawCmd) {
-    std::string raw = trimCpp(jstringToStdString(env, jRawCmd));
-    std::vector<std::string> tokens;
-    std::string cur;
-    char quote = 0;
-    for (size_t i = 0; i < raw.size(); ++i) {
-        char c = raw[i];
-        if (quote) {
-            if (c == quote) quote = 0;
-            else cur.push_back(c);
-        } else if (c == '\'' || c == '"') {
-            quote = c;
-        } else if (isspace(static_cast<unsigned char>(c))) {
-            if (!cur.empty()) { tokens.push_back(cur); cur.clear(); }
-        } else {
-            cur.push_back(c);
-        }
-    }
-    if (!cur.empty()) tokens.push_back(cur);
-
-    std::string host;
-    std::string port = "22";
-    std::string user = "root";
-    std::string localFwds;
-    std::string remoteFwds;
-    std::string dynamicPort;
-    std::string jumpHost;
-    std::string keyPath;
-    bool tunnelOnlyN = false;
-    bool compression = false;
-    bool forwardAgent = false;
-    bool ipv4Only = false;
-    std::string customFlags;
-
-    for (size_t i = 0; i < tokens.size(); ++i) {
-        const std::string& t = tokens[i];
-        if (i == 0 && t == "ssh") continue;
-        if (t == "-p" && i + 1 < tokens.size()) {
-            port = tokens[++i];
-        } else if (t == "-l" && i + 1 < tokens.size()) {
-            user = tokens[++i];
-        } else if (t == "-L" && i + 1 < tokens.size()) {
-            if (!localFwds.empty()) localFwds += ", ";
-            localFwds += normalizeForwardSpecCpp(tokens[++i]);
-        } else if (t == "-R" && i + 1 < tokens.size()) {
-            if (!remoteFwds.empty()) remoteFwds += ", ";
-            remoteFwds += normalizeForwardSpecCpp(tokens[++i]);
-        } else if (t == "-D" && i + 1 < tokens.size()) {
-            dynamicPort = tokens[++i];
-        } else if (t == "-J" && i + 1 < tokens.size()) {
-            jumpHost = tokens[++i];
-        } else if (t == "-i" && i + 1 < tokens.size()) {
-            keyPath = tokens[++i];
-        } else if (t == "-N") {
-            tunnelOnlyN = true;
-        } else if (t == "-C") {
-            compression = true;
-        } else if (t == "-A") {
-            forwardAgent = true;
-        } else if (t == "-4") {
-            ipv4Only = true;
-        } else if (!t.empty() && t[0] != '-' && host.empty()) {
-            size_t atPos = t.find('@');
-            if (atPos != std::string::npos) {
-                user = t.substr(0, atPos);
-                host = t.substr(atPos + 1);
-            } else {
-                host = t;
-            }
-            size_t colonPos = host.find(':');
-            if (colonPos != std::string::npos && port == "22") {
-                port = host.substr(colonPos + 1);
-                host = host.substr(0, colonPos);
-            }
-        } else {
-            if (!customFlags.empty()) customFlags += " ";
-            customFlags += t;
-        }
-    }
-
-    std::string out = host + "\t" + port + "\t" + user + "\t" + localFwds + "\t" +
-                      remoteFwds + "\t" + dynamicPort + "\t" + jumpHost + "\t" +
-                      keyPath + "\t" + (tunnelOnlyN ? "1" : "0") + "\t" +
-                      (compression ? "1" : "0") + "\t" + (forwardAgent ? "1" : "0") + "\t" +
-                      (ipv4Only ? "1" : "0") + "\t" + customFlags;
+    std::string raw = jstringToStdString(env, jRawCmd);
+    char* parsed = mtermux_rs_parse_ssh_command(raw.c_str());
+    std::string out = parsed ? std::string(parsed) : std::string();
+    mtermux_rs_free_string(parsed);
     return toJStringSafe(env, out);
 }
 
@@ -5206,74 +5043,9 @@ Java_com_mtermux_app_TermuxActivity_nativeGetInstalledPackages(JNIEnv* env, jcla
     close(fd);
     content.resize(totalRead);
 
-    struct PkgEntry {
-        std::string name;
-        std::string version;
-        std::string sizeKb;
-        std::string desc;
-        bool isCore;
-    };
-    std::vector<PkgEntry> pkgs;
-
-    auto isBaseBootstrapPkg = [](const std::string& n) -> bool {
-        static const char* const kCoreNames[] = {
-            "apt", "attr", "bash", "bzip2", "ca-certificates", "command-not-found",
-            "coreutils", "curl", "dash", "debianutils", "dialog", "diffutils",
-            "dos2unix", "dpkg", "ed", "findutils", "gpgv", "grep", "gzip",
-            "inetutils", "less", "lsof", "nano", "ncurses", "ncurses-ui-libs",
-            "net-tools", "openssl", "patch", "pcre2", "procps", "psmisc",
-            "readline", "resolv-conf", "sed", "tar", "termux-am", "termux-am-socket",
-            "termux-core", "termux-exec", "termux-keyring", "termux-licenses",
-            "termux-tools", "unzip", "util-linux", "xxd", "xz-utils", "zlib"
-        };
-        if (n.rfind("lib", 0) == 0) return true;
-        for (const char* c : kCoreNames) {
-            if (n == c) return true;
-        }
-        return false;
-    };
-
-    size_t pos = 0;
-    while (pos < content.size()) {
-        size_t endBlock = content.find("\n\n", pos);
-        if (endBlock == std::string::npos) endBlock = content.size();
-        std::string_view block(content.data() + pos, endBlock - pos);
-
-        std::string pkg, ver, status, sizeKb = "0", desc, essential, priority;
-        size_t lpos = 0;
-        while (lpos < block.size()) {
-            size_t lend = block.find('\n', lpos);
-            if (lend == std::string_view::npos) lend = block.size();
-            std::string_view line = block.substr(lpos, lend - lpos);
-            if (line.rfind("Package: ", 0) == 0) pkg = std::string(line.substr(9));
-            else if (line.rfind("Version: ", 0) == 0) ver = std::string(line.substr(9));
-            else if (line.rfind("Status: ", 0) == 0) status = std::string(line.substr(8));
-            else if (line.rfind("Installed-Size: ", 0) == 0) sizeKb = std::string(line.substr(16));
-            else if (line.rfind("Description: ", 0) == 0) desc = std::string(line.substr(13));
-            else if (line.rfind("Essential: ", 0) == 0) essential = std::string(line.substr(11));
-            else if (line.rfind("Priority: ", 0) == 0) priority = std::string(line.substr(10));
-            lpos = lend + 1;
-        }
-        if (!pkg.empty() && status.find("installed") != std::string::npos) {
-            std::string cleanName = trimCpp(pkg);
-            std::string cleanEss = trimCpp(essential);
-            std::string cleanPrio = trimCpp(priority);
-            bool core = (cleanEss == "yes") || (cleanPrio == "required") || (cleanPrio == "important") || isBaseBootstrapPkg(cleanName);
-            pkgs.push_back(PkgEntry{cleanName, trimCpp(ver), trimCpp(sizeKb), trimCpp(desc), core});
-        }
-        pos = endBlock + 2;
-    }
-
-    std::sort(pkgs.begin(), pkgs.end(), [](const PkgEntry& a, const PkgEntry& b) {
-        if (a.isCore != b.isCore) return !a.isCore; // User-installed removable packages first!
-        return a.name < b.name;
-    });
-
-    std::string out;
-    out.reserve(pkgs.size() * 72);
-    for (const auto& p : pkgs) {
-        out += p.name + "\t" + p.version + "\t" + p.sizeKb + "\t" + p.desc + "\t" + (p.isCore ? "1" : "0") + "\n";
-    }
+    char* parsed = mtermux_rs_parse_dpkg_status(content.data(), content.size());
+    std::string out = parsed ? std::string(parsed) : std::string();
+    mtermux_rs_free_string(parsed);
     return toJStringSafe(env, out);
 }
 
@@ -5333,189 +5105,25 @@ Java_com_mtermux_app_TermuxActivity_nativeGetTranscriptText(JNIEnv* env, jclass 
 
 // ============================================================================
 // Material 3 Expressive ColorSpec 2026 Perceptual OKLCH Dynamic Scheme Engine
-// Supports styles: 0 = Tonal Spot, 1 = Neutral, 2 = Vibrant, 3 = Expressive
+// Delegated to memory-safe Rust core (`rust/mtermux-core-rs/src/oklch.rs`).
 // ============================================================================
-namespace {
-
-inline float srgbToLinear(float c) noexcept {
-    return (c <= 0.04045f) ? (c / 12.92f) : std::pow((c + 0.055f) / 1.055f, 2.4f);
-}
-
-inline float linearToSrgb(float c) noexcept {
-    c = std::clamp(c, 0.0f, 1.0f);
-    return (c <= 0.0031308f) ? (12.92f * c) : (1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f);
-}
-
-struct OklchColor {
-    float L;
-    float C;
-    float hDeg;
-};
-
-inline OklchColor argbToOklch(uint32_t argb) noexcept {
-    float r = srgbToLinear(static_cast<float>((argb >> 16) & 0xFF) / 255.0f);
-    float g = srgbToLinear(static_cast<float>((argb >> 8) & 0xFF) / 255.0f);
-    float b = srgbToLinear(static_cast<float>(argb & 0xFF) / 255.0f);
-
-    float l = 0.4122214708f * r + 0.5363325363f * g + 0.0514459929f * b;
-    float m = 0.2119034982f * r + 0.6806995451f * g + 0.1073969566f * b;
-    float s = 0.0883024619f * r + 0.2817188376f * g + 0.6299787005f * b;
-
-    float l_ = std::cbrt(l);
-    float m_ = std::cbrt(m);
-    float s_ = std::cbrt(s);
-
-    float L = 0.2104542553f * l_ + 0.7936177850f * m_ - 0.0040720468f * s_;
-    float A = 1.9779984951f * l_ - 2.4285922050f * m_ + 0.4505937099f * s_;
-    float B = 0.0259040371f * l_ + 0.7827717662f * m_ - 0.8086757660f * s_;
-
-    float C = std::hypot(A, B);
-    float h = std::atan2(B, A) * (180.0f / 3.14159265358979323846f);
-    if (h < 0.0f) h += 360.0f;
-    return {L, C, h};
-}
-
-inline jint oklchToArgb(float L, float C, float hDeg) noexcept {
-    L = std::clamp(L, 0.0f, 1.0f);
-    float hRad = hDeg * (3.14159265358979323846f / 180.0f);
-    float cosH = std::cos(hRad);
-    float sinH = std::sin(hRad);
-
-    // Binary search gamut clip on chroma so high-chroma Vibrant/Expressive tones never clip ugly
-    float curC = std::max(0.0f, C);
-    float rLin = 0.0f, gLin = 0.0f, bLin = 0.0f;
-    for (int iter = 0; iter < 6; ++iter) {
-        float a = curC * cosH;
-        float b = curC * sinH;
-
-        float l_ = L + 0.3963377774f * a + 0.2158037573f * b;
-        float m_ = L - 0.1055613458f * a - 0.0638541728f * b;
-        float s_ = L - 0.0894841775f * a - 1.2914855480f * b;
-
-        float l = l_ * l_ * l_;
-        float m = m_ * m_ * m_;
-        float s = s_ * s_ * s_;
-
-        rLin = +4.0767416621f * l - 3.3077115913f * m + 0.2309699292f * s;
-        gLin = -1.2684380046f * l + 2.6097574011f * m - 0.3413193965f * s;
-        bLin = -0.0041960863f * l - 0.7034186147f * m + 1.7076147010f * s;
-
-        if (rLin >= -0.001f && rLin <= 1.001f &&
-            gLin >= -0.001f && gLin <= 1.001f &&
-            bLin >= -0.001f && bLin <= 1.001f) {
-            break;
-        }
-        curC *= 0.82f;
-    }
-
-    uint32_t R = static_cast<uint32_t>( std::clamp(std::lround(linearToSrgb(rLin) * 255.0f), 0L, 255L) );
-    uint32_t G = static_cast<uint32_t>( std::clamp(std::lround(linearToSrgb(gLin) * 255.0f), 0L, 255L) );
-    uint32_t B = static_cast<uint32_t>( std::clamp(std::lround(linearToSrgb(bLin) * 255.0f), 0L, 255L) );
-    return static_cast<jint>(0xFF000000u | (R << 16) | (G << 8) | B);
-}
-
-inline float wrapHue(float h) noexcept {
-    float r = std::fmod(h, 360.0f);
-    return (r < 0.0f) ? (r + 360.0f) : r;
-}
-
-} // namespace
-
 JNIEXPORT jintArray JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeGenerateColorSpec2026Palette(
     JNIEnv* env, jclass /*clazz*/, jint seedArgb, jint styleIndex
 ) {
-    OklchColor seed = argbToOklch(static_cast<uint32_t>(seedArgb));
-    bool isMonochromeSeed = (seed.C < 0.015f);
-    float H = seed.hDeg;
-    float baseC = isMonochromeSeed ? 0.0f : std::clamp(seed.C, 0.06f, 0.20f);
-
-    float hPrimary = H;
-    float cPrimary = 0.125f;
-    float hSecondary = wrapHue(H + 14.0f);
-    float cSecondary = 0.055f;
-    float hTertiary = wrapHue(H + 56.0f);
-    float cTertiary = 0.095f;
-    float hNeutral = H;
-    float cNeutral = 0.015f;
-
-    switch (styleIndex) {
-        case 0: // Tonal Spot (ColorSpec 2026 default balanced Material 3 Expressive)
-            hPrimary = H;
-            cPrimary = std::clamp(baseC * 1.08f, 0.105f, 0.148f);
-            hSecondary = wrapHue(H + 15.0f);
-            cSecondary = cPrimary * 0.46f;
-            hTertiary = wrapHue(H + 58.0f);
-            cTertiary = cPrimary * 0.82f;
-            hNeutral = H;
-            cNeutral = 0.016f;
-            break;
-
-        case 1: // Neutral (ColorSpec 2026 Spritz / low-chroma refined neutral)
-            hPrimary = H;
-            cPrimary = 0.042f;
-            hSecondary = wrapHue(H + 8.0f);
-            cSecondary = 0.026f;
-            hTertiary = wrapHue(H + 32.0f);
-            cTertiary = 0.048f;
-            hNeutral = H;
-            cNeutral = 0.007f;
-            break;
-
-        case 2: // Vibrant (ColorSpec 2026 high-chroma dynamic energy)
-            hPrimary = H;
-            cPrimary = std::clamp(baseC * 1.45f, 0.155f, 0.215f);
-            hSecondary = wrapHue(H + 24.0f);
-            cSecondary = 0.092f;
-            hTertiary = wrapHue(H + 46.0f);
-            cTertiary = 0.138f;
-            hNeutral = wrapHue(H + 6.0f);
-            cNeutral = 0.025f;
-            break;
-
-        case 3: // Expressive (ColorSpec 2026 bold hue-shifted triad)
-        default:
-            hPrimary = wrapHue(H + 28.0f);
-            cPrimary = std::clamp(baseC * 1.32f, 0.142f, 0.195f);
-            hSecondary = wrapHue(H + 105.0f);
-            cSecondary = 0.082f;
-            hTertiary = wrapHue(H + 160.0f);
-            cTertiary = 0.135f;
-            hNeutral = wrapHue(H + 14.0f);
-            cNeutral = 0.021f;
-            break;
-    }
-
-    if (isMonochromeSeed) {
-        cPrimary = 0.0f;
-        cSecondary = 0.0f;
-        cTertiary = 0.0f;
-        cNeutral = 0.0f;
-    }
-
-    jint tokens[14];
-    tokens[0]  = oklchToArgb(0.79f, cPrimary, hPrimary);              // primary
-    tokens[1]  = oklchToArgb(0.22f, cPrimary * 0.55f, hPrimary);      // onPrimary
-    tokens[2]  = oklchToArgb(0.31f, cPrimary * 0.78f, hPrimary);      // primaryContainer
-    tokens[3]  = oklchToArgb(0.91f, cPrimary * 0.42f, hPrimary);      // onPrimaryContainer
-    tokens[4]  = oklchToArgb(0.77f, cSecondary, hSecondary);          // secondary
-    tokens[5]  = oklchToArgb(0.29f, cSecondary * 0.78f, hSecondary);  // secondaryContainer
-    tokens[6]  = oklchToArgb(0.81f, cTertiary, hTertiary);            // tertiary
-    tokens[7]  = oklchToArgb(0.32f, cTertiary * 0.78f, hTertiary);    // tertiaryContainer
-    tokens[8]  = oklchToArgb(0.135f, cNeutral, hNeutral);             // surface (Settings / Hub page bg)
-    tokens[9]  = oklchToArgb(0.185f, cNeutral * 1.15f, hNeutral);     // surfaceContainerLow (Segmented cards)
-    tokens[10] = oklchToArgb(0.215f, cNeutral * 1.25f, hNeutral);     // surfaceContainer (Floating bar)
-    tokens[11] = oklchToArgb(0.265f, cNeutral * 1.35f, hNeutral);     // surfaceContainerHigh (Dialogs / Track)
-    tokens[12] = oklchToArgb(0.325f, cNeutral * 1.45f, hNeutral);     // outlineVariant (Card borders)
-    tokens[13] = oklchToArgb(0.195f, cNeutral * 1.20f, hNeutral);     // previewSquare (ColorPreviewCanvas bg)
-
+    int32_t tokens[14];
+    mtermux_rs_generate_colorspec2026_palette(
+        static_cast<uint32_t>(seedArgb),
+        static_cast<int32_t>(styleIndex),
+        tokens
+    );
     jintArray result = env->NewIntArray(14);
     if (result) {
-        env->SetIntArrayRegion(result, 0, 14, tokens);
+        static_assert(sizeof(jint) == sizeof(int32_t));
+        env->SetIntArrayRegion(result, 0, 14, reinterpret_cast<const jint*>(tokens));
     }
     return result;
 }
-
 
 JNIEXPORT jstring JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeDiscoverCustomFonts(JNIEnv* env, jclass /*clazz*/) {
@@ -5586,204 +5194,9 @@ Java_com_mtermux_app_TermuxActivity_nativeSetMaxScrollback(JNIEnv* /*env*/, jcla
 
 
 // ============================================================================
-// C++26 Material 3 Expressive LoadingIndicator Polygon Morphing Engine
-// Implements exact Jetpack Compose Material 3 `LoadingIndicatorDefaults`:
-// - Determinate pull (0..1): Circle (rotated 18 deg) -> SoftBurst (10-pointed)
-// - Indeterminate cycle: SoftBurst -> Cookie9Sided -> Pentagon -> Pill -> Sunny -> Cookie4Sided -> Oval
+// Material 3 Expressive LoadingIndicator Polygon Morphing Engine
+// Delegated to memory-safe Rust core (`rust/mtermux-core-rs/src/geometry.rs`).
 // ============================================================================
-namespace {
-
-constexpr float kPi26 = 3.14159265358979323846f;
-constexpr int kM3PolygonVertices = 120;
-
-// Exact analytical solution of Material 3 Expressive LoadingIndicator's underdamped morph spring:
-// Spring(dampingRatio = 0.6f, stiffness = 200f) over MORPH_INTERVAL = 650ms (0.65s).
-[[nodiscard]] inline float m3LoadingMorphSpringCpp26(float uNormalized) noexcept {
-    float u = std::clamp(uNormalized, 0.0f, 1.0f);
-    // Hold shape briefly for first 12% of step so each distinct shape (10-star, 9-cookie, pentagon, etc.) is crisp!
-    if (u < 0.12f) return 0.0f;
-    float tSec = ((u - 0.12f) / 0.88f) * 0.65f;
-    float decay = std::exp(-8.4852814f * tSec);
-    float angle = 11.3137085f * tSec;
-    return 1.0f - decay * (std::cos(angle) + 0.75f * std::sin(angle));
-}
-
-// Per-shape 90-degree step rotation over 194ms using CubicBezier(0.24, 0.0, 0.68, 0.91)
-[[nodiscard]] inline float m3StepRotationProgressCpp26(float uNormalized) noexcept {
-    float u = std::clamp(uNormalized, 0.0f, 1.0f);
-    if (u < 0.12f) return 0.0f;
-    float tMs = ((u - 0.12f) / 0.88f) * 650.0f;
-    if (tMs >= 194.0f) return 1.0f;
-    float s = tMs / 194.0f;
-    float inv = 1.0f - s;
-    return 3.0f * inv * inv * s * 0.08f + 3.0f * inv * s * s * 0.91f + s * s * s;
-}
-
-// Independent 500ms scale bounce keyframes from Material 3 Expressive LoadingIndicator:
-// 1.0x at 0ms -> 0.985x at 75ms -> 1.10x at 175ms -> 0.975x at 400ms -> 1.0x at 500..650ms
-[[nodiscard]] inline float m3ScaleBounceKeyframesCpp26(float uNormalized) noexcept {
-    float tMs = std::clamp(uNormalized, 0.0f, 1.0f) * 650.0f;
-    auto smoothStep = [](float a, float b, float x) noexcept {
-        float f = std::clamp((x - a) / (b - a), 0.0f, 1.0f);
-        return f * f * (3.0f - 2.0f * f);
-    };
-    if (tMs < 75.0f) {
-        return 1.0f + (0.985f - 1.0f) * smoothStep(0.0f, 75.0f, tMs);
-    } else if (tMs < 175.0f) {
-        return 0.985f + (1.10f - 0.985f) * smoothStep(75.0f, 175.0f, tMs);
-    } else if (tMs < 400.0f) {
-        return 1.10f + (0.975f - 1.10f) * smoothStep(175.0f, 400.0f, tMs);
-    } else if (tMs < 500.0f) {
-        return 0.975f + (1.0f - 0.975f) * smoothStep(400.0f, 500.0f, tMs);
-    }
-    return 1.0f;
-}
-
-// Exact C++26 Tangent-Fillet RoundedPolygon radial sampler matching Jetpack Compose MaterialShapes
-static void buildTangentRoundedStarRadiiCpp26(
-    int nPeaks,
-    float rOut,
-    float rIn,
-    float roundOut,
-    float roundIn,
-    float rotOffset,
-    float outRadii[kM3PolygonVertices]
-) noexcept {
-    struct Pt { float x, y; };
-    struct ArcSeg { Pt t1, t2, c; float rc, a1, da; };
-
-    Pt verts[24];
-    float radii[24];
-    int m = (rIn < 0.0f) ? nPeaks : (nPeaks * 2);
-    if (rIn < 0.0f) {
-        for (int i = 0; i < nPeaks; ++i) {
-            float ang = rotOffset + static_cast<float>(i) * (2.0f * kPi26 / static_cast<float>(nPeaks));
-            verts[i] = {rOut * std::cos(ang), rOut * std::sin(ang)};
-            radii[i] = roundOut;
-        }
-    } else {
-        for (int i = 0; i < m; ++i) {
-            float ang = rotOffset + static_cast<float>(i) * (kPi26 / static_cast<float>(nPeaks));
-            float r = (i % 2 == 0) ? rOut : rIn;
-            verts[i] = {r * std::cos(ang), r * std::sin(ang)};
-            radii[i] = (i % 2 == 0) ? roundOut : roundIn;
-        }
-    }
-
-    ArcSeg arcs[24];
-    for (int i = 0; i < m; ++i) {
-        Pt pPrev = verts[(i - 1 + m) % m];
-        Pt pCurr = verts[i];
-        Pt pNext = verts[(i + 1) % m];
-
-        float v1x = pPrev.x - pCurr.x, v1y = pPrev.y - pCurr.y;
-        float v2x = pNext.x - pCurr.x, v2y = pNext.y - pCurr.y;
-        float l1 = std::hypot(v1x, v1y);
-        float l2 = std::hypot(v2x, v2y);
-        float u1x = v1x / l1, u1y = v1y / l1;
-        float u2x = v2x / l2, u2y = v2y / l2;
-
-        float dot = std::clamp(u1x * u2x + u1y * u2y, -0.99999f, 0.99999f);
-        float halfAng = 0.5f * std::acos(dot);
-        float tanHalf = std::tan(halfAng);
-        float sinHalf = std::sin(halfAng);
-
-        float maxD = 0.495f * std::min(l1, l2);
-        float rc = radii[i];
-        float d = (tanHalf > 1e-5f) ? (rc / tanHalf) : 0.0f;
-        if (d > maxD) {
-            d = maxD;
-            rc = d * tanHalf;
-        }
-
-        Pt t1{pCurr.x + u1x * d, pCurr.y + u1y * d};
-        Pt t2{pCurr.x + u2x * d, pCurr.y + u2y * d};
-
-        float bx = u1x + u2x, by = u1y + u2y;
-        float bl = std::hypot(bx, by);
-        bx /= bl; by /= bl;
-        float centerDist = (sinHalf > 1e-5f) ? (rc / sinHalf) : 0.0f;
-        Pt c{pCurr.x + bx * centerDist, pCurr.y + by * centerDist};
-
-        float a1 = std::atan2(t1.y - c.y, t1.x - c.x);
-        float a2 = std::atan2(t2.y - c.y, t2.x - c.x);
-        float da = std::fmod(a2 - a1 + 3.0f * kPi26, 2.0f * kPi26) - kPi26;
-        arcs[i] = {t1, t2, c, rc, a1, da};
-    }
-
-    std::vector<Pt> dense;
-    dense.reserve(static_cast<size_t>(m * 40));
-    for (int i = 0; i < m; ++i) {
-        const auto& a = arcs[i];
-        constexpr int kArcSteps = 24;
-        for (int s = 0; s <= kArcSteps; ++s) {
-            float ang = a.a1 + a.da * (static_cast<float>(s) / static_cast<float>(kArcSteps));
-            dense.push_back({a.c.x + a.rc * std::cos(ang), a.c.y + a.rc * std::sin(ang)});
-        }
-        Pt nextT1 = arcs[(i + 1) % m].t1;
-        constexpr int kLineSteps = 12;
-        for (int s = 1; s < kLineSteps; ++s) {
-            float u = static_cast<float>(s) / static_cast<float>(kLineSteps);
-            dense.push_back({a.t2.x + (nextT1.x - a.t2.x) * u, a.t2.y + (nextT1.y - a.t2.y) * u});
-        }
-    }
-
-    const size_t nd = dense.size();
-    for (int k = 0; k < kM3PolygonVertices; ++k) {
-        float theta = -0.5f * kPi26 + static_cast<float>(k) * (2.0f * kPi26 / static_cast<float>(kM3PolygonVertices));
-        float dx = std::cos(theta), dy = std::sin(theta);
-        float bestR = 0.80f;
-        for (size_t j = 0; j < nd; ++j) {
-            Pt p1 = dense[j];
-            Pt p2 = dense[(j + 1) % nd];
-            float sx = p2.x - p1.x, sy = p2.y - p1.y;
-            float det = -dx * sy + dy * sx;
-            if (std::abs(det) > 1e-7f) {
-                float tRay = (-p1.x * sy + p1.y * sx) / det;
-                float uSeg = (dx * p1.y - dy * p1.x) / det;
-                if (tRay > 0.0f && uSeg >= -1e-4f && uSeg <= 1.0001f) {
-                    bestR = tRay;
-                    break;
-                }
-            }
-        }
-        outRadii[k] = bestR;
-    }
-}
-
-static void buildOvalRadiiCpp26(float rx, float ry, float tiltRad, float outRadii[kM3PolygonVertices]) noexcept {
-    float ct = std::cos(tiltRad), st = std::sin(tiltRad);
-    for (int k = 0; k < kM3PolygonVertices; ++k) {
-        float theta = -0.5f * kPi26 + static_cast<float>(k) * (2.0f * kPi26 / static_cast<float>(kM3PolygonVertices));
-        float dx = std::cos(theta), dy = std::sin(theta);
-        float lx = dx * ct + dy * st;
-        float ly = -dx * st + dy * ct;
-        float denom = std::hypot(lx / rx, ly / ry);
-        outRadii[k] = (denom > 1e-5f) ? (1.0f / denom) : rx;
-    }
-}
-
-static float gM3ShapeRadiiTable[6][kM3PolygonVertices];
-static pthread_once_t gM3ShapeTableOnce = PTHREAD_ONCE_INIT;
-
-static void initM3ShapeTableCpp26() noexcept {
-    // Exact 6 shapes from video #2 & user screenshots (image_89a9a8.png .. image_89a967.png):
-    // 0: SoftBurst (10-pointed star, image_89a9a8.png)
-    buildTangentRoundedStarRadiiCpp26(10, 0.96f, 0.65f, 0.105f, 0.115f, -0.5f * kPi26, gM3ShapeRadiiTable[0]);
-    // 1: Cookie9Sided (9-lobed wavy cookie, image_89a9a2.png)
-    buildTangentRoundedStarRadiiCpp26(9, 0.90f, 0.76f, 0.16f, 0.16f, -0.5f * kPi26, gM3ShapeRadiiTable[1]);
-    // 2: Pentagon (5-sided flat-edged rounded pentagon, image_89a988.png)
-    buildTangentRoundedStarRadiiCpp26(5, 0.95f, -1.0f, 0.30f, 0.0f, -0.5f * kPi26 - 0.12f, gM3ShapeRadiiTable[2]);
-    // 3: Cookie4Sided (4-lobed clover with concave waist, image_89a984.png)
-    buildTangentRoundedStarRadiiCpp26(4, 1.04f, 0.60f, 0.32f, 0.24f, -0.25f * kPi26 + 0.12f, gM3ShapeRadiiTable[3]);
-    // 4: Pill / Oval (tilted capsule / oval, image_89a981.png)
-    buildOvalRadiiCpp26(0.61f, 0.92f, -0.28f, gM3ShapeRadiiTable[4]);
-    // 5: Sunny / SoftBurst rotated (10-pointed star, image_89a967.png)
-    buildTangentRoundedStarRadiiCpp26(10, 0.96f, 0.65f, 0.105f, 0.115f, -0.5f * kPi26 + 0.18f, gM3ShapeRadiiTable[5]);
-}
-
-} // namespace
-
 JNIEXPORT jfloatArray JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeComputeM3LoadingPolygon(
     JNIEnv* env,
@@ -5793,60 +5206,18 @@ Java_com_mtermux_app_TermuxActivity_nativeComputeM3LoadingPolygon(
     jboolean isRefreshing,
     jfloat radiusPx
 ) {
-    pthread_once(&gM3ShapeTableOnce, initM3ShapeTableCpp26);
-    jfloat coords[kM3PolygonVertices * 2];
-
-    int shapeA = 0;
-    int shapeB = 0;
-    float morphT = 0.0f;
-    float rotRad = 0.0f;
-    float scalePulse = 1.0f;
-
-    if (!isRefreshing) {
-        // During pull-to-refresh drag: show the iconic 10-pointed star (SoftBurst, image_89a9a8.png)
-        // rotating and scaling smoothly with pull progress!
-        float p = std::clamp(static_cast<float>(pullProgress), 0.0f, 1.25f);
-        shapeA = 0;
-        shapeB = 0;
-        morphT = 0.0f;
-        rotRad = (p * 90.0f) * (kPi26 / 180.0f);
-        scalePulse = 0.85f + 0.15f * std::clamp(p, 0.0f, 1.0f);
-    } else {
-        // Exact 6-shape cycle matching the user's screenshots from video #2:
-        // 0: SoftBurst (10-star) -> 1: Cookie9Sided (9-cookie) -> 2: Pentagon (5-gon)
-        // -> 3: Cookie4Sided (4-clover) -> 4: Oval/Pill -> 5: Sunny (10-star rotated) -> 0
-        float cleanPhase = std::max(0.0f, static_cast<float>(phase));
-        int stepIdx = static_cast<int>(std::floor(cleanPhase));
-        float u = cleanPhase - static_cast<float>(stepIdx);
-        shapeA = stepIdx % 6;
-        shapeB = (stepIdx + 1) % 6;
-
-        morphT = m3LoadingMorphSpringCpp26(u);
-
-        float totalTimeMs = cleanPhase * 650.0f;
-        float globalRotDeg = (totalTimeMs / 4666.0f) * 360.0f;
-        float stepRotDeg = (static_cast<float>(stepIdx) + m3StepRotationProgressCpp26(u)) * 60.0f;
-        rotRad = (globalRotDeg + stepRotDeg) * (kPi26 / 180.0f);
-
-        scalePulse = m3ScaleBounceKeyframesCpp26(u);
-    }
-
-    const float effRadius = static_cast<float>(radiusPx) * scalePulse;
-    const float angleStep = (2.0f * kPi26) / static_cast<float>(kM3PolygonVertices);
-
-    for (int i = 0; i < kM3PolygonVertices; ++i) {
-        float localAngle = -0.5f * kPi26 + static_cast<float>(i) * angleStep;
-        float rA = gM3ShapeRadiiTable[shapeA][i];
-        float rB = gM3ShapeRadiiTable[shapeB][i];
-        float r = std::clamp(rA + (rB - rA) * morphT, 0.35f, 1.12f) * effRadius;
-        float worldAngle = localAngle + rotRad;
-        coords[i * 2] = r * std::cos(worldAngle);
-        coords[i * 2 + 1] = r * std::sin(worldAngle);
-    }
-
-    jfloatArray out = env->NewFloatArray(kM3PolygonVertices * 2);
+    constexpr jsize kCoordCount = 120 * 2;
+    jfloat coords[kCoordCount];
+    mtermux_rs_compute_m3_loading_polygon(
+        static_cast<float>(phase),
+        static_cast<float>(pullProgress),
+        isRefreshing != JNI_FALSE,
+        static_cast<float>(radiusPx),
+        coords
+    );
+    jfloatArray out = env->NewFloatArray(kCoordCount);
     if (out != nullptr) {
-        env->SetFloatArrayRegion(out, 0, kM3PolygonVertices * 2, coords);
+        env->SetFloatArrayRegion(out, 0, kCoordCount, coords);
     }
     return out;
 }
@@ -5864,52 +5235,49 @@ Java_com_mtermux_app_TermuxActivity_nativeStageKeyOrParseFileZillaXml(
         return toJStringSafe(env, staged);
     }
 
-    // Parse FileZilla <Server>...</Server> blocks in C++26
-    auto extractTag = [](std::string_view block, std::string_view tag) -> std::string {
-        std::string openTag = "<" + std::string(tag);
-        std::string closeTag = "</" + std::string(tag) + ">";
-        size_t p1 = block.find(openTag);
-        if (p1 == std::string_view::npos) return "";
-        size_t gt = block.find('>', p1);
-        if (gt == std::string_view::npos) return "";
-        size_t p2 = block.find(closeTag, gt + 1);
-        if (p2 == std::string_view::npos) return "";
-        return trimCpp(std::string(block.substr(gt + 1, p2 - (gt + 1))));
-    };
+    // Parse FileZilla <Server>...</Server> blocks via Rust core (`rust/mtermux-core-rs/src/ssh.rs`)
+    char* rawRows = mtermux_rs_parse_filezilla_xml_raw(input.c_str());
+    std::string rawStr = rawRows ? std::string(rawRows) : std::string();
+    mtermux_rs_free_string(rawRows);
 
     std::string out;
-    std::string_view sv(input);
     size_t pos = 0;
-    while (true) {
-        size_t s1 = sv.find("<Server>", pos);
-        if (s1 == std::string_view::npos) break;
-        size_t s2 = sv.find("</Server>", s1);
-        if (s2 == std::string_view::npos) break;
-        std::string_view srvBlock = sv.substr(s1 + 8, s2 - (s1 + 8));
+    while (pos < rawStr.size()) {
+        size_t nl = rawStr.find('\n', pos);
+        if (nl == std::string::npos) nl = rawStr.size();
+        std::string_view line(rawStr.data() + pos, nl - pos);
+        pos = nl + 1;
+        if (line.empty()) continue;
 
-        std::string host = extractTag(srvBlock, "Host");
-        std::string port = extractTag(srvBlock, "Port");
-        std::string user = extractTag(srvBlock, "User");
-        std::string keyfile = extractTag(srvBlock, "Keyfile");
-        std::string pass = extractTag(srvBlock, "Pass");
-        std::string name = extractTag(srvBlock, "Name");
-
-        if (!host.empty()) {
-            if (port.empty()) port = "22";
-            if (user.empty()) user = "root";
-            if (name.empty()) name = user + "@" + host;
+        std::vector<std::string> cols;
+        size_t cpos = 0;
+        for (int k = 0; k < 6; ++k) {
+            size_t tab = line.find('\t', cpos);
+            if (tab == std::string_view::npos) {
+                cols.emplace_back(line.substr(cpos));
+                break;
+            }
+            cols.emplace_back(line.substr(cpos, tab - cpos));
+            cpos = tab + 1;
+        }
+        if (cols.size() >= 6) {
+            const std::string& name = cols[0];
+            const std::string& host = cols[1];
+            const std::string& port = cols[2];
+            const std::string& user = cols[3];
+            const std::string& keyfile = cols[4];
+            const std::string& pass = cols[5];
             std::string stagedKey = !keyfile.empty() ? stagePrivateKeySecureCpp26(keyfile) : "";
             std::string authType = (!stagedKey.empty() || !keyfile.empty()) ? "1" : "0";
             std::string secret = !stagedKey.empty() ? stagedKey : (!keyfile.empty() ? keyfile : pass);
             out += name + "\t" + host + "\t" + port + "\t" + user + "\t" + authType + "\t" + secret + "\n";
         }
-        pos = s2 + 9;
     }
     return toJStringSafe(env, out);
 }
 
-
 // ============================================================================
+static constexpr float kPi26 = 3.14159265358979323846f;
 // C++26 Unified Animation Engine, Liquid Geometry, Chmod & Directory Weight
 // ============================================================================
 namespace {
@@ -6322,88 +5690,11 @@ Java_com_mtermux_app_TermuxActivity_nativePackSessionRowRender(
     return (bgCount << 16) | (glCount & 0xFFFF);
 }
 
+
 // ============================================================================
-// Native C++26 Multi-Language Code Syntax Highlighter Lexer
-// Returns packed triples: [startUtf16Idx, endUtf16Idx, tokenCategory]
-// Categories:
-//   1 = Keyword / Control Flow
-//   2 = String / Char / Template Literal
-//   3 = Comment (Line / Block / XML)
-//   4 = Number / Hex / Boolean / Null
-//   5 = Function Call / Shell Variable ($VAR) / Builtin
-//   6 = Preprocessor (#include) / Decorator (@Annot) / CLI Flag (--flag)
-//   7 = Markup Tag (<tag>) / Config Key ("key":) / Markdown Heading (###)
+// Multi-Language Code Syntax Highlighter Lexer
+// Delegated to memory-safe Rust core (`rust/mtermux-core-rs/src/syntax.rs`).
 // ============================================================================
-static inline bool isIdentStart16(jchar ch) noexcept {
-    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_';
-}
-
-static inline bool isIdentCont16(jchar ch) noexcept {
-    return isIdentStart16(ch) || (ch >= '0' && ch <= '9');
-}
-
-static inline bool isDigit16(jchar ch) noexcept {
-    return (ch >= '0' && ch <= '9');
-}
-
-static inline bool isHexDigit16(jchar ch) noexcept {
-    return isDigit16(ch) || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F') || ch == '_';
-}
-
-static int classifyIdentifierCpp26(const jchar* buf, int start, int end) noexcept {
-    int len = end - start;
-    if (len < 2 || len > 20) return 0;
-    char w[24];
-    for (int i = 0; i < len; ++i) {
-        jchar c = buf[start + i];
-        if (c > 127) return 0;
-        w[i] = static_cast<char>(c);
-    }
-    w[len] = '\0';
-
-    static const char* const kBoolOrNull[] = {
-        "true", "false", "null", "nullptr", "None", "True", "False", "nil", "undefined", "NaN"
-    };
-    for (const char* b : kBoolOrNull) {
-        if (strcmp(w, b) == 0) return 4;
-    }
-
-    static const char* const kKeywords[] = {
-        "if", "else", "elif", "fi", "then", "for", "while", "do", "done", "until",
-        "case", "esac", "in", "function", "return", "break", "continue", "switch",
-        "default", "try", "catch", "finally", "throw", "raise", "except", "with",
-        "as", "import", "from", "export", "package", "class", "struct", "enum",
-        "interface", "trait", "impl", "pub", "priv", "private", "protected",
-        "public", "internal", "open", "final", "abstract", "override", "virtual",
-        "static", "const", "constexpr", "val", "var", "let", "mut", "fn", "fun",
-        "def", "lambda", "async", "await", "yield", "match", "where", "type",
-        "typedef", "typename", "template", "namespace", "using", "new", "delete",
-        "this", "super", "self", "sizeof", "typeof", "instanceof", "is", "when",
-        "object", "companion", "init", "defer", "go", "chan", "select", "fallthrough",
-        "local", "readonly", "declare", "typeset", "unset", "shift", "exit", "source"
-    };
-    for (const char* kw : kKeywords) {
-        if (strcmp(w, kw) == 0) return 1;
-    }
-
-    static const char* const kTypesAndBuiltins[] = {
-        "void", "int", "long", "short", "char", "float", "double", "bool", "boolean",
-        "byte", "usize", "isize", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64",
-        "f32", "f64", "size_t", "ssize_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t",
-        "int8_t", "int16_t", "int32_t", "int64_t", "String", "Int", "Long", "Float",
-        "Double", "Boolean", "Unit", "Any", "List", "Map", "Set", "Array", "Vec",
-        "Option", "Result", "Some", "Ok", "Err", "std", "string", "vector", "auto",
-        "echo", "printf", "read", "cd", "pwd", "ls", "cat", "grep", "sed", "awk",
-        "find", "xargs", "chmod", "chown", "mkdir", "rm", "cp", "mv", "ln", "tar",
-        "curl", "wget", "ssh", "scp", "sftp", "git", "apt", "pkg", "dpkg", "su",
-        "sudo", "print", "len", "range", "open", "str", "dict", "list", "set", "tuple"
-    };
-    for (const char* tb : kTypesAndBuiltins) {
-        if (strcmp(w, tb) == 0) return 5;
-    }
-    return 0;
-}
-
 JNIEXPORT jintArray JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeTokenizeCodeSyntax(
     JNIEnv* env,
@@ -6419,309 +5710,22 @@ Java_com_mtermux_app_TermuxActivity_nativeTokenizeCodeSyntax(
     if (!chars) return env->NewIntArray(0);
 
     std::string fname = jstringToStdString(env, fileNameStr);
-    for (char& c : fname) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-
-    auto endsWith = [&](const char* suffix) -> bool {
-        size_t sl = strlen(suffix);
-        return fname.size() >= sl && fname.compare(fname.size() - sl, sl, suffix) == 0;
-    };
-
-    const bool isXmlOrSvg = endsWith(".xml") || endsWith(".html") || endsWith(".htm") ||
-                            endsWith(".svg") || endsWith(".plist") || endsWith(".xhtml");
-    const bool isMarkdown = endsWith(".md") || endsWith(".markdown");
-    const bool isConfig   = endsWith(".json") || endsWith(".yaml") || endsWith(".yml") ||
-                            endsWith(".toml") || endsWith(".ini") || endsWith(".conf") ||
-                            endsWith(".cfg") || endsWith(".properties");
-    const bool isShellOrPy = endsWith(".sh") || endsWith(".bash") || endsWith(".zsh") ||
-                             endsWith(".py") || endsWith(".pyw") || endsWith(".rb") ||
-                             endsWith(".pl") || endsWith(".env") || isConfig ||
-                             fname == ".bashrc" || fname == ".profile" || fname == "makefile" ||
-                             fname == "dockerfile" || fname == "cmakelists.txt";
-
-    const int limit = std::min<int>(static_cast<int>(totalLen), 131072);
-    constexpr size_t kMaxTriples = 8192;
-    std::vector<jint> out;
-    out.reserve(2048 * 3);
-
-    auto pushToken = [&](int s, int e, int cat) {
-        if (e > s && (out.size() / 3) < kMaxTriples) {
-            out.push_back(s);
-            out.push_back(e);
-            out.push_back(cat);
-        }
-    };
-
-    int i = 0;
-    bool atLineStart = true;
-
-    while (i < limit && (out.size() / 3) < kMaxTriples) {
-        jchar c = chars[i];
-        if (c == '\n' || c == '\r') {
-            atLineStart = true;
-            ++i;
-            continue;
-        }
-        if (c == ' ' || c == '\t') {
-            ++i;
-            continue;
-        }
-
-        // 1. Markdown headings / bold / inline code
-        if (isMarkdown) {
-            if (atLineStart && c == '#') {
-                int s = i;
-                while (i < limit && chars[i] != '\n') ++i;
-                pushToken(s, i, 7);
-                atLineStart = false;
-                continue;
-            }
-            if (c == '`') {
-                int s = i++;
-                if (i + 1 < limit && chars[i] == '`' && chars[i + 1] == '`') {
-                    i += 2;
-                    while (i + 2 < limit && !(chars[i] == '`' && chars[i + 1] == '`' && chars[i + 2] == '`')) ++i;
-                    if (i + 2 < limit) i += 3; else i = limit;
-                } else {
-                    while (i < limit && chars[i] != '`' && chars[i] != '\n') ++i;
-                    if (i < limit && chars[i] == '`') ++i;
-                }
-                pushToken(s, i, 2);
-                atLineStart = false;
-                continue;
-            }
-        }
-
-        // 2. XML / HTML / SVG comments and tags
-        if (isXmlOrSvg || (c == '<' && i + 3 < limit && chars[i + 1] == '!' && chars[i + 2] == '-' && chars[i + 3] == '-')) {
-            if (c == '<' && i + 3 < limit && chars[i + 1] == '!' && chars[i + 2] == '-' && chars[i + 3] == '-') {
-                int s = i;
-                i += 4;
-                while (i + 2 < limit && !(chars[i] == '-' && chars[i + 1] == '-' && chars[i + 2] == '>')) ++i;
-                if (i + 2 < limit) i += 3; else i = limit;
-                pushToken(s, i, 3);
-                atLineStart = false;
-                continue;
-            }
-            if (isXmlOrSvg && c == '<') {
-                int s = i++;
-                if (i < limit && (chars[i] == '/' || chars[i] == '?' || chars[i] == '!')) ++i;
-                while (i < limit && (isIdentCont16(chars[i]) || chars[i] == ':' || chars[i] == '-')) ++i;
-                pushToken(s, i, 7);
-                while (i < limit && chars[i] != '>') {
-                    if (chars[i] == '"' || chars[i] == '\'') {
-                        jchar q = chars[i];
-                        int qs = i++;
-                        while (i < limit && chars[i] != q) {
-                            if (chars[i] == '\\' && i + 1 < limit) ++i;
-                            ++i;
-                        }
-                        if (i < limit) ++i;
-                        pushToken(qs, i, 2);
-                    } else if (isIdentStart16(chars[i])) {
-                        int as = i++;
-                        while (i < limit && (isIdentCont16(chars[i]) || chars[i] == '-' || chars[i] == ':')) ++i;
-                        pushToken(as, i, 6);
-                    } else {
-                        if (chars[i] == '/' && i + 1 < limit && chars[i + 1] == '>') {
-                            pushToken(i, i + 2, 7);
-                            i += 2;
-                            break;
-                        }
-                        ++i;
-                    }
-                }
-                if (i < limit && chars[i] == '>') {
-                    pushToken(i, i + 1, 7);
-                    ++i;
-                }
-                atLineStart = false;
-                continue;
-            }
-        }
-
-        // 3. C/C++/JS/Kotlin/Go/Rust Comments (// and /* */)
-        if (c == '/' && i + 1 < limit) {
-            if (chars[i + 1] == '/') {
-                int s = i;
-                i += 2;
-                while (i < limit && chars[i] != '\n') ++i;
-                pushToken(s, i, 3);
-                atLineStart = false;
-                continue;
-            }
-            if (chars[i + 1] == '*') {
-                int s = i;
-                i += 2;
-                while (i + 1 < limit && !(chars[i] == '*' && chars[i + 1] == '/')) ++i;
-                if (i + 1 < limit) i += 2; else i = limit;
-                pushToken(s, i, 3);
-                atLineStart = false;
-                continue;
-            }
-        }
-
-        // 4. Hash (#): Shebang / Preprocessor (#include, #define) / Comment (# ...)
-        if (c == '#') {
-            if (i == 0 && i + 1 < limit && chars[i + 1] == '!') {
-                int s = i;
-                while (i < limit && chars[i] != '\n') ++i;
-                pushToken(s, i, 6);
-                atLineStart = false;
-                continue;
-            }
-            if (!isShellOrPy && atLineStart) {
-                int s = i++;
-                while (i < limit && (chars[i] == ' ' || chars[i] == '\t')) ++i;
-                while (i < limit && isIdentCont16(chars[i])) ++i;
-                pushToken(s, i, 6);
-                atLineStart = false;
-                continue;
-            }
-            int s = i;
-            while (i < limit && chars[i] != '\n') ++i;
-            pushToken(s, i, 3);
-            atLineStart = false;
-            continue;
-        }
-
-        // 5. INI / TOML section headers [section]
-        if (isConfig && atLineStart && c == '[') {
-            int s = i++;
-            while (i < limit && chars[i] != ']' && chars[i] != '\n') ++i;
-            if (i < limit && chars[i] == ']') ++i;
-            pushToken(s, i, 7);
-            atLineStart = false;
-            continue;
-        }
-
-        // 6. Strings ("...", '...', `...`, triple-quoted)
-        if (c == '"' || c == '\'' || c == '`') {
-            jchar q = c;
-            int s = i++;
-            if ((q == '"' || q == '\'') && i + 1 < limit && chars[i] == q && chars[i + 1] == q) {
-                i += 2;
-                while (i + 2 < limit && !(chars[i] == q && chars[i + 1] == q && chars[i + 2] == q)) {
-                    if (chars[i] == '\\' && i + 1 < limit) ++i;
-                    ++i;
-                }
-                if (i + 2 < limit) i += 3; else i = limit;
-                pushToken(s, i, 2);
-            } else {
-                while (i < limit && chars[i] != q && (q == '`' || chars[i] != '\n')) {
-                    if (chars[i] == '\\' && i + 1 < limit) ++i;
-                    ++i;
-                }
-                if (i < limit && chars[i] == q) ++i;
-                int look = i;
-                while (look < limit && (chars[look] == ' ' || chars[look] == '\t')) ++look;
-                int cat = (q == '"' && look < limit && chars[look] == ':') ? 7 : 2;
-                pushToken(s, i, cat);
-            }
-            atLineStart = false;
-            continue;
-        }
-
-        // 7. Shell / PHP / Perl Variables ($VAR, ${VAR}, $1, $@)
-        if (c == '$' && i + 1 < limit) {
-            jchar nx = chars[i + 1];
-            if (nx == '{') {
-                int s = i;
-                i += 2;
-                while (i < limit && chars[i] != '}' && chars[i] != '\n') ++i;
-                if (i < limit && chars[i] == '}') ++i;
-                pushToken(s, i, 5);
-                atLineStart = false;
-                continue;
-            }
-            if (isIdentStart16(nx) || isDigit16(nx) || nx == '@' || nx == '?' || nx == '#' || nx == '*') {
-                int s = i;
-                i += 2;
-                while (i < limit && isIdentCont16(chars[i])) ++i;
-                pushToken(s, i, 5);
-                atLineStart = false;
-                continue;
-            }
-        }
-
-        // 8. Annotations / Decorators (@Override, @JvmStatic)
-        if (c == '@' && i + 1 < limit && isIdentStart16(chars[i + 1])) {
-            int s = i;
-            i += 2;
-            while (i < limit && (isIdentCont16(chars[i]) || chars[i] == '.')) ++i;
-            pushToken(s, i, 6);
-            atLineStart = false;
-            continue;
-        }
-
-        // 9. CLI flags in Shell (--flag or -f after whitespace)
-        if (c == '-' && i + 1 < limit && (i == 0 || chars[i - 1] == ' ' || chars[i - 1] == '\t') &&
-            (chars[i + 1] == '-' || isIdentStart16(chars[i + 1]))) {
-            int s = i;
-            ++i;
-            if (i < limit && chars[i] == '-') ++i;
-            while (i < limit && (isIdentCont16(chars[i]) || chars[i] == '-')) ++i;
-            if (i > s + 1) {
-                pushToken(s, i, 6);
-                atLineStart = false;
-                continue;
-            }
-        }
-
-        // 10. Numbers (decimal, hex 0x..., binary 0b..., float)
-        if (isDigit16(c)) {
-            int s = i++;
-            if (c == '0' && i < limit && (chars[i] == 'x' || chars[i] == 'X' || chars[i] == 'b' || chars[i] == 'B')) {
-                ++i;
-                while (i < limit && isHexDigit16(chars[i])) ++i;
-            } else {
-                while (i < limit && (isDigit16(chars[i]) || chars[i] == '.' || chars[i] == '_')) ++i;
-                if (i < limit && (chars[i] == 'e' || chars[i] == 'E')) {
-                    ++i;
-                    if (i < limit && (chars[i] == '+' || chars[i] == '-')) ++i;
-                    while (i < limit && isDigit16(chars[i])) ++i;
-                }
-            }
-            while (i < limit && (chars[i] == 'f' || chars[i] == 'F' || chars[i] == 'L' || chars[i] == 'u' || chars[i] == 'U')) ++i;
-            pushToken(s, i, 4);
-            atLineStart = false;
-            continue;
-        }
-
-        // 11. Identifiers, Keywords, Types, YAML/INI keys, and Function Calls
-        if (isIdentStart16(c)) {
-            int s = i++;
-            while (i < limit && (isIdentCont16(chars[i]) || (isConfig && chars[i] == '-'))) ++i;
-
-            int look = i;
-            while (look < limit && (chars[look] == ' ' || chars[look] == '\t')) ++look;
-
-            if (atLineStart && isConfig && look < limit && (chars[look] == ':' || chars[look] == '=')) {
-                pushToken(s, i, 7);
-            } else {
-                int cat = classifyIdentifierCpp26(chars, s, i);
-                if (cat == 0 && look < limit && chars[look] == '(') {
-                    cat = 5;
-                } else if (cat == 0 && chars[s] >= 'A' && chars[s] <= 'Z') {
-                    cat = 5;
-                }
-                if (cat != 0) {
-                    pushToken(s, i, cat);
-                }
-            }
-            atLineStart = false;
-            continue;
-        }
-
-        atLineStart = false;
-        ++i;
-    }
-
+    size_t outLen = 0;
+    static_assert(sizeof(jchar) == sizeof(uint16_t));
+    int32_t* tokens = mtermux_rs_tokenize_code_syntax(
+        reinterpret_cast<const uint16_t*>(chars),
+        static_cast<size_t>(totalLen),
+        fname.c_str(),
+        &outLen
+    );
     env->ReleaseStringChars(codeStr, chars);
 
-    jintArray arr = env->NewIntArray(static_cast<jsize>(out.size()));
-    if (arr != nullptr && !out.empty()) {
-        env->SetIntArrayRegion(arr, 0, static_cast<jsize>(out.size()), out.data());
+    jintArray arr = env->NewIntArray(static_cast<jsize>(outLen));
+    if (arr != nullptr && tokens != nullptr && outLen > 0) {
+        static_assert(sizeof(jint) == sizeof(int32_t));
+        env->SetIntArrayRegion(arr, 0, static_cast<jsize>(outLen), reinterpret_cast<const jint*>(tokens));
     }
+    mtermux_rs_free_i32_array(tokens, outLen);
     return arr;
 }
 
