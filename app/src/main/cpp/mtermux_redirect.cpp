@@ -937,9 +937,10 @@ EXPORT_SYM int rmdir(const char* pathname) {
     PathBuf pb(pathname);
     if (isContainerParentDir(pb.ptr)) return 0;
     int rc = static_cast<int>(syscall(__NR_unlinkat, AT_FDCWD, pb.ptr, AT_REMOVEDIR));
-    if (rc < 0 && (errno == ENOTEMPTY || errno == EEXIST) && isDpkgProcess()) {
+    if (rc < 0 && (errno == ENOTEMPTY || errno == EEXIST || errno == ENOENT) && isDpkgProcess()) {
         // Prevent bogus dpkg warning when old .list and new .deb share a relocated directory
-        errno = ENOENT;
+        errno = 0;
+        return 0;
     }
     return rc;
 }
@@ -953,8 +954,9 @@ EXPORT_SYM int unlinkat(int dirfd, const char* pathname, int flags) {
     PathBuf pb(pathname);
     if ((flags & AT_REMOVEDIR) && isContainerParentDir(pb.ptr)) return 0;
     int rc = static_cast<int>(syscall(__NR_unlinkat, dirfd, pb.ptr, flags));
-    if (rc < 0 && (flags & AT_REMOVEDIR) && (errno == ENOTEMPTY || errno == EEXIST) && isDpkgProcess()) {
-        errno = ENOENT;
+    if (rc < 0 && (flags & AT_REMOVEDIR) && (errno == ENOTEMPTY || errno == EEXIST || errno == ENOENT) && isDpkgProcess()) {
+        errno = 0;
+        return 0;
     }
     return rc;
 }
