@@ -115,9 +115,21 @@ jobs:
         run: |
           SDKM="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
           JAVA_HOME="${JAVA_HOME_25_X64:-$JAVA_HOME}" yes 2>/dev/null | "$SDKM" --channel=1 --licenses >/dev/null 2>&1 || true
-          JAVA_HOME="${JAVA_HOME_25_X64:-$JAVA_HOME}" "$SDKM" --install "build-tools;37.0.2"
+          JAVA_HOME="${JAVA_HOME_25_X64:-$JAVA_HOME}" "$SDKM" --install "build-tools;37.0.0"
           if [ ! -d "${ANDROID_HOME}/ndk/31.0.16996043" ]; then
-            JAVA_HOME="${JAVA_HOME_25_X64:-$JAVA_HOME}" "$SDKM" --channel=1 --install "ndk;31.0.16996043" ||             JAVA_HOME="${JAVA_HOME_25_X64:-$JAVA_HOME}" "$SDKM" --channel=3 --install "ndk;31.0.16996043"
+            JAVA_HOME="${JAVA_HOME_25_X64:-$JAVA_HOME}" "$SDKM" --channel=1 --install "ndk;31.0.16996043" || true
+          fi
+          if [ ! -d "${ANDROID_HOME}/ndk/31.0.16996043" ]; then
+            echo "Installing NDK r31 Beta 1 directly from dl.google.com..."
+            NDK_ZIP="/tmp/android-ndk-r31-beta1-linux-x86_64.zip"
+            NDK_SHA1="2447e89ff0cba8cfd78a8d9cc5030a8fb9c20c40"
+            curl -fsSL "https://dl.google.com/android/repository/android-ndk-r31-beta1-linux-x86_64.zip" -o "$NDK_ZIP"
+            echo "${NDK_SHA1}  ${NDK_ZIP}" | sha1sum -c -
+            mkdir -p "${ANDROID_HOME}/ndk" /tmp/ndk_extract
+            unzip -q "$NDK_ZIP" -d /tmp/ndk_extract
+            rm -f "$NDK_ZIP"
+            mv /tmp/ndk_extract/android-ndk-r31-beta1 "${ANDROID_HOME}/ndk/31.0.16996043"
+            rmdir /tmp/ndk_extract || true
           fi
           ls -la "${ANDROID_HOME}/ndk"
           test -d "${ANDROID_HOME}/ndk/31.0.16996043"
@@ -273,7 +285,7 @@ jobs:
           | **Стандарт C++ ядра** | `ISO C++26 (-std=c++26, -O3, ARMv8.2-A + Crypto + DotProd + FP16)` |
           | **Версия Kotlin** | `{versions.get('kotlin', '2.5.0')}` |
           | **Android Gradle Plugin (AGP)** | `{versions.get('agp', '9.6.0-alpha08')}` |
-          | **Android SDK (compile / target / min)** | `API {versions.get('compileSdk', '37')} (Android 17, Build-Tools {versions.get('buildTools', '37.0.2')})` |
+          | **Android SDK (compile / target / min)** | `API {versions.get('compileSdk', '37')} (Android 17, Build-Tools {versions.get('buildTools', '37.0.0')})` |
           | **Android NDK** | `{versions.get('ndk', '31.0.16996043')}` (`c++_static`, 16 KB page size aligned) |
           | **Java / JDK Toolchain** | `{java_ver}` |
           | **Python / Node.js** | `{python_ver}` / `{node_ver}` |
