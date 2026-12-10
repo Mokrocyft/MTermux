@@ -906,7 +906,7 @@ static bool extractBootstrapInCpp26(const uint8_t* zipData, size_t zipSize) noex
                 if (hasNl) out.push_back('\n');
             }
             if (changed) {
-                int wfd = open(statusFile.c_str(), O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+                int wfd = open(statusFile.c_str(), O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW);
                 if (wfd >= 0) {
                     writeAllFd(wfd, out.data(), out.size());
                     close(wfd);
