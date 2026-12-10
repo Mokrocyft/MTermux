@@ -110,7 +110,7 @@ dependencies {
 val prepareBootstrapAndFont = tasks.register<Exec>("prepareBootstrapAndFont") {
     description = "Ensures pre-patched bootstrap-aarch64.zip (for com.mtermux with OpenSSH) and JetBrainsMono.ttf are ready"
     workingDir = rootProject.projectDir
-    commandLine("python3", "scripts/update_bootstrap.py")
+    commandLine("cargo", "run", "--manifest-path", "rust/Cargo.toml", "--release", "-p", "mtermux-bootstrap")
     onlyIf {
         val bs = layout.projectDirectory.file("src/main/cpp/bootstrap-aarch64.zip").asFile
         val stamp = layout.projectDirectory.file("src/main/cpp/.bootstrap_patched_mtermux_v6.stamp").asFile

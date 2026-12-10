@@ -231,3 +231,115 @@ pub fn parse_filezilla_xml_raw(input: &str) -> String {
     }
     out
 }
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_ssh_command(
+    askpass_prefix: &str,
+    host: &str,
+    port: i32,
+    user: &str,
+    auth_type: i32,
+    key_to_use: &str,
+    local_fwds: &str,
+    remote_fwds: &str,
+    dynamic_port: &str,
+    jump_host: &str,
+    keep_alive_sec: i32,
+    tunnel_only_n: bool,
+    compression: bool,
+    forward_agent: bool,
+    ipv4_only: bool,
+    custom_flags: &str,
+    startup_cmd: &str,
+) -> String {
+    let mut cmd = String::with_capacity(256);
+    if !askpass_prefix.is_empty() {
+        cmd.push_str(askpass_prefix);
+    }
+    cmd.push_str("ssh");
+
+    let p = if (1..=65535).contains(&port) { port } else { 22 };
+    if p != 22 {
+        cmd.push_str(" -p ");
+        cmd.push_str(&p.to_string());
+    }
+    if ipv4_only {
+        cmd.push_str(" -4");
+    }
+    if compression {
+        cmd.push_str(" -C");
+    }
+    if forward_agent || auth_type == 2 {
+        cmd.push_str(" -A");
+    }
+    if tunnel_only_n {
+        cmd.push_str(" -N");
+    }
+
+    let append_fwds = |out: &mut String, flag: &str, raw: &str| {
+        for part in raw.split([',', ';', '\n']) {
+            let norm = normalize_forward_spec(part);
+            if !norm.is_empty() {
+                out.push(' ');
+                out.push_str(flag);
+                out.push(' ');
+                out.push_str(&shell_escape_single(&norm));
+            }
+        }
+    };
+
+    if !local_fwds.trim().is_empty() {
+        append_fwds(&mut cmd, "-L", local_fwds);
+    }
+    if !remote_fwds.trim().is_empty() {
+        append_fwds(&mut cmd, "-R", remote_fwds);
+    }
+    if !dynamic_port.trim().is_empty() {
+        cmd.push_str(" -D ");
+        cmd.push_str(&shell_escape_single(dynamic_port.trim()));
+    }
+    if !jump_host.trim().is_empty() {
+        cmd.push_str(" -J ");
+        cmd.push_str(&shell_escape_single(jump_host.trim()));
+    }
+    if auth_type == 1 && !key_to_use.trim().is_empty() {
+        cmd.push_str(" -i ");
+        cmd.push_str(&shell_escape_single(key_to_use.trim()));
+    }
+    if keep_alive_sec > 0 {
+        cmd.push_str(" -o ServerAliveInterval=");
+        cmd.push_str(&keep_alive_sec.to_string());
+        cmd.push_str(" -o ServerAliveCountMax=3");
+    }
+
+    // Tokenize custom_flags safely, stripping control bytes and blocking ProxyCommand/LocalCommand
+    for tok in custom_flags.split_whitespace() {
+        let clean: String = tok.chars().filter(|&c| (c as u32) >= 0x20).collect();
+        if clean.is_empty() {
+            continue;
+        }
+        let lower = clean.to_ascii_lowercase();
+        if !lower.contains("proxycommand") && !lower.contains("localcommand") {
+            cmd.push(' ');
+            cmd.push_str(&shell_escape_single(&clean));
+        }
+    }
+
+    let mut safe_user = sanitize_target_token(user.trim());
+    if safe_user.is_empty() {
+        safe_user = "root".to_string();
+    }
+    let safe_host = sanitize_target_token(host.trim());
+    let startup_trimmed = startup_cmd.trim();
+
+    if !tunnel_only_n && !startup_trimmed.is_empty() {
+        cmd.push_str(" -t");
+    }
+    cmd.push_str(" -- ");
+    cmd.push_str(&shell_escape_single(&format!("{safe_user}@{safe_host}")));
+    if !tunnel_only_n && !startup_trimmed.is_empty() {
+        cmd.push(' ');
+        cmd.push_str(&shell_escape_single(startup_trimmed));
+    }
+    cmd
+}

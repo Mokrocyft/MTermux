@@ -1,0 +1,12 @@
+[package]
+name = "mtermux-bootstrap"
+version = "7.3.0-beta1"
+edition = "2024"
+description = "Pure Rust build-time bootstrap downloader, OpenSSH slipstreamer, 16-byte ELF relocator, MD5 synchronizer, and CI telemetry generator"
+
+[[bin]]
+name = "mtermux-bootstrap"
+path = "src/main.rs"
+
+[dependencies]
+mtermux-core-rs = { path = "../mtermux-core-rs" }

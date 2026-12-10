@@ -297,32 +297,8 @@ struct Row {
 };
 
 static int unicodeCharWidth(uint32_t ucs) noexcept {
-    if (ucs == 0) return 0;
-    if (ucs < 0x20 || (ucs >= 0x7F && ucs < 0xA0)) return -1;
-    if (ucs < 0x300) return 1;
-    if ((ucs >= 0x0300 && ucs <= 0x036F) ||
-        (ucs >= 0x1AB0 && ucs <= 0x1AFF) ||
-        (ucs >= 0x1DC0 && ucs <= 0x1DFF) ||
-        (ucs >= 0x200B && ucs <= 0x200F) ||
-        (ucs >= 0x20D0 && ucs <= 0x20FF) ||
-        (ucs >= 0xFE00 && ucs <= 0xFE0F) ||
-        (ucs >= 0xFE20 && ucs <= 0xFE2F)) {
-        return 0;
-    }
-    if (ucs >= 0x1100 && (
-        ucs <= 0x115F || ucs == 0x2329 || ucs == 0x232A ||
-        (ucs >= 0x2E80 && ucs <= 0xA4CF && ucs != 0x303F) ||
-        (ucs >= 0xAC00 && ucs <= 0xD7A3) ||
-        (ucs >= 0xF900 && ucs <= 0xFAFF) ||
-        (ucs >= 0xFE10 && ucs <= 0xFE19) ||
-        (ucs >= 0xFE30 && ucs <= 0xFE6F) ||
-        (ucs >= 0xFF00 && ucs <= 0xFF60) ||
-        (ucs >= 0xFFE0 && ucs <= 0xFFE6) ||
-        (ucs >= 0x1F300 && ucs <= 0x1FAFF) ||
-        (ucs >= 0x20000 && ucs <= 0x3FFFD))) {
-        return 2;
-    }
-    return 1;
+    if (ucs >= 0x20 && ucs < 0x7F) return 1;
+    return static_cast<int>(mtermux_rs_char_display_width(ucs));
 }
 
 static void appendUtf8(std::string& out, uint32_t cp) {
@@ -3955,43 +3931,6 @@ static std::string trimCpp(const std::string& s) {
     return s.substr(a, b - a);
 }
 
-static std::string normalizeForwardSpecCpp(const std::string& spec) {
-    std::string t = trimCpp(spec);
-    if (t.empty()) return "";
-    int colons = 0;
-    for (char c : t) {
-        if (c == ':') colons++;
-    }
-    if (colons == 0) {
-        // Port only (e.g. "54321") -> "8080:127.0.0.1:80"
-        return t + ":127.0.0.1:" + t;
-    } else if (colons == 1) {
-        // "54321:80" -> "54321:127.0.0.1:80"
-        size_t pos = t.find(':');
-        return t.substr(0, pos) + ":127.0.0.1:" + t.substr(pos + 1);
-    }
-    return t;
-}
-
-static void appendForwardFlagsCpp(std::string& out, const char* flag, const std::string& rawList) {
-    std::string cur;
-    for (size_t i = 0; i <= rawList.size(); ++i) {
-        char c = (i < rawList.size()) ? rawList[i] : ',';
-        if (c == ',' || c == ';' || isspace(static_cast<unsigned char>(c))) {
-            std::string norm = normalizeForwardSpecCpp(cur);
-            if (!norm.empty()) {
-                out += " ";
-                out += flag;
-                out += " ";
-                out += shellEscapeSingleCpp(norm);
-            }
-            cur.clear();
-        } else {
-            cur.push_back(c);
-        }
-    }
-}
-
 // C++26 Secure SSH Key Stager: copies any key from /sdcard or custom path into ~/.ssh/ with strict 0600 permissions
 [[nodiscard]] static std::string stagePrivateKeySecureCpp26(const std::string& rawInput) {
     std::string trimmed = trimCpp(rawInput);
@@ -4204,96 +4143,51 @@ Java_com_mtermux_app_TermuxActivity_nativeBuildSshCommand(
     jstring jStartupCmd,
     jboolean withAskPass) {
 
-    std::string host = trimCpp(jstringToStdString(env, jHost));
-    std::string user = trimCpp(jstringToStdString(env, jUser));
-    if (user.empty()) user = "root";
-    int p = (port > 0 && port <= 65535) ? static_cast<int>(port) : 22;
+    std::string host = jstringToStdString(env, jHost);
+    std::string user = jstringToStdString(env, jUser);
     std::string secret = jstringToStdString(env, jSecret);
-    std::string localFwds = trimCpp(jstringToStdString(env, jLocalFwds));
-    std::string remoteFwds = trimCpp(jstringToStdString(env, jRemoteFwds));
-    std::string dynamicPort = trimCpp(jstringToStdString(env, jDynamicPort));
-    std::string jumpHost = trimCpp(jstringToStdString(env, jJumpHost));
-    std::string customFlags = trimCpp(jstringToStdString(env, jCustomFlags));
-    std::string startupCmd = trimCpp(jstringToStdString(env, jStartupCmd));
+    std::string localFwds = jstringToStdString(env, jLocalFwds);
+    std::string remoteFwds = jstringToStdString(env, jRemoteFwds);
+    std::string dynamicPort = jstringToStdString(env, jDynamicPort);
+    std::string jumpHost = jstringToStdString(env, jJumpHost);
+    std::string customFlags = jstringToStdString(env, jCustomFlags);
+    std::string startupCmd = jstringToStdString(env, jStartupCmd);
 
-    std::string cmd;
+    std::string askpassPrefix;
     if (withAskPass) {
-        cmd += createOneShotAskPassEnvCpp(static_cast<int>(authType), secret);
+        askpassPrefix = createOneShotAskPassEnvCpp(static_cast<int>(authType), secret);
     }
-    cmd += "ssh";
-    if (p != 22) {
-        cmd += " -p " + std::to_string(p);
-    }
-    if (ipv4Only) cmd += " -4";
-    if (compression) cmd += " -C";
-    if (forwardAgent || authType == 2) cmd += " -A";
-    if (tunnelOnlyN) cmd += " -N";
-
-    if (!localFwds.empty()) appendForwardFlagsCpp(cmd, "-L", localFwds);
-    if (!remoteFwds.empty()) appendForwardFlagsCpp(cmd, "-R", remoteFwds);
-    if (!dynamicPort.empty()) {
-        cmd += " -D " + shellEscapeSingleCpp(dynamicPort);
-    }
-    if (!jumpHost.empty()) {
-        cmd += " -J " + shellEscapeSingleCpp(jumpHost);
-    }
+    std::string keyToUse;
     if (authType == 1 && !secret.empty()) {
         std::string trimmedKey = trimCpp(secret);
-        std::string keyToUse = trimmedKey;
+        keyToUse = trimmedKey;
         if (withAskPass || trimmedKey.rfind("/sdcard", 0) == 0 || trimmedKey.rfind("/storage", 0) == 0 || access(trimmedKey.c_str(), R_OK) != 0) {
             std::string staged = stagePrivateKeySecureCpp26(trimmedKey);
             if (!staged.empty()) keyToUse = staged;
         }
-        cmd += " -i " + shellEscapeSingleCpp(keyToUse);
     }
-    if (keepAliveSec > 0) {
-        cmd += " -o ServerAliveInterval=" + std::to_string(static_cast<int>(keepAliveSec));
-        cmd += " -o ServerAliveCountMax=3";
-    }
-    if (!customFlags.empty()) {
-        // Tokenize customFlags safely, stripping shell metacharacters and blocking ProxyCommand/LocalCommand
-        std::string curTok;
-        auto flushTok = [&]() {
-            if (curTok.empty()) return;
-            std::string lower = curTok;
-            for (char& ch : lower) ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
-            if (lower.find("proxycommand") == std::string::npos &&
-                lower.find("localcommand") == std::string::npos) {
-                cmd += " " + shellEscapeSingleCpp(curTok);
-            }
-            curTok.clear();
-        };
-        for (char c : customFlags) {
-            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
-                flushTok();
-            } else if (static_cast<unsigned char>(c) >= 0x20) {
-                curTok.push_back(c);
-            }
-        }
-        flushTok();
-    }
-    auto sanitizeTargetToken = [](const std::string& s) -> std::string {
-        std::string out;
-        out.reserve(s.size());
-        for (unsigned char c : s) {
-            if (c > 0x20 && c != 0x7F && c != ';' && c != '&' && c != '|' && c != '$' && c != '`' && c != '\'' && c != '"') {
-                out.push_back(static_cast<char>(c));
-            }
-        }
-        while (!out.empty() && out[0] == '-') out.erase(out.begin());
-        return out;
-    };
-    std::string safeUser = sanitizeTargetToken(user);
-    std::string safeHost = sanitizeTargetToken(host);
-    if (safeUser.empty()) safeUser = "root";
-    if (!tunnelOnlyN && !startupCmd.empty()) {
-        cmd += " -t";
-    }
-    cmd += " -- " + shellEscapeSingleCpp(safeUser + "@" + safeHost);
-    if (!tunnelOnlyN && !startupCmd.empty()) {
-        cmd += " " + shellEscapeSingleCpp(startupCmd);
-    }
-    return toJStringSafe(env, cmd);
+
+    char* built = mtermux_rs_build_ssh_command(
+        askpassPrefix.c_str(),
+        host.c_str(),
+        static_cast<int32_t>(port),
+        user.c_str(),
+        static_cast<int32_t>(authType),
+        keyToUse.c_str(),
+        localFwds.c_str(),
+        remoteFwds.c_str(),
+        dynamicPort.c_str(),
+        jumpHost.c_str(),
+        static_cast<int32_t>(keepAliveSec),
+        tunnelOnlyN != JNI_FALSE,
+        compression != JNI_FALSE,
+        forwardAgent != JNI_FALSE,
+        ipv4Only != JNI_FALSE,
+        customFlags.c_str(),
+        startupCmd.c_str());
+    std::string out = built ? std::string(built) : std::string();
+    mtermux_rs_free_string(built);
+    return toJStringSafe(env, out);
 }
 
 JNIEXPORT jstring JNICALL
@@ -4930,95 +4824,13 @@ Java_com_mtermux_app_TermuxActivity_nativeListRemoteSftpDir(
         return toJStringSafe(env, errOut);
     }
 
-    struct RemoteItem {
-        std::string name;
-        std::string lowerName;
-        std::string fullPath;
-        bool isDir;
-        long long sizeBytes;
-        long long mtimeMs;
-        std::string perms;
-    };
-    std::vector<RemoteItem> items;
-    std::string resolvedPwd = remoteDir;
-
-    std::string_view sv(rawOut);
-    size_t pos = 0;
-    while (pos < sv.size()) {
-        size_t nl = sv.find('\n', pos);
-        if (nl == std::string_view::npos) nl = sv.size();
-        std::string_view line = sv.substr(pos, nl - pos);
-        pos = nl + 1;
-        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
-
-        if (line.rfind("@@PWD@@", 0) == 0) {
-            std::string pwdCand = trimCpp(std::string(line.substr(7)));
-            if (!pwdCand.empty()) resolvedPwd = std::move(pwdCand);
-            continue;
-        }
-        if (line.rfind("@@E@@", 0) != 0) continue;
-        line.remove_prefix(5);
-
-        size_t p1 = line.find('|');
-        if (p1 == std::string_view::npos) continue;
-        size_t p2 = line.find('|', p1 + 1);
-        if (p2 == std::string_view::npos) continue;
-        size_t p3 = line.find('|', p2 + 1);
-        if (p3 == std::string_view::npos) continue;
-        size_t p4 = line.find('|', p3 + 1);
-        if (p4 == std::string_view::npos) continue;
-
-        std::string fType(line.substr(0, p1));
-        for (char& c : fType) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-        long long sz = atoll(std::string(line.substr(p1 + 1, p2 - (p1 + 1))).c_str());
-        long long mtSec = atoll(std::string(line.substr(p2 + 1, p3 - (p2 + 1))).c_str());
-        std::string pm(line.substr(p3 + 1, p4 - (p3 + 1)));
-        std::string nameStr(line.substr(p4 + 1));
-        if (nameStr.rfind("./", 0) == 0) nameStr.erase(0, 2);
-        if (nameStr.empty() || nameStr == "." || nameStr == ".." || nameStr == "*" || nameStr == ".*") continue;
-        bool alreadyAdded = false;
-        for (const auto& existing : items) {
-            if (existing.name == nameStr) { alreadyAdded = true; break; }
-        }
-        if (alreadyAdded) continue;
-
-        std::string lowerStr = nameStr;
-        for (char& c : lowerStr) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-        if (!query.empty() && lowerStr.find(query) == std::string::npos) continue;
-
-        bool isDir = (fType.find("dir") != std::string::npos) || (!pm.empty() && pm[0] == 'd');
-        std::string full = (resolvedPwd == "/") ? ("/" + nameStr) : (resolvedPwd + "/" + nameStr);
-        items.push_back(RemoteItem{
-            std::move(nameStr),
-            std::move(lowerStr),
-            std::move(full),
-            isDir,
-            isDir ? 0LL : sz,
-            mtSec * 1000LL,
-            std::move(pm)
-        });
-    }
-
-    std::sort(items.begin(), items.end(), [](const RemoteItem& a, const RemoteItem& b) {
-        if (a.isDir != b.isDir) return a.isDir > b.isDir;
-        return a.lowerName < b.lowerName;
-    });
-
-    std::string out = "OK\n" + resolvedPwd + "\n";
-    out.reserve(out.size() + items.size() * 64);
-    for (const auto& e : items) {
-        out += e.name;
-        out.push_back('\t');
-        out += e.fullPath;
-        out.push_back('\t');
-        out += (e.isDir ? "1\t" : "0\t");
-        out += std::to_string(e.sizeBytes);
-        out.push_back('\t');
-        out += std::to_string(e.mtimeMs);
-        out.push_back('\t');
-        out += e.perms;
-        out.push_back('\n');
-    }
+    char* parsed = mtermux_rs_parse_sftp_listing(
+        rawOut.data(),
+        rawOut.size(),
+        remoteDir.c_str(),
+        query.c_str());
+    std::string out = parsed ? std::string(parsed) : ("OK\n" + remoteDir + "\n");
+    mtermux_rs_free_string(parsed);
     return toJStringSafe(env, out);
 }
 
@@ -5128,36 +4940,11 @@ Java_com_mtermux_app_TermuxActivity_nativeGenerateColorSpec2026Palette(
 JNIEXPORT jstring JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeDiscoverCustomFonts(JNIEnv* env, jclass /*clazz*/) {
     applyOryonSmartAffinity(true);
-    std::vector<std::string> searchDirs = {
-        "/data/data/com.mtermux/file/home/.termux",
-        "/data/data/com.mtermux/file/home",
-        "/sdcard/Download",
-        "/sdcard/Fonts",
-        "/sdcard/Documents"
-    };
-    std::string out;
-    for (const auto& dirPath : searchDirs) {
-        DIR* dir = opendir(dirPath.c_str());
-        if (!dir) continue;
-        struct dirent* ent = nullptr;
-        while ((ent = readdir(dir)) != nullptr) {
-            std::string name(ent->d_name);
-            if (name.size() < 5) continue;
-            std::string ext = name.substr(name.size() - 4);
-            for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            if (ext == ".ttf" || ext == ".otf") {
-                std::string fullPath = dirPath + "/" + name;
-                struct stat st{};
-                if (stat(fullPath.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 4096) {
-                    out += name + "\t" + fullPath + "\n";
-                }
-            }
-        }
-        closedir(dir);
-    }
+    char* discovered = mtermux_rs_discover_custom_fonts();
+    std::string out = discovered ? std::string(discovered) : std::string();
+    mtermux_rs_free_string(discovered);
     return toJStringSafe(env, out);
 }
-
 
 JNIEXPORT void JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeSetMaxScrollback(JNIEnv* /*env*/, jclass /*clazz*/, jint maxLines) {
@@ -5277,100 +5064,14 @@ Java_com_mtermux_app_TermuxActivity_nativeStageKeyOrParseFileZillaXml(
 }
 
 // ============================================================================
-static constexpr float kPi26 = 3.14159265358979323846f;
-// C++26 Unified Animation Engine, Liquid Geometry, Chmod & Directory Weight
+// Unified Animation Engine, Liquid Geometry, Chmod & Directory Weight
+// Delegated to memory-safe Rust core (`rust/mtermux-core-rs/src/{anim,fs_utils}.rs`).
 // ============================================================================
-namespace {
-
-[[nodiscard]] constexpr float evalCubicBezierYForXCpp26(float xTarget, float x1, float y1, float x2, float y2) noexcept {
-    float x = std::clamp(xTarget, 0.0f, 1.0f);
-    if (x <= 0.0f) return 0.0f;
-    if (x >= 1.0f) return 1.0f;
-    float t = x;
-    for (int i = 0; i < 6; ++i) {
-        float inv = 1.0f - t;
-        float bx = 3.0f * inv * inv * t * x1 + 3.0f * inv * t * t * x2 + t * t * t;
-        float dbx = 3.0f * inv * inv * x1 + 6.0f * inv * t * (x2 - x1) + 3.0f * t * t * (1.0f - x2);
-        if (dbx > 1e-5f || dbx < -1e-5f) {
-            t = std::clamp(t - (bx - x) / dbx, 0.0f, 1.0f);
-        }
-    }
-    float inv = 1.0f - t;
-    return 3.0f * inv * inv * t * y1 + 3.0f * inv * t * t * y2 + t * t * t;
-}
-
-[[nodiscard]] inline float evalAnimCurveCpp26(int curveType, float rawT) noexcept {
-    float t = std::clamp(rawT, 0.0f, 1.0f);
-    switch (curveType) {
-        case 0: // CURVE_SPATIAL: PathInterpolator(0.22, 1.0, 0.36, 1.0)
-            return evalCubicBezierYForXCpp26(t, 0.22f, 1.0f, 0.36f, 1.0f);
-        case 1: // CURVE_PREDICTIVE: PathInterpolator(0.18, 1.0, 0.30, 1.0)
-            return evalCubicBezierYForXCpp26(t, 0.18f, 1.0f, 0.30f, 1.0f);
-        case 2: { // CURVE_OVERSHOOT_SOFT (tension = 1.9f)
-            float u = t - 1.0f;
-            return u * u * ((1.9f + 1.0f) * u + 1.9f) + 1.0f;
-        }
-        case 3: { // CURVE_OVERSHOOT_BOUNCE (tension = 2.2f)
-            float u = t - 1.0f;
-            return u * u * ((2.2f + 1.0f) * u + 2.2f) + 1.0f;
-        }
-        case 4: { // CURVE_LIQUID_LEAD
-            float inv = 1.0f - t;
-            return 1.0f - inv * inv * inv * inv;
-        }
-        case 5: { // CURVE_LIQUID_TRAIL
-            if (t < 0.26f) {
-                float r = t / 0.26f;
-                return r * r * 0.16f;
-            }
-            float p = (t - 0.26f) / 0.74f;
-            float spring = 1.0f - std::exp(-4.8f * p) * std::cos(4.6f * p);
-            return std::clamp(0.16f + 0.84f * spring, 0.0f, 1.03f);
-        }
-        default:
-            return t;
-    }
-}
-
-static void sumDirWeightRecursiveCpp26(
-    const char* dirPath,
-    int depth,
-    long long& totalBytes,
-    long long& fileCount
-) noexcept {
-    if (!dirPath || depth > 24 || fileCount > 150000) return;
-    DIR* d = opendir(dirPath);
-    if (!d) return;
-    struct dirent* de = nullptr;
-    while ((de = readdir(d)) != nullptr) {
-        const char* n = de->d_name;
-        if (strcmp(n, ".") == 0 || strcmp(n, "..") == 0) continue;
-        std::string full = (strcmp(dirPath, "/") == 0)
-            ? (std::string("/") + n)
-            : (std::string(dirPath) + "/" + n);
-        struct stat st{};
-        if (lstat(full.c_str(), &st) == 0) {
-            if (S_ISREG(st.st_mode)) {
-                totalBytes += static_cast<long long>(st.st_size);
-                fileCount++;
-            } else if (S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode)) {
-                sumDirWeightRecursiveCpp26(full.c_str(), depth + 1, totalBytes, fileCount);
-            }
-        }
-    }
-    closedir(d);
-}
-
-} // namespace
-
 JNIEXPORT jfloat JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeEvalAnimCurve(
-    JNIEnv* /*env*/,
-    jclass /*clazz*/,
-    jint curveType,
-    jfloat t
-) {
-    return evalAnimCurveCpp26(static_cast<int>(curveType), static_cast<float>(t));
+    JNIEnv* /*env*/, jclass /*clazz*/, jint curveType, jfloat rawT) {
+    return static_cast<jfloat>(mtermux_rs_eval_anim_curve(
+        static_cast<int32_t>(curveType), static_cast<float>(rawT)));
 }
 
 JNIEXPORT jfloatArray JNICALL
@@ -5385,50 +5086,22 @@ Java_com_mtermux_app_TermuxActivity_nativeComputeLiquidPillStep(
     jfloat endRight,
     jfloat liveOuterW,
     jfloat liveTabW,
-    jfloat minPillW
-) {
-    float t = std::clamp(static_cast<float>(rawT), 0.0f, 1.0f);
-    float outerW = std::max(24.0f, static_cast<float>(liveOuterW));
-    float tabW = std::max(1.0f, static_cast<float>(liveTabW));
-    float eLeft = std::clamp(static_cast<float>(endLeft), 0.0f, std::max(0.0f, outerW - tabW));
-    float eRight = std::clamp(static_cast<float>(endRight), eLeft + 1.0f, std::max(eLeft + 1.0f, outerW));
-
-    float curLeft = eLeft;
-    float curRight = eRight;
-    float scaleY = 1.0f;
-
-    if (t < 0.999f) {
-        float sLeft = std::clamp(static_cast<float>(startLeft), 0.0f, std::max(0.0f, outerW - 1.0f));
-        float sRight = std::clamp(static_cast<float>(startRight), sLeft + 1.0f, std::max(sLeft + 1.0f, outerW));
-        float leadT = evalAnimCurveCpp26(4, t);
-        float trailT = evalAnimCurveCpp26(5, t);
-        if (movingRight) {
-            curLeft = sLeft + (eLeft - sLeft) * trailT;
-            curRight = sRight + (eRight - sRight) * leadT;
-        } else {
-            curLeft = sLeft + (eLeft - sLeft) * leadT;
-            curRight = sRight + (eRight - sRight) * trailT;
-        }
-        float rawW = std::max(1.0f, curRight - curLeft);
-        float stretchRatio = std::clamp(rawW / tabW, 0.86f, 1.75f);
-        float settleBounce = (t > 0.65f)
-            ? (0.03f * std::sin(((t - 0.65f) / 0.35f) * kPi26))
-            : 0.0f;
-        scaleY = std::clamp(
-            std::clamp(1.0f / std::sqrt(stretchRatio), 0.90f, 1.02f) + settleBounce,
-            0.90f,
-            1.04f
-        );
-    }
-
-    float clampedLeft = std::clamp(curLeft, 0.0f, std::max(0.0f, outerW - 1.0f));
-    float minRight = std::min(clampedLeft + std::max(12.0f, static_cast<float>(minPillW)), outerW);
-    float clampedRight = std::clamp(curRight, minRight, std::max(minRight, outerW));
-    float curW = std::max(1.0f, clampedRight - clampedLeft);
-
-    jfloat out[3] = {clampedLeft, curW, scaleY};
+    jfloat minPillW) {
+    float xyz[3] = {0.0f, 0.0f, 1.0f};
+    mtermux_rs_compute_liquid_pill_step(
+        static_cast<float>(rawT),
+        movingRight != JNI_FALSE,
+        static_cast<float>(startLeft),
+        static_cast<float>(startRight),
+        static_cast<float>(endLeft),
+        static_cast<float>(endRight),
+        static_cast<float>(liveOuterW),
+        static_cast<float>(liveTabW),
+        static_cast<float>(minPillW),
+        xyz);
     jfloatArray arr = env->NewFloatArray(3);
-    if (arr != nullptr) {
+    if (arr) {
+        jfloat out[3] = {xyz[0], xyz[1], xyz[2]};
         env->SetFloatArrayRegion(arr, 0, 3, out);
     }
     return arr;
@@ -5436,90 +5109,28 @@ Java_com_mtermux_app_TermuxActivity_nativeComputeLiquidPillStep(
 
 JNIEXPORT jlongArray JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeCalculateDirWeight(
-    JNIEnv* env,
-    jclass /*clazz*/,
-    jstring jDirPath
-) {
+    JNIEnv* env, jclass /*clazz*/, jstring jDirPath) {
+    applyOryonSmartAffinity(true);
     std::string dirPath = jstringToStdString(env, jDirPath);
-    long long totalBytes = 0;
-    long long fileCount = 0;
-    if (!dirPath.empty()) {
-        if (access(dirPath.c_str(), R_OK) == 0) {
-            sumDirWeightRecursiveCpp26(dirPath.c_str(), 0, totalBytes, fileCount);
-        }
-        if (totalBytes == 0 && fileCount == 0) {
-            std::string rootOut;
-            std::string cmd = "du -sb -- " + shellEscapeSingleCpp(dirPath);
-            if (execRootShellCommandCpp26(cmd, rootOut, 5000) && !rootOut.empty()) {
-                totalBytes = atoll(rootOut.c_str());
-            }
-        }
-    }
-    jlong res[2] = {static_cast<jlong>(totalBytes), static_cast<jlong>(fileCount)};
+    int64_t totalBytes = 0;
+    int64_t fileCount = 0;
+    mtermux_rs_calculate_dir_weight(dirPath.c_str(), &totalBytes, &fileCount);
     jlongArray arr = env->NewLongArray(2);
-    if (arr != nullptr) {
-        env->SetLongArrayRegion(arr, 0, 2, res);
+    if (arr) {
+        jlong out[2] = {static_cast<jlong>(totalBytes), static_cast<jlong>(fileCount)};
+        env->SetLongArrayRegion(arr, 0, 2, out);
     }
     return arr;
 }
 
 JNIEXPORT jstring JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeConvertChmodInfo(
-    JNIEnv* env,
-    jclass /*clazz*/,
-    jstring jInput,
-    jboolean isDir,
-    jint bitMaskOverride
-) {
-    int mask = 0;
-    if (bitMaskOverride >= 0) {
-        mask = static_cast<int>(bitMaskOverride) & 0777;
-    } else {
-        std::string s = trimCpp(jstringToStdString(env, jInput));
-        bool allOctal = (s.size() >= 3);
-        for (char c : s) {
-            if (c < '0' || c > '7') { allOctal = false; break; }
-        }
-        if (allOctal) {
-            std::string last3 = s.substr(s.size() - 3);
-            mask = ((last3[0] - '0') << 6) | ((last3[1] - '0') << 3) | (last3[2] - '0');
-        } else {
-            std::string rwx = (s.size() >= 10) ? s.substr(1, 9) : ((s.size() == 9) ? s : "");
-            if (rwx.size() == 9) {
-                for (int g = 0; g < 3; ++g) {
-                    int d = 0;
-                    char cr = rwx[static_cast<size_t>(g * 3 + 0)];
-                    char cw = rwx[static_cast<size_t>(g * 3 + 1)];
-                    char cx = rwx[static_cast<size_t>(g * 3 + 2)];
-                    if (cr == 'r') d |= 4;
-                    if (cw == 'w') d |= 2;
-                    if (cx == 'x' || cx == 's' || cx == 't') d |= 1;
-                    mask |= (d << ((2 - g) * 3));
-                }
-            } else {
-                mask = isDir ? 0755 : 0644;
-            }
-        }
-    }
-    int u = (mask >> 6) & 7;
-    int g = (mask >> 3) & 7;
-    int o = mask & 7;
-    char octal[4] = {
-        static_cast<char>('0' + u),
-        static_cast<char>('0' + g),
-        static_cast<char>('0' + o),
-        '\0'
-    };
-    char sym[11];
-    sym[0] = isDir ? 'd' : '-';
-    const int groups[3] = {u, g, o};
-    for (int i = 0; i < 3; ++i) {
-        sym[i * 3 + 1] = (groups[i] & 4) ? 'r' : '-';
-        sym[i * 3 + 2] = (groups[i] & 2) ? 'w' : '-';
-        sym[i * 3 + 3] = (groups[i] & 1) ? 'x' : '-';
-    }
-    sym[10] = '\0';
-    std::string out = std::string(octal) + "\t" + std::string(sym) + "\t" + std::to_string(mask);
+    JNIEnv* env, jclass /*clazz*/, jstring jInput, jboolean isDir, jint bitMaskOverride) {
+    std::string input = jstringToStdString(env, jInput);
+    char* converted = mtermux_rs_convert_chmod_info(
+        input.c_str(), isDir != JNI_FALSE, static_cast<int32_t>(bitMaskOverride));
+    std::string out = converted ? std::string(converted) : std::string("000\t----------\t0");
+    mtermux_rs_free_string(converted);
     return toJStringSafe(env, out);
 }
 

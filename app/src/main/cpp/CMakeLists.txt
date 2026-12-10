@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22.1)
-project(mtermux-core LANGUAGES C CXX ASM)
+project(mtermux-core LANGUAGES C CXX)
 
 # Automatically use ccache when available to cache C++ object compilation across builds
 find_program(CCACHE_PROGRAM ccache)
@@ -29,7 +29,8 @@ set(COMMON_CXX_FLAGS
     -fvisibility=hidden -fdata-sections -ffunction-sections
 )
 
-# Locate pre-built Rust core staticlib (built by Cargo for aarch64-linux-android)
+# Locate pre-built Rust core staticlib (built by Cargo for aarch64-linux-android,
+# containing core algorithms + 16 KB page-aligned bootstrap-aarch64.zip blob)
 if(NOT DEFINED MTERMUX_RUST_LIB OR MTERMUX_RUST_LIB STREQUAL "")
     get_filename_component(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSOLUTE)
     set(MTERMUX_RUST_LIB "${REPO_ROOT}/rust/target/aarch64-linux-android/release/libmtermux_core_rs.a")
@@ -44,12 +45,7 @@ set_target_properties(mtermux-rust-core PROPERTIES
     IMPORTED_LOCATION "${MTERMUX_RUST_LIB}"
 )
 
-set_source_files_properties(termux-bootstrap-zip.S PROPERTIES
-    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/bootstrap-aarch64.zip"
-)
-
 add_library(mtermux-core SHARED
-    termux-bootstrap-zip.S
     termux_core.cpp
 )
 
@@ -59,7 +55,6 @@ add_library(mtermux-redirect SHARED
 
 target_compile_options(mtermux-core PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:${COMMON_CXX_FLAGS}>
-    "-Wa,-I${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
 target_compile_options(mtermux-redirect PRIVATE
@@ -100,25 +95,5 @@ set(COMMON_LINK_FLAGS
 target_link_options(mtermux-core PRIVATE ${COMMON_LINK_FLAGS})
 target_link_options(mtermux-redirect PRIVATE ${COMMON_LINK_FLAGS})
 
-# Note: libmtermux-open.so and libmtermux-clip.so are now built in pure Rust
+# Note: libmtermux-open.so, libmtermux-clip.so, and libmtermux-exec.so are built in pure Rust
 # from rust/mtermux-bins and packaged via app/src/main/jniLibs/arm64-v8a/.
-add_executable(mtermux-exec
-    mtermux_exec.cpp
-)
-
-set_target_properties(mtermux-exec PROPERTIES
-    OUTPUT_NAME "mtermux-exec"
-    PREFIX "lib"
-    SUFFIX ".so"
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}"
-)
-
-target_compile_options(mtermux-exec PRIVATE
-    $<$<COMPILE_LANGUAGE:CXX>:${COMMON_CXX_FLAGS} -fPIE>
-)
-
-if(HAS_ARMV8_2)
-    target_compile_options(mtermux-exec PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-march=armv8.2-a+crypto+dotprod+fp16>)
-endif()
-
-target_link_options(mtermux-exec PRIVATE ${COMMON_LINK_FLAGS} -pie)

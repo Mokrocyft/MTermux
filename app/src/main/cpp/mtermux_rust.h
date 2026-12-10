@@ -28,6 +28,62 @@ void mtermux_rs_compute_m3_loading_polygon(
     float* out_coords
 );
 
+// Unified Animation Engine & Liquid Pill Physics
+float mtermux_rs_eval_anim_curve(int32_t curve_type, float raw_t);
+void mtermux_rs_compute_liquid_pill_step(
+    float raw_t,
+    bool moving_right,
+    float start_left,
+    float start_right,
+    float end_left,
+    float end_right,
+    float live_outer_w,
+    float live_tab_w,
+    float min_pill_w,
+    float* out_xyz
+);
+
+// Filesystem & SFTP utilities
+char* mtermux_rs_convert_chmod_info(const char* input_ptr, bool is_dir, int32_t bit_mask_override);
+void mtermux_rs_calculate_dir_weight(
+    const char* dir_path_ptr,
+    int64_t* out_total_bytes,
+    int64_t* out_file_count
+);
+char* mtermux_rs_discover_custom_fonts(void);
+char* mtermux_rs_parse_sftp_listing(
+    const char* raw_out_ptr,
+    size_t raw_out_len,
+    const char* initial_remote_dir_ptr,
+    const char* search_query_ptr
+);
+
+// SSH Command Builder, Parser & FileZilla XML Parser
+char* mtermux_rs_build_ssh_command(
+    const char* askpass_prefix_ptr,
+    const char* host_ptr,
+    int32_t port,
+    const char* user_ptr,
+    int32_t auth_type,
+    const char* key_to_use_ptr,
+    const char* local_fwds_ptr,
+    const char* remote_fwds_ptr,
+    const char* dynamic_port_ptr,
+    const char* jump_host_ptr,
+    int32_t keep_alive_sec,
+    bool tunnel_only_n,
+    bool compression,
+    bool forward_agent,
+    bool ipv4_only,
+    const char* custom_flags_ptr,
+    const char* startup_cmd_ptr
+);
+char* mtermux_rs_parse_ssh_command(const char* raw_cmd_ptr);
+char* mtermux_rs_parse_filezilla_xml_raw(const char* xml_ptr);
+
+// Terminal Unicode / VT helpers
+int32_t mtermux_rs_char_display_width(uint32_t cp);
+
 // Multi-Language UTF-16 Code Syntax Highlighter Lexer (returns packed [start, end, cat] triples)
 int32_t* mtermux_rs_tokenize_code_syntax(
     const uint16_t* chars_ptr,
@@ -41,12 +97,6 @@ bool mtermux_rs_md5_file_hex(const char* path_ptr, char* out_hex);
 
 // dpkg/status parser & sorter (returns TSV string; free with mtermux_rs_free_string)
 char* mtermux_rs_parse_dpkg_status(const char* content_ptr, size_t content_len);
-
-// SSH command parser (returns 13-field TSV; free with mtermux_rs_free_string)
-char* mtermux_rs_parse_ssh_command(const char* raw_cmd_ptr);
-
-// FileZilla XML <Server> parser (returns 6-field TSV lines; free with mtermux_rs_free_string)
-char* mtermux_rs_parse_filezilla_xml_raw(const char* xml_ptr);
 
 // LD_PRELOAD redirect path-rewriting, container parent classifier, and 16-byte ELF patcher
 bool mtermux_rs_is_container_parent_dir(const char* path_ptr);

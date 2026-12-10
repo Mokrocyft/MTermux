@@ -34,11 +34,6 @@ jobs:
         with:
           node-version: 'latest'
 
-      - name: Python
-        uses: actions/setup-python@main
-        with:
-          python-version: '3.x'
-
       - name: Java
         uses: actions/setup-java@main
         with:
@@ -55,9 +50,9 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/registry
             rust/target
-          key: mtermux-rust-v1-${{ runner.os }}-${{ hashFiles('rust/Cargo.toml', 'rust/**/Cargo.toml', 'rust/**/*.rs') }}
+          key: mtermux-rust-v2-${{ runner.os }}-${{ hashFiles('rust/Cargo.toml', 'rust/**/Cargo.toml', 'rust/**/*.rs') }}
           restore-keys: |
-            mtermux-rust-v1-${{ runner.os }}-
+            mtermux-rust-v2-${{ runner.os }}-
 
       - name: Setup Rust Toolchain (stable + aarch64-linux-android)
         run: |
@@ -75,7 +70,6 @@ jobs:
       - name: Run Rust Unit Tests & Static Checks
         run: |
           RUSTFLAGS="-D warnings" cargo test --manifest-path rust/Cargo.toml --workspace -- --nocapture
-          python3 -m py_compile scripts/update_bootstrap.py
 
       - name: CCache
         uses: hendrikmuhs/ccache-action@main
@@ -90,9 +84,14 @@ jobs:
             app/src/main/cpp/bootstrap-aarch64.zip
             app/src/main/cpp/.bootstrap_patched_mtermux_v6.stamp
             app/src/main/assets/fonts/JetBrainsMono.ttf
-          key: mtermux-bootstrap-v6-${{ hashFiles('scripts/update_bootstrap.py', 'gradle.properties') }}
+          key: mtermux-bootstrap-v7-${{ hashFiles('rust/mtermux-bootstrap/src/main.rs', 'gradle.properties') }}
           restore-keys: |
-            mtermux-bootstrap-v6-
+            mtermux-bootstrap-v7-
+
+      - name: Bootstrap (Pure Rust)
+        run: |
+          chmod +x ./gradlew
+          RUSTFLAGS="-D warnings" cargo run --manifest-path rust/Cargo.toml --release -p mtermux-bootstrap
 
       - name: Cache Gradle
         uses: actions/cache@main
@@ -101,9 +100,9 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
             app/.cxx
-          key: mtermux-gradle-cxx-v7-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml', 'app/src/main/cpp/CMakeLists.txt', 'rust/Cargo.toml', 'rust/**/Cargo.toml') }}
+          key: mtermux-gradle-cxx-v8-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml', 'app/src/main/cpp/CMakeLists.txt', 'rust/Cargo.toml', 'rust/**/Cargo.toml') }}
           restore-keys: |
-            mtermux-gradle-cxx-v7-${{ runner.os }}-
+            mtermux-gradle-cxx-v8-${{ runner.os }}-
 
       - name: Cache CMake 4.5.1
         id: cache-cmake
@@ -174,18 +173,14 @@ jobs:
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="${NDK_BIN}/llvm-ar"
           export RUSTFLAGS="-D warnings -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
 
-          cargo build --manifest-path rust/Cargo.toml --release --target aarch64-linux-android --workspace
+          cargo build --manifest-path rust/Cargo.toml --release --target aarch64-linux-android -p mtermux-core-rs -p mtermux-bins
 
           mkdir -p app/src/main/jniLibs/arm64-v8a
           cp -f rust/target/aarch64-linux-android/release/mtermux-open app/src/main/jniLibs/arm64-v8a/libmtermux-open.so
           cp -f rust/target/aarch64-linux-android/release/mtermux-clip app/src/main/jniLibs/arm64-v8a/libmtermux-clip.so
-          chmod 755 app/src/main/jniLibs/arm64-v8a/libmtermux-open.so app/src/main/jniLibs/arm64-v8a/libmtermux-clip.so
+          cp -f rust/target/aarch64-linux-android/release/mtermux-exec app/src/main/jniLibs/arm64-v8a/libmtermux-exec.so
+          chmod 755 app/src/main/jniLibs/arm64-v8a/libmtermux-open.so app/src/main/jniLibs/arm64-v8a/libmtermux-clip.so app/src/main/jniLibs/arm64-v8a/libmtermux-exec.so
           ls -lh rust/target/aarch64-linux-android/release/libmtermux_core_rs.a app/src/main/jniLibs/arm64-v8a/
-
-      - name: Bootstrap
-        run: |
-          chmod +x ./gradlew scripts/update_bootstrap.py
-          python3 scripts/update_bootstrap.py
 
       - name: Build APK & Generate Build Telemetry
         env:
@@ -233,7 +228,6 @@ jobs:
           fi
 
           APKSIGNER_JAR=$(find "${ANDROID_HOME}/build-tools" -name apksigner.jar | sort -V | tail -n 1)
-          SIGN_VERIFY_OUT="N/A"
           if [ -n "$APKSIGNER_JAR" ]; then
             if [ ! -f dist/MTermux-release.apk.idsig ]; then
               java --enable-native-access=ALL-UNNAMED -jar "$APKSIGNER_JAR" sign \
@@ -248,120 +242,14 @@ jobs:
                 --out dist/MTermux-release.apk \
                 dist/MTermux-release.apk
             fi
-            SIGN_VERIFY_OUT=$(java --enable-native-access=ALL-UNNAMED -jar "$APKSIGNER_JAR" verify --verbose --v4-signature-file dist/MTermux-release.apk.idsig dist/MTermux-release.apk || true)
-            echo "$SIGN_VERIFY_OUT"
+            java --enable-native-access=ALL-UNNAMED -jar "$APKSIGNER_JAR" verify --verbose --v4-signature-file dist/MTermux-release.apk.idsig dist/MTermux-release.apk || true
           fi
 
           if [ "$SIGN_KS" = "/tmp/mtermux_release_secret.jks" ]; then
             rm -f "$SIGN_KS"
           fi
 
-          python3 - << 'EOF'
-          import os, subprocess, zipfile, hashlib, datetime
-
-          def sh(cmd):
-              try:
-                  return subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT, text=True).strip()
-              except Exception as e:
-                  return str(e)
-
-          os_name = sh("grep PRETTY_NAME /etc/os-release | cut -d= -f2 | tr -d '\"'") or sh("uname -sr")
-          kernel = sh("uname -r")
-          java_ver = sh("java -version").splitlines()[0] if sh("java -version") else "Unknown"
-          rust_ver = sh("rustc --version")
-          python_ver = sh("python3 --version")
-          node_ver = sh("node -v")
-          cmake_ver = sh("cmake --version").splitlines()[0] if sh("cmake --version") else "N/A"
-          ccache_ver = sh("ccache --version").splitlines()[0] if sh("ccache --version") else "N/A"
-          ccache_stats = sh("ccache -s")
-
-          versions = {}
-          if os.path.exists("gradle/libs.versions.toml"):
-              with open("gradle/libs.versions.toml") as vf:
-                  for line in vf:
-                      if "=" in line and not line.strip().startswith("["):
-                          k, v = line.split("=", 1)
-                          versions[k.strip()] = v.strip().strip('"')
-
-          bs_path = "app/src/main/cpp/bootstrap-aarch64.zip"
-          bs_size = os.path.getsize(bs_path) if os.path.exists(bs_path) else 0
-          bs_pkgs = {}
-          total_bs_pkgs = 0
-          if os.path.exists(bs_path):
-              with zipfile.ZipFile(bs_path, "r") as zf:
-                  if "var/lib/dpkg/status" in zf.namelist():
-                      st_txt = zf.read("var/lib/dpkg/status").decode("utf-8", errors="replace")
-                      for block in st_txt.strip().split("\n\n"):
-                          p_name = None
-                          p_ver = None
-                          for ln in block.splitlines():
-                              if ln.startswith("Package:"):
-                                  p_name = ln.split(":", 1)[1].strip()
-                              elif ln.startswith("Version:"):
-                                  p_ver = ln.split(":", 1)[1].strip()
-                          if p_name and p_ver:
-                              total_bs_pkgs += 1
-                              bs_pkgs[p_name] = p_ver
-
-          apk_path = "dist/MTermux-release.apk"
-          idsig_path = "dist/MTermux-release.apk.idsig"
-          apk_size = os.path.getsize(apk_path) if os.path.exists(apk_path) else 0
-          idsig_size = os.path.getsize(idsig_path) if os.path.exists(idsig_path) else 0
-          apk_sha256 = hashlib.sha256(open(apk_path, "rb").read()).hexdigest() if os.path.exists(apk_path) else "N/A"
-
-          key_pkgs = ["bash", "apt", "dpkg", "openssh", "openssl", "coreutils", "ncurses", "readline", "zlib", "libandroid-support", "ca-certificates", "termux-tools"]
-          pkg_rows = "\n".join(
-              f"| `{k}` | `{bs_pkgs.get(k, 'pre-bundled')}` |"
-              for k in key_pkgs if k in bs_pkgs
-          )
-
-          now_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-          md = f"""# ✦ MTermux Release — Build & Dependency Telemetry
-
-          > **Material 3 Expressive Edition (`com.mtermux`, Hybrid Rust + C++26 Core)** • Built on `{now_utc}`
-
-          ## 1. Выходные артефакты (Release Artifacts)
-          | Файл | Размер | SHA-256 / Статус |
-          | :--- | :--- | :--- |
-          | **`MTermux-release.apk`** | `{apk_size:,} bytes` (`{apk_size / (1024*1024):.2f} MB`) | `{apk_sha256}` |
-          | **`MTermux-release.apk.idsig`** | `{idsig_size:,} bytes` | `APK Signature Scheme v4 (.idsig)` |
-          | **`bootstrap-aarch64.zip`** | `{bs_size:,} bytes` (`{bs_size / (1024*1024):.2f} MB`) | `{total_bs_pkgs} pre-installed ARM64 packages` |
-
-          ## 2. Версии компиляторов, SDK и окружения (Toolchain & SDK)
-          | Компонент | Версия / Конфигурация |
-          | :--- | :--- |
-          | **Образ ОС (CI Runner)** | `{os_name}` (Kernel `{kernel}`) |
-          | **Ядро Rust** | `{rust_ver}` (`edition 2024`, `aarch64-linux-android`, 16 KB page aligned, `cargo test` passed) |
-          | **Стандарт C++ ядра** | `ISO C++26 (-std=c++26, -O3, ARMv8.2-A + Crypto + DotProd + FP16)` |
-          | **Версия Kotlin** | `{versions.get('kotlin', '2.5.0')}` |
-          | **Android Gradle Plugin (AGP)** | `{versions.get('agp', '9.6.0-alpha08')}` |
-          | **Android SDK (compile / target / min)** | `API {versions.get('compileSdk', '37')} (Android 17, Build-Tools {versions.get('buildTools', '37.0.0')})` |
-          | **Android NDK** | `{versions.get('ndk', '31.0.16996043')}` (`c++_static`, 16 KB page size aligned) |
-          | **Java / JDK Toolchain** | `{java_ver}` |
-          | **Python / Node.js** | `{python_ver}` / `{node_ver}` |
-          | **CMake** | `{cmake_ver}` |
-          | **CCache** | `{ccache_ver}` |
-
-          ## 3. Ключевые пакеты в составе Bootstrap (`{total_bs_pkgs}` пакетов из коробки)
-          | Пакет (`aarch64`) | Версия |
-          | :--- | :--- |
-          {pkg_rows}
-
-          ## 4. Статистика компиляторного кэша (`ccache -s`)
-          ```text
-          {ccache_stats}
-          ```
-          """
-          md_clean = "\n".join(line[10:] if line.startswith("          ") else line for line in md.strip().splitlines()) + "\n"
-          with open("dist/BUILD-INFO.md", "w", encoding="utf-8") as out:
-              out.write(md_clean)
-          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
-          if summary_path:
-              with open(summary_path, "a", encoding="utf-8") as sf:
-                  sf.write(md_clean)
-          print("Generated dist/BUILD-INFO.md successfully!")
-          EOF
-
+          rust/target/release/mtermux-bootstrap --telemetry
           ls -lh dist/
 
       - name: Upload APK & Build Telemetry

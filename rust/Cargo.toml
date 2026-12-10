@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "mtermux-core-rs",
     "mtermux-bins",
+    "mtermux-bootstrap",
 ]
 
 [profile.release]
@@ -11,3 +12,6 @@ lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
+
+[profile.release.package.mtermux-bins]
+opt-level = "z"
