@@ -8,6 +8,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: mtermux-${{ github.ref }}
   cancel-in-progress: true
@@ -24,68 +27,74 @@ jobs:
           git config --global advice.defaultBranchName false
 
       - name: Checkout
-        uses: actions/checkout@main
+        uses: actions/checkout@v4
 
       - name: Node.js
-        uses: actions/setup-node@main
+        uses: actions/setup-node@v4
         with:
-          node-version: 'latest'
+          node-version: '24'
 
       - name: Python
-        uses: actions/setup-python@main
+        uses: actions/setup-python@v5
         with:
           python-version: '3.x'
 
       - name: Java
-        uses: actions/setup-java@main
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: |
-            28-ea
+            27
             25
           check-latest: true
 
       - name: CCache
-        uses: hendrikmuhs/ccache-action@main
+        uses: hendrikmuhs/ccache-action@v1.2
         with:
           key: mtermux-ccache
           max-size: 2G
 
       - name: Cache Bootstrap
-        uses: actions/cache@main
+        uses: actions/cache@v4
         with:
           path: |
             app/src/main/cpp/bootstrap-aarch64.zip
-            app/src/main/cpp/.bootstrap_patched_mtermux_v5.stamp
+            app/src/main/cpp/.bootstrap_patched_mtermux_v6.stamp
             app/src/main/assets/fonts/JetBrainsMono.ttf
-          key: mtermux-bootstrap-v5-${{ hashFiles('scripts/update_bootstrap.py') }}
+          key: mtermux-bootstrap-v6-${{ hashFiles('scripts/update_bootstrap.py', 'gradle.properties') }}
           restore-keys: |
-            mtermux-bootstrap-v5-
+            mtermux-bootstrap-v6-
 
       - name: Cache Gradle
-        uses: actions/cache@main
+        uses: actions/cache@v4
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
             app/.cxx
-          key: mtermux-gradle-cxx-v5-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml', 'app/src/main/cpp/CMakeLists.txt') }}
+          key: mtermux-gradle-cxx-v6-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml', 'app/src/main/cpp/CMakeLists.txt') }}
           restore-keys: |
-            mtermux-gradle-cxx-v5-${{ runner.os }}-
+            mtermux-gradle-cxx-v6-${{ runner.os }}-
 
-      - name: Cache CMake 4.5.0-rc3
+      - name: Cache CMake 4.5.1
         id: cache-cmake
-        uses: actions/cache@main
+        uses: actions/cache@v4
         with:
-          path: ${{ env.ANDROID_HOME }}/cmake/4.5.0-rc3
-          key: mtermux-cmake-v2-4.5.0-rc3-${{ runner.os }}
+          path: ${{ env.ANDROID_HOME }}/cmake/4.5.1
+          key: mtermux-cmake-v3-4.5.1-${{ runner.os }}
 
-      - name: Install CMake 4.5.0-rc3
+      - name: Install CMake 4.5.1
         run: |
-          CMAKE_DIR="${ANDROID_HOME}/cmake/4.5.0-rc3"
+          CMAKE_DIR="${ANDROID_HOME}/cmake/4.5.1"
+          CMAKE_URL="https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-linux-x86_64.tar.gz"
+          CMAKE_SHA256="83b71181fb62b4fe8f26067a9321448572e7a43bd04ff6c7f54a24c33698f16d"
           if [ ! -x "${CMAKE_DIR}/bin/cmake.real" ]; then
             mkdir -p "${CMAKE_DIR}"
-            curl -fsSL "https://github.com/Kitware/CMake/releases/download/v4.5.0-rc3/cmake-4.5.0-rc3-linux-x86_64.tar.gz" | tar -xz --strip-components=1 -C "${CMAKE_DIR}"
+            TMP_TAR="/tmp/cmake-4.5.1-linux-x86_64.tar.gz"
+            curl -fsSL "${CMAKE_URL}" -o "${TMP_TAR}"
+            echo "${CMAKE_SHA256}  ${TMP_TAR}" | sha256sum -c -
+            tar -xzf "${TMP_TAR}" --strip-components=1 -C "${CMAKE_DIR}"
+            rm -f "${TMP_TAR}"
             mv "${CMAKE_DIR}/bin/cmake" "${CMAKE_DIR}/bin/cmake.real"
             printf '%s\n' '#!/usr/bin/env bash' 'args=()' 'for a in "$@"; do' '  case "$a" in' '    -H*) args+=("-S${a#-H}") ;;' '    *)   args+=("$a") ;;' '  esac' 'done' 'exec "$(dirname "$0")/cmake.real" "${args[@]}"' > "${CMAKE_DIR}/bin/cmake"
             chmod +x "${CMAKE_DIR}/bin/cmake"
@@ -96,9 +105,10 @@ jobs:
           echo "cmake.dir=${CMAKE_DIR}" >> local.properties.tmp
           mv local.properties.tmp local.properties
 
-      - name: SDK Licenses
+      - name: SDK Licenses & NDK/Build-Tools
         run: |
           JAVA_HOME="${JAVA_HOME_25_X64:-$JAVA_HOME}" yes 2>/dev/null | ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null 2>&1 || true
+          JAVA_HOME="${JAVA_HOME_25_X64:-$JAVA_HOME}" ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager --install "build-tools;37.0.2" "ndk;31.0.16996043" > /dev/null 2>&1 || true
 
       - name: Bootstrap
         run: |
@@ -108,21 +118,35 @@ jobs:
       - name: Build APK & Generate Build Telemetry
         env:
           TERMUX_PACKAGE_VARIANT: apt-android-7
+          MTERMUX_KEYSTORE_BASE64: ${{ secrets.MTERMUX_KEYSTORE_BASE64 }}
+          MTERMUX_KEYSTORE_PASS: ${{ secrets.MTERMUX_KEYSTORE_PASS }}
+          MTERMUX_KEY_ALIAS: ${{ secrets.MTERMUX_KEY_ALIAS }}
+          MTERMUX_KEY_PASS: ${{ secrets.MTERMUX_KEY_PASS }}
         run: |
-          if [ -n "${JAVA_HOME_28_X64:-}" ] && JAVA_HOME="$JAVA_HOME_28_X64" ./gradlew --version >/dev/null 2>&1; then
-            export JAVA_HOME="$JAVA_HOME_28_X64"
+          if [ -n "${JAVA_HOME_27_X64:-}" ] && JAVA_HOME="$JAVA_HOME_27_X64" ./gradlew --version >/dev/null 2>&1; then
+            export JAVA_HOME="$JAVA_HOME_27_X64"
           elif [ -n "${JAVA_HOME_25_X64:-}" ]; then
             export JAVA_HOME="$JAVA_HOME_25_X64"
           fi
           export PATH="$JAVA_HOME/bin:$PATH"
           java -version
 
-          if [ ! -f app/testkey_untrusted.jks ]; then
-            keytool -genkeypair -v -keystore app/testkey_untrusted.jks -alias alias -keyalg RSA -keysize 2048 -validity 10000 -storepass xrj45yWGLbsO7W0v -keypass xrj45yWGLbsO7W0v -dname "CN=MTermux, OU=Dev, O=MTermux, L=Unknown, ST=Unknown, C=US"
+          SIGN_KS="app/testkey_untrusted.jks"
+          SIGN_ALIAS="${MTERMUX_KEY_ALIAS:-alias}"
+          SIGN_STORE_PASS="${MTERMUX_KEYSTORE_PASS:-xrj45yWGLbsO7W0v}"
+          SIGN_KEY_PASS="${MTERMUX_KEY_PASS:-xrj45yWGLbsO7W0v}"
+
+          if [ -n "${MTERMUX_KEYSTORE_BASE64:-}" ]; then
+            SIGN_KS="/tmp/mtermux_release_secret.jks"
+            printf '%s' "$MTERMUX_KEYSTORE_BASE64" | base64 -d > "$SIGN_KS"
+            chmod 600 "$SIGN_KS"
+            export MTERMUX_KEYSTORE_PATH="$SIGN_KS"
+          elif [ ! -f "$SIGN_KS" ]; then
+            keytool -genkeypair -v -keystore "$SIGN_KS" -alias "$SIGN_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -storepass "$SIGN_STORE_PASS" -keypass "$SIGN_KEY_PASS" -dname "CN=MTermux, OU=Dev, O=MTermux, L=Unknown, ST=Unknown, C=US"
           fi
 
           ./gradlew assembleRelease \
-            -Dorg.gradle.java.installations.paths="${JAVA_HOME_28_X64:-},${JAVA_HOME_25_X64:-}" \
+            -Dorg.gradle.java.installations.paths="${JAVA_HOME_27_X64:-},${JAVA_HOME_25_X64:-}" \
             --build-cache \
             --parallel \
             --warning-mode all \
@@ -136,15 +160,15 @@ jobs:
             cp -f "$RELEASE_IDSIG" dist/MTermux-release.apk.idsig
           fi
 
-          APKSIGNER_JAR=$(find ${ANDROID_HOME}/build-tools -name apksigner.jar | sort -V | tail -n 1)
+          APKSIGNER_JAR=$(find "${ANDROID_HOME}/build-tools" -name apksigner.jar | sort -V | tail -n 1)
           SIGN_VERIFY_OUT="N/A"
           if [ -n "$APKSIGNER_JAR" ]; then
             if [ ! -f dist/MTermux-release.apk.idsig ]; then
               java --enable-native-access=ALL-UNNAMED -jar "$APKSIGNER_JAR" sign \
-                --ks app/testkey_untrusted.jks \
-                --ks-key-alias alias \
-                --ks-pass pass:xrj45yWGLbsO7W0v \
-                --key-pass pass:xrj45yWGLbsO7W0v \
+                --ks "$SIGN_KS" \
+                --ks-key-alias "$SIGN_ALIAS" \
+                --ks-pass "pass:${SIGN_STORE_PASS}" \
+                --key-pass "pass:${SIGN_KEY_PASS}" \
                 --v1-signing-enabled true \
                 --v2-signing-enabled true \
                 --v3-signing-enabled true \
@@ -154,6 +178,10 @@ jobs:
             fi
             SIGN_VERIFY_OUT=$(java --enable-native-access=ALL-UNNAMED -jar "$APKSIGNER_JAR" verify --verbose --v4-signature-file dist/MTermux-release.apk.idsig dist/MTermux-release.apk || true)
             echo "$SIGN_VERIFY_OUT"
+          fi
+
+          if [ "$SIGN_KS" = "/tmp/mtermux_release_secret.jks" ]; then
+            rm -f "$SIGN_KS"
           fi
 
           python3 - << 'EOF'
@@ -174,7 +202,6 @@ jobs:
           ccache_ver = sh("ccache --version").splitlines()[0] if sh("ccache --version") else "N/A"
           ccache_stats = sh("ccache -s")
 
-          # Parse versions from gradle/libs.versions.toml
           versions = {}
           if os.path.exists("gradle/libs.versions.toml"):
               with open("gradle/libs.versions.toml") as vf:
@@ -183,7 +210,6 @@ jobs:
                           k, v = line.split("=", 1)
                           versions[k.strip()] = v.strip().strip('"')
 
-          # Inspect bootstrap-aarch64.zip packages
           bs_path = "app/src/main/cpp/bootstrap-aarch64.zip"
           bs_size = os.path.getsize(bs_path) if os.path.exists(bs_path) else 0
           bs_pkgs = {}
@@ -233,10 +259,10 @@ jobs:
           | :--- | :--- |
           | **Образ ОС (CI Runner)** | `{os_name}` (Kernel `{kernel}`) |
           | **Стандарт C++ ядра** | `ISO C++26 (-std=c++26, -O3, ARMv8.2-A + Crypto + DotProd + FP16)` |
-          | **Версия Kotlin** | `{versions.get('kotlin', '2.5.0-Beta2')}` |
-          | **Android Gradle Plugin (AGP)** | `{versions.get('agp', '9.6.0-alpha02')}` |
-          | **Android SDK (compile / target / min)** | `API {versions.get('compileSdk', '37')} (Android 17)` |
-          | **Android NDK** | `{versions.get('ndk', '30.0.16248370')}` (`c++_static`, 16 KB page size aligned) |
+          | **Версия Kotlin** | `{versions.get('kotlin', '2.5.0')}` |
+          | **Android Gradle Plugin (AGP)** | `{versions.get('agp', '9.6.0-alpha08')}` |
+          | **Android SDK (compile / target / min)** | `API {versions.get('compileSdk', '37')} (Android 17, Build-Tools {versions.get('buildTools', '37.0.2')})` |
+          | **Android NDK** | `{versions.get('ndk', '31.0.16996043')}` (`c++_static`, 16 KB page size aligned) |
           | **Java / JDK Toolchain** | `{java_ver}` |
           | **Python / Node.js** | `{python_ver}` / `{node_ver}` |
           | **CMake** | `{cmake_ver}` |
@@ -265,7 +291,7 @@ jobs:
           ls -lh dist/
 
       - name: Upload APK & Build Telemetry
-        uses: actions/upload-artifact@main
+        uses: actions/upload-artifact@v4
         with:
           name: MTermux-release
           path: |

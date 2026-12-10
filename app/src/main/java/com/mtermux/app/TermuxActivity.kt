@@ -592,10 +592,6 @@ class TermuxActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         activeInstance = this
-        if (intent?.action == ACTION_EXIT_APP) {
-            exitAppCompletely()
-            return
-        }
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         useSystemDynamicColor = prefs.getBoolean(KEY_USE_SYSTEM_COLOR, true)
         appLangPref = prefs.getInt(KEY_APP_LANG, 0).coerceIn(0, MTermuxI18n.SUPPORTED_LANGUAGES.lastIndex)
@@ -612,8 +608,6 @@ class TermuxActivity : Activity() {
         keyRepeatIntervalMs = prefs.getInt(KEY_KEY_REPEAT_INTERVAL_MS, 90).coerceIn(30, 250)
 
         window.apply {
-            statusBarColor = 0xFF000000.toInt()
-            navigationBarColor = 0xFF000000.toInt()
             attributes = attributes.apply {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -823,9 +817,6 @@ class TermuxActivity : Activity() {
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
-        if (intent?.action == ACTION_EXIT_APP) {
-            exitAppCompletely()
-        }
     }
 
     internal fun exitAppCompletely() {
@@ -1293,11 +1284,30 @@ class TermuxActivity : Activity() {
         super.onPause()
     }
 
+    internal fun safeRunOnUiThread(block: () -> Unit) {
+        if (isFinishing || isDestroyed) return
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) {
+                block()
+            }
+        }
+    }
+
     override fun onDestroy() {
         if (activeInstance == this) {
             activeInstance = null
         }
-        onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backCallback)
+        try {
+            imeTransitionAnimator?.cancel()
+            imeTransitionAnimator = null
+            extraKeysScrollHideAnimator?.cancel()
+            extraKeysScrollHideAnimator = null
+        } catch (_: Throwable) {
+        }
+        try {
+            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backCallback)
+        } catch (_: Throwable) {
+        }
         nativeRegisterSurface(null)
         super.onDestroy()
     }
@@ -3354,8 +3364,6 @@ class TermuxActivity : Activity() {
                     WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
                     WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION
             )
-            statusBarColor = 0xFF000000.toInt()
-            navigationBarColor = 0xFF000000.toInt()
             setDimAmount(0f)
             setWindowAnimations(0)
             if (Build.VERSION.SDK_INT >= 29) {
@@ -6489,7 +6497,66 @@ class TermuxActivity : Activity() {
         return groupLayout
     }
 
-    // SSH Server Persistence & C++26 Bridge
+    // SSH Server Persistence (Android Keystore AES-256-GCM encryption for secrets) & C++26 Bridge
+    private fun getOrCreateSshKeystoreKey(): javax.crypto.SecretKey? {
+        return try {
+            val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            val alias = "mtermux_ssh_secrets_v1"
+            (ks.getKey(alias, null) as? javax.crypto.SecretKey) ?: run {
+                val kg = javax.crypto.KeyGenerator.getInstance(
+                    android.security.keystore.KeyProperties.KEY_ALGORITHM_AES,
+                    "AndroidKeyStore"
+                )
+                val spec = android.security.keystore.KeyGenParameterSpec.Builder(
+                    alias,
+                    android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or
+                        android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+                )
+                    .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build()
+                kg.init(spec)
+                kg.generateKey()
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun encryptSshSecret(plain: String): String {
+        if (plain.isEmpty() || plain.startsWith("encv1:")) return plain
+        return try {
+            val key = getOrCreateSshKeystoreKey() ?: return plain
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv
+            val ct = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+            val combined = ByteArray(iv.size + ct.size)
+            System.arraycopy(iv, 0, combined, 0, iv.size)
+            System.arraycopy(ct, 0, combined, iv.size, ct.size)
+            "encv1:" + android.util.Base64.encodeToString(combined, android.util.Base64.NO_WRAP)
+        } catch (_: Throwable) {
+            plain
+        }
+    }
+
+    private fun decryptSshSecret(stored: String): String {
+        if (!stored.startsWith("encv1:")) return stored
+        return try {
+            val key = getOrCreateSshKeystoreKey() ?: return ""
+            val combined = android.util.Base64.decode(stored.removePrefix("encv1:"), android.util.Base64.NO_WRAP)
+            if (combined.size <= 12) return ""
+            val iv = combined.copyOfRange(0, 12)
+            val ct = combined.copyOfRange(12, combined.size)
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, iv))
+            String(cipher.doFinal(ct), Charsets.UTF_8)
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
     private fun loadSshServers(): MutableList<SshServerProfile> {
         val rawV3 = prefs.getString("ssh_servers_v3", null)
         val isFromV3 = rawV3 != null
@@ -6508,7 +6575,7 @@ class TermuxActivity : Activity() {
                         port = parts[3].toIntOrNull() ?: 22,
                         username = parts[4],
                         authType = parts[5].toIntOrNull() ?: 0,
-                        secretOrKeyPath = parts.getOrNull(6) ?: "",
+                        secretOrKeyPath = decryptSshSecret(parts.getOrNull(6) ?: ""),
                         startupCommand = parts.getOrNull(7) ?: "",
                         useCompression = if (isFromV3) (parts.getOrNull(8) == "1") else false,
                         forwardAgent = (parts.getOrNull(9) ?: "0") == "1",
@@ -6537,7 +6604,7 @@ class TermuxActivity : Activity() {
                 s.port.toString(),
                 clean(s.username),
                 s.authType.toString(),
-                clean(s.secretOrKeyPath),
+                clean(encryptSshSecret(s.secretOrKeyPath)),
                 clean(s.startupCommand),
                 if (s.useCompression) "1" else "0",
                 if (s.forwardAgent) "1" else "0",
@@ -6664,8 +6731,6 @@ class TermuxActivity : Activity() {
                     WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
                     WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION
             )
-            statusBarColor = 0xFF000000.toInt()
-            navigationBarColor = 0xFF000000.toInt()
             setDimAmount(0f)
             setWindowAnimations(0)
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
@@ -6863,7 +6928,7 @@ class TermuxActivity : Activity() {
                         val res = nativeExecLocalRootCmd(zipCmd)
                         okZip = File(outZipPath).exists() || res.startsWith("OK")
                     }
-                    runOnUiThread {
+                    safeRunOnUiThread {
                         onFinished(okZip, outZipPath.substringAfterLast('/'))
                     }
                 } else {
@@ -6871,7 +6936,7 @@ class TermuxActivity : Activity() {
                     val joinedArgs = relNames.joinToString(" ") { shellEscapeSingle(it) }
                     val zipCmd = "cd -- ${shellEscapeSingle(baseDirStr)} && (zip -rq ${shellEscapeSingle(outZipPath)} -- $joinedArgs || python3 -m zipfile -c ${shellEscapeSingle(outZipPath)} $joinedArgs)"
                     val (ok, _) = runRemoteSftpViaCpp26(srv, zipCmd)
-                    runOnUiThread {
+                    safeRunOnUiThread {
                         onFinished(ok, outZipPath.substringAfterLast('/'))
                     }
                 }
@@ -7352,8 +7417,8 @@ class TermuxActivity : Activity() {
                 srvNull == lastTermPillSrvNull &&
                 termPillCountTv != null
             ) {
+                val countView = termPillCountTv ?: return@rebuildPillLambda
                 val newCountText = if (targetMode == 1) "${selectedSftpPaths.size}" else "${selectedPackageNames.size}"
-                val countView = termPillCountTv!!
                 if (countView.text.toString() != newCountText) {
                     countView.text = newCountText
                     animEngine.pulse(countView, 0.82f, 160L)
@@ -7453,7 +7518,7 @@ class TermuxActivity : Activity() {
                                     nativeExecLocalRootCmd("$op -- ${shellEscapeSingle(srcFile.absolutePath)} ${shellEscapeSingle(dst.absolutePath)}")
                                 }
                             }
-                            runOnUiThread {
+                            safeRunOnUiThread {
                                 fileClipSource = null
                                 batchClipSources.clear()
                                 rebuildUniversalTermPill(true)
@@ -7655,7 +7720,7 @@ class TermuxActivity : Activity() {
                                                 }
                                             }
                                         }
-                                        runOnUiThread {
+                                        safeRunOnUiThread {
                                             activeSftpRefreshCallback?.invoke(true, null)
                                         }
                                     }.start()
@@ -7757,11 +7822,15 @@ class TermuxActivity : Activity() {
                                     rebuildUniversalTermPill(true)
                                 } else {
                                     triggerHaptic(1.35f)
-                                    val pkgsToRemove = selectedPackageNames.joinToString(" ")
+                                    val safePkgs = selectedPackageNames
+                                        .filter { it.matches(Regex("^[a-zA-Z0-9][a-zA-Z0-9+._-]*$")) }
+                                        .joinToString(" ") { shellEscapeSingle(it) }
                                     selectedPackageNames.clear()
                                     trashConfirmExpanded = false
                                     dlg.dismiss()
-                                    nativeSendText("apt remove -y $pkgsToRemove\n", false)
+                                    if (safePkgs.isNotEmpty()) {
+                                        nativeSendText("apt remove -y -- $safePkgs\n", false)
+                                    }
                                 }
                             }
                         }
@@ -9566,16 +9635,16 @@ class TermuxActivity : Activity() {
                                 Runtime.getRuntime().exec(arrayOf("/system/bin/chmod", "644", targetPub.absolutePath)).waitFor()
                             }
                         } catch (_: Throwable) {}
-                        runOnUiThread {
+                        safeRunOnUiThread {
                             onDone(true, targetPriv.absolutePath, targetPriv)
                         }
                     } else {
-                        runOnUiThread {
+                        safeRunOnUiThread {
                             onDone(false, (errOut + "\n" + stdOut).trim().ifEmpty { "ssh-keygen exit $code" }, null)
                         }
                     }
                 } catch (e: Throwable) {
-                    runOnUiThread {
+                    safeRunOnUiThread {
                         onDone(false, e.message ?: "ssh-keygen error", null)
                     }
                 }
@@ -9865,13 +9934,13 @@ class TermuxActivity : Activity() {
                                                     File(sshVaultDir, "${dst.name}.pub").writeText("$pubOut\n")
                                                 }
                                             } catch (_: Throwable) {}
-                                            runOnUiThread {
+                                            safeRunOnUiThread {
                                                 Toast.makeText(this@TermuxActivity, tr("Импортирован ключ: ${dst.name}", "Imported key: ${dst.name}"), Toast.LENGTH_SHORT).show()
                                                 rebuildVaultList()
                                             }
                                         } else {
                                             val staged = nativeStageKeyOrParseFileZillaXml(content, false)
-                                            runOnUiThread {
+                                            safeRunOnUiThread {
                                                 if (staged.isNotEmpty()) {
                                                     Toast.makeText(this@TermuxActivity, tr("Ключ добавлен в хранилище", "Key staged in vault"), Toast.LENGTH_SHORT).show()
                                                     rebuildVaultList()
@@ -9881,7 +9950,7 @@ class TermuxActivity : Activity() {
                                             }
                                         }
                                     } catch (e: Throwable) {
-                                        runOnUiThread {
+                                        safeRunOnUiThread {
                                             Toast.makeText(this@TermuxActivity, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
                                         }
                                     }
@@ -10880,7 +10949,7 @@ class TermuxActivity : Activity() {
                                     val parsedLines = nativeStageKeyOrParseFileZillaXml(text, true).lines().filter { it.isNotBlank() }
                                     val first = parsedLines.firstOrNull()?.split("\t")
                                     if (first != null && first.size >= 6) {
-                                        runOnUiThread {
+                                        safeRunOnUiThread {
                                             labelEt.setText(first[0])
                                             hostEt.setText(first[1])
                                             portEt.setText(first[2])
@@ -10895,7 +10964,7 @@ class TermuxActivity : Activity() {
                                 } else {
                                     val stagedPath = nativeStageKeyOrParseFileZillaXml(text, false)
                                     if (stagedPath.isNotEmpty()) {
-                                        runOnUiThread {
+                                        safeRunOnUiThread {
                                             selectedAuth = 1
                                             secretEt.setText(stagedPath)
                                             rebuildAuthCard()
@@ -10903,13 +10972,13 @@ class TermuxActivity : Activity() {
                                             Toast.makeText(this@TermuxActivity, tr("Ключ сохранён в хранилище: $stagedPath", "Key saved in vault: $stagedPath"), Toast.LENGTH_SHORT).show()
                                         }
                                     } else {
-                                        runOnUiThread {
+                                        safeRunOnUiThread {
                                             Toast.makeText(this@TermuxActivity, tr("Не удалось распознать приватный ключ", "Unrecognized private key format"), Toast.LENGTH_SHORT).show()
                                         }
                                     }
                                 }
                             } catch (e: Throwable) {
-                                runOnUiThread {
+                                safeRunOnUiThread {
                                     Toast.makeText(this@TermuxActivity, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
                                 }
                             }
@@ -11004,7 +11073,7 @@ class TermuxActivity : Activity() {
             Thread {
                 val rtt = nativePingHostMs(srv.host, srv.port, 2200)
                 serverPingCacheMs[srv.id] = rtt
-                runOnUiThread {
+                safeRunOnUiThread {
                     if (badgeTv != null) {
                         if (rtt >= 0) {
                             badgeTv.text = "$rtt ${tr("мс", "ms")}"
@@ -11055,7 +11124,7 @@ class TermuxActivity : Activity() {
                         Thread {
                             val rtt = nativePingHostMs(s.host, s.port, 2200)
                             serverPingCacheMs[s.id] = rtt
-                            runOnUiThread {
+                            safeRunOnUiThread {
                                 if (badgeTv != null) {
                                     if (rtt >= 0) {
                                         badgeTv.text = "$rtt ${tr("мс", "ms")}"
@@ -12068,7 +12137,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                 totalBytes = duOut.trim().substringBefore('\t').substringBefore(' ').toLongOrNull() ?: 0L
                             }
                         }
-                        runOnUiThread {
+                        safeRunOnUiThread {
                             val fmtWeight = "${formatSize(totalBytes)} (${String.format(java.util.Locale.US, "%,d", totalBytes)} ${tr("байт", "bytes")})" +
                                 (if (countItems > 0L) " • $countItems ${tr("файл(ов)", "files")}" else "")
                             weightValueTv.text = fmtWeight
@@ -12321,7 +12390,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                 } catch (_: Throwable) {
                                     nativeExecLocalRootCmd("chmod $octal -- ${shellEscapeSingle(item.path)}")
                                 }
-                                runOnUiThread {
+                                safeRunOnUiThread {
                                     Toast.makeText(this@TermuxActivity, "chmod $octal: ${item.name}", Toast.LENGTH_SHORT).show()
                                     refreshSftpListInPlace(false, null)
                                 }
@@ -12329,7 +12398,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                         } else {
                             Thread {
                                 runRemoteSftpViaCpp26(srv, "chmod $octal -- ${shellEscapeSingle(item.path)}")
-                                runOnUiThread {
+                                safeRunOnUiThread {
                                     Toast.makeText(this@TermuxActivity, "chmod $octal: ${item.name}", Toast.LENGTH_SHORT).show()
                                     refreshSftpListInPlace(true, null)
                                 }
@@ -12401,7 +12470,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                 } else {
                                     Thread {
                                         nativeExecLocalRootCmd("cp -f -- ${shellEscapeSingle(item.path)} ${shellEscapeSingle(dst.absolutePath)}")
-                                        runOnUiThread {
+                                        safeRunOnUiThread {
                                             Toast.makeText(this@TermuxActivity, tr("Сохранено: ${dst.absolutePath}", "Saved: ${dst.absolutePath}"), Toast.LENGTH_SHORT).show()
                                         }
                                     }.start()
@@ -12413,7 +12482,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                             Toast.makeText(this@TermuxActivity, tr("Скачивание ${item.name}…", "Downloading ${item.name}…"), Toast.LENGTH_SHORT).show()
                             Thread {
                                 val (ok, out) = runRemoteSftpViaCpp26(srv, "base64 -- ${shellEscapeSingle(item.path)}")
-                                runOnUiThread {
+                                safeRunOnUiThread {
                                     if (ok) {
                                         try {
                                             val cleanB64 = out.replace("\\s".toRegex(), "")
@@ -12562,7 +12631,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                 val rawB64 = nativeExecLocalRootCmd("head -c 12582912 -- ${shellEscapeSingle(targetItem.path)} | base64")
                                     .removePrefix("OK\n").removePrefix("ERR\n").trim()
                                 val bytes = try { android.util.Base64.decode(rawB64, android.util.Base64.DEFAULT) } catch (_: Throwable) { ByteArray(0) }
-                                runOnUiThread {
+                                safeRunOnUiThread {
                                     openImageViewerSubPage(targetItem.name, targetItem.path, bytes, editTextFallback)
                                 }
                             }.start()
@@ -12574,7 +12643,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                             val bytes = if (ok) {
                                 try { android.util.Base64.decode(rawB64.trim(), android.util.Base64.DEFAULT) } catch (_: Throwable) { ByteArray(0) }
                             } else ByteArray(0)
-                            runOnUiThread {
+                            safeRunOnUiThread {
                                 if (ok && bytes.isNotEmpty()) {
                                     openImageViewerSubPage(targetItem.name, "${srv.label}:${targetItem.path}", bytes)
                                 } else {
@@ -12615,7 +12684,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                         Thread {
                                             val b64 = android.util.Base64.encodeToString(updated.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
                                             nativeExecLocalRootCmd("printf '%s' ${shellEscapeSingle(b64)} | base64 -d > ${shellEscapeSingle(item.path)}")
-                                            runOnUiThread { refreshSftpListInPlace(false, null) }
+                                            safeRunOnUiThread { refreshSftpListInPlace(false, null) }
                                         }.start()
                                     }
                                 }
@@ -12623,12 +12692,12 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                 Thread {
                                     val rawRes = nativeExecLocalRootCmd("head -c 262144 -- ${shellEscapeSingle(item.path)}")
                                     val content = rawRes.removePrefix("OK\n").removePrefix("ERR\n")
-                                    runOnUiThread {
+                                    safeRunOnUiThread {
                                         openCodeViewerAndEditorSubPage(item.name, item.path, content) { updated ->
                                             Thread {
                                                 val b64 = android.util.Base64.encodeToString(updated.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
                                                 nativeExecLocalRootCmd("printf '%s' ${shellEscapeSingle(b64)} | base64 -d > ${shellEscapeSingle(item.path)}")
-                                                runOnUiThread { refreshSftpListInPlace(false, null) }
+                                                safeRunOnUiThread { refreshSftpListInPlace(false, null) }
                                             }.start()
                                         }
                                     }
@@ -12638,7 +12707,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                             Toast.makeText(this@TermuxActivity, tr("Загрузка файла…", "Loading file…"), Toast.LENGTH_SHORT).show()
                             Thread {
                                 val (ok, content) = runRemoteSftpViaCpp26(srv, "head -c 262144 -- ${shellEscapeSingle(item.path)}")
-                                runOnUiThread {
+                                safeRunOnUiThread {
                                     if (ok) {
                                         openCodeViewerAndEditorSubPage(item.name, "${srv.label}:${item.path}", content) { updated ->
                                             Toast.makeText(this@TermuxActivity, tr("Сохранение…", "Saving…"), Toast.LENGTH_SHORT).show()
@@ -12648,7 +12717,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                                     srv,
                                                     "printf '%s' ${shellEscapeSingle(b64)} | base64 -d > ${shellEscapeSingle(item.path)}"
                                                 )
-                                                runOnUiThread {
+                                                safeRunOnUiThread {
                                                     if (sOk) {
                                                         Toast.makeText(this@TermuxActivity, tr("Сохранено на ${srv.label}", "Saved on ${srv.label}"), Toast.LENGTH_SHORT).show()
                                                         refreshSftpListInPlace(true, null)
@@ -12723,13 +12792,13 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                 } else {
                                     Thread {
                                         nativeExecLocalRootCmd("mv -f -- ${shellEscapeSingle(item.path)} ${shellEscapeSingle(newTarget)}")
-                                        runOnUiThread { refreshSftpListInPlace(false, null) }
+                                        safeRunOnUiThread { refreshSftpListInPlace(false, null) }
                                     }.start()
                                 }
                             } else {
                                 Thread {
                                     runRemoteSftpViaCpp26(srv, "mv -- ${shellEscapeSingle(item.path)} ${shellEscapeSingle(newTarget)}")
-                                    runOnUiThread { refreshSftpListInPlace(true, null) }
+                                    safeRunOnUiThread { refreshSftpListInPlace(true, null) }
                                 }.start()
                             }
                         }
@@ -12765,7 +12834,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                             } else {
                                 runRemoteSftpViaCpp26(srv, extractCmd)
                             }
-                            runOnUiThread {
+                            safeRunOnUiThread {
                                 Toast.makeText(this@TermuxActivity, tr("Распаковано: ${item.name}", "Extracted: ${item.name}"), Toast.LENGTH_SHORT).show()
                                 refreshSftpListInPlace(true, null)
                             }
@@ -12787,13 +12856,13 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                         } else {
                             Thread {
                                 nativeExecLocalRootCmd("rm -rf -- ${shellEscapeSingle(item.path)}")
-                                runOnUiThread { refreshSftpListInPlace(false, null) }
+                                safeRunOnUiThread { refreshSftpListInPlace(false, null) }
                             }.start()
                         }
                     } else {
                         Thread {
                             runRemoteSftpViaCpp26(srv, "rm -rf -- ${shellEscapeSingle(item.path)}")
-                            runOnUiThread { refreshSftpListInPlace(true, null) }
+                            safeRunOnUiThread { refreshSftpListInPlace(true, null) }
                         }.start()
                     }
                 })
@@ -13423,7 +13492,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                 if (entries.isNotEmpty()) {
                                     sftpRemoteDirCache[rootCacheKey] = entries
                                 }
-                                runOnUiThread {
+                                safeRunOnUiThread {
                                     if (reqGen == sftpRequestGeneration && activeTab == 1 && activeSftpServer == null && localCurrentDir.absolutePath == pathStr) {
                                         populateEntriesIntoRowsCol(null, entries)
                                     }
@@ -13485,7 +13554,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                 val resolvedKey = "${srv.id}:$resolvedPath:$showHiddenSnap:$searchSnap"
                                 sftpRemoteDirCache[resolvedKey] = remoteEntries
                             }
-                            runOnUiThread {
+                            safeRunOnUiThread {
                                 loadingAnim?.cancel()
                                 if (reqGen == sftpRequestGeneration && activeTab == 1 && activeSftpServer?.id == srv.id) {
                                     if (resolvedPath.isNotBlank() && resolvedPath != remoteCurrentPath) {
@@ -13893,7 +13962,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                         val b64 = android.util.Base64.encodeToString(initTxt.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
                                         nativeExecLocalRootCmd("printf '%s' ${shellEscapeSingle(b64)} | base64 -d > ${shellEscapeSingle(fullLocal)} && chmod $selectedChmod -- ${shellEscapeSingle(fullLocal)}")
                                     }
-                                    runOnUiThread { refreshSftpListInPlace(false, null) }
+                                    safeRunOnUiThread { refreshSftpListInPlace(false, null) }
                                 }.start()
                             }
                         } else {
@@ -13908,7 +13977,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                     val b64 = android.util.Base64.encodeToString(initTxt.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
                                     runRemoteSftpViaCpp26(srv, "printf '%s' ${shellEscapeSingle(b64)} | base64 -d > ${shellEscapeSingle(fullRemote)} && chmod $selectedChmod -- ${shellEscapeSingle(fullRemote)}")
                                 }
-                                runOnUiThread { refreshSftpListInPlace(true, null) }
+                                safeRunOnUiThread { refreshSftpListInPlace(true, null) }
                             }.start()
                         }
                     }
@@ -13919,10 +13988,21 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 cDlg.show()
             }
 
-            fun importBytesToCurrentDestination(fileName: String, bytes: ByteArray) {
+            fun importBytesToCurrentDestination(rawFileName: String, bytes: ByteArray) {
+                val fileName = File(rawFileName).name
+                    .replace(Regex("[/\\\\\u0000]"), "_")
+                    .trim()
+                    .takeUnless { it.isEmpty() || it == "." || it == ".." }
+                    ?: "imported_file"
                 val srv = activeSftpServer
                 if (srv == null) {
                     val dst = File(localCurrentDir, fileName)
+                    val baseCanon = try { localCurrentDir.canonicalPath } catch (_: Throwable) { localCurrentDir.absolutePath }
+                    val dstCanon = try { dst.canonicalPath } catch (_: Throwable) { dst.absolutePath }
+                    if (dstCanon != baseCanon && !dstCanon.startsWith(baseCanon + File.separator)) {
+                        Toast.makeText(this, "Error: invalid filename", Toast.LENGTH_SHORT).show()
+                        return
+                    }
                     if (localCurrentDir.canWrite()) {
                         try {
                             dst.writeBytes(bytes)
@@ -13932,16 +14012,24 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                             Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
                         }
                     } else {
+                        if (bytes.size > 90 * 1024) {
+                            Toast.makeText(this, tr("Файл слишком большой для root-импорта (>90 КБ)", "File too large for root import (>90 KB)"), Toast.LENGTH_LONG).show()
+                            return
+                        }
                         Thread {
                             val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
                             nativeExecLocalRootCmd("printf '%s' ${shellEscapeSingle(b64)} | base64 -d > ${shellEscapeSingle(dst.absolutePath)}")
-                            runOnUiThread {
+                            safeRunOnUiThread {
                                 Toast.makeText(this, tr("Импортировано: $fileName", "Imported: $fileName"), Toast.LENGTH_SHORT).show()
                                 refreshSftpListInPlace(false, null)
                             }
                         }.start()
                     }
                 } else {
+                    if (bytes.size > 90 * 1024) {
+                        Toast.makeText(this, tr("Файл слишком большой для SFTP-импорта (>90 КБ)", "File too large for SFTP import (>90 KB)"), Toast.LENGTH_LONG).show()
+                        return
+                    }
                     Toast.makeText(this, tr("Загрузка $fileName на ${srv.label}…", "Uploading $fileName to ${srv.label}…"), Toast.LENGTH_SHORT).show()
                     Thread {
                         val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
@@ -13950,7 +14038,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                             srv,
                             "printf '%s' ${shellEscapeSingle(b64)} | base64 -d > ${shellEscapeSingle(remoteTarget)}"
                         )
-                        runOnUiThread {
+                        safeRunOnUiThread {
                             if (ok) {
                                 Toast.makeText(this, tr("Загружено: $fileName", "Uploaded: $fileName"), Toast.LENGTH_SHORT).show()
                                 refreshSftpListInPlace(true, null)
@@ -14015,12 +14103,12 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                     val name = queryUriDisplayName(uri)
                                     val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
                                     if (bytes != null) {
-                                        runOnUiThread {
+                                        safeRunOnUiThread {
                                             importBytesToCurrentDestination(name, bytes)
                                         }
                                     }
                                 } catch (e: Throwable) {
-                                    runOnUiThread {
+                                    safeRunOnUiThread {
                                         Toast.makeText(this@TermuxActivity, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
                                     }
                                 }
@@ -14858,7 +14946,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 setOnClickListener {
                     triggerHaptic(0.9f)
                     dlg.dismiss()
-                    nativeSendText("pkg upgrade -y\n", false)
+                    nativeSendText("pkg upgrade -y -o Dpkg::Options::=\"--force-confdef\" -o Dpkg::Options::=\"--force-confold\"\n", false)
                 }
             }
             summaryCard.addView(upgradeBtn)
@@ -15028,7 +15116,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                             setOnClickListener {
                                 triggerHaptic(0.9f)
                                 dlg.dismiss()
-                                nativeSendText("apt remove -y ${pkg.name}\n", false)
+                                if (pkg.name.matches(Regex("^[a-zA-Z0-9][a-zA-Z0-9+._-]*$"))) nativeSendText("apt remove -y -- ${shellEscapeSingle(pkg.name)}\n", false)
                             }
                         }
                         trashBtnRef = tBtn
@@ -15088,7 +15176,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             val ptrPackages = BakaSuPullToRefreshLayout(this, pkgScroll) { finishPtr ->
                 Thread {
                     val installed = parseInstalledDpkgPackagesViaCpp26()
-                    runOnUiThread {
+                    safeRunOnUiThread {
                         populatePackagesInPlace()
                         finishPtr()
                     }
@@ -15769,10 +15857,16 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
         }
     }
 
-    internal fun copyToClipboard(text: String?, showToast: Boolean) {
+    internal fun copyToClipboard(text: String?, showToast: Boolean, isSensitive: Boolean = false) {
         if (text.isNullOrEmpty()) return
         val cm = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        cm.setPrimaryClip(ClipData.newPlainText("Termux", text))
+        val clip = ClipData.newPlainText("Termux", text)
+        if (isSensitive) {
+            clip.description.extras = android.os.PersistableBundle().apply {
+                putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+        cm.setPrimaryClip(clip)
         if (showToast) {
             Toast.makeText(this, tr("Скопировано", "Copied"), Toast.LENGTH_SHORT).show()
         }
@@ -16725,18 +16819,18 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 if (!oscClip.isNullOrEmpty()) {
                     if (oscClip.startsWith("__MTERMUX_OPEN_URL__:")) {
                         val rawUrl = oscClip.removePrefix("__MTERMUX_OPEN_URL__:").trim()
-                        if (rawUrl.isNotEmpty()) {
+                        val lowerUrl = rawUrl.lowercase(java.util.Locale.ROOT)
+                        if (rawUrl.length <= 8192 && (lowerUrl.startsWith("https://") || lowerUrl.startsWith("http://"))) {
                             post {
                                 try {
-                                    val uri = if (rawUrl.contains("://")) {
-                                        android.net.Uri.parse(rawUrl)
-                                    } else {
-                                        android.net.Uri.fromFile(File(rawUrl))
+                                    val uri = android.net.Uri.parse(rawUrl)
+                                    val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT)
+                                    if (scheme == "https" || scheme == "http") {
+                                        val viewIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        startActivity(viewIntent)
                                     }
-                                    val viewIntent = Intent(Intent.ACTION_VIEW, uri).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
-                                    startActivity(viewIntent)
                                 } catch (_: Throwable) {}
                             }
                         }
@@ -18574,7 +18668,7 @@ class KeepAliveService : Service() {
 
         return Notification.Builder(this, chId)
             .setContentTitle("MTermux")
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_terminal)
             .setContentIntent(openPi)
             .setOngoing(true)
             .addAction(exitAction)
@@ -18615,9 +18709,13 @@ class KeepAliveService : Service() {
             return START_NOT_STICKY
         }
         try {
-            val nm = getSystemService(NotificationManager::class.java)
-            nm?.notify(1, buildMinimalNotification())
+            startForeground(1, buildMinimalNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } catch (_: Throwable) {
+            try {
+                val nm = getSystemService(NotificationManager::class.java)
+                nm?.notify(1, buildMinimalNotification())
+            } catch (_: Throwable) {
+            }
         }
         return START_STICKY
     }

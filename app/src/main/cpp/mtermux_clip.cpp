@@ -1,4 +1,6 @@
+#include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdint.h>
 #include <string.h>
 #include <unistd.h>
@@ -8,7 +10,11 @@ static void writeAll(int fd, const char* data, size_t len) noexcept {
     size_t off = 0;
     while (off < len) {
         ssize_t n = write(fd, data + off, len - off);
-        if (n <= 0) break;
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (n == 0) break;
         off += static_cast<size_t>(n);
     }
 }
@@ -35,6 +41,8 @@ static std::string base64Encode(const std::string& in) noexcept {
 }
 
 int main(int argc, char* argv[]) {
+    signal(SIGPIPE, SIG_IGN);
+
     for (int i = 1; i < argc; ++i) {
         if (!argv[i]) continue;
         if (strcmp(argv[i], "-version") == 0 ||
@@ -54,7 +62,11 @@ int main(int argc, char* argv[]) {
         char buf[4096];
         for (;;) {
             ssize_t n = read(STDIN_FILENO, buf, sizeof(buf));
-            if (n <= 0) break;
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                break;
+            }
+            if (n == 0) break;
             input.append(buf, static_cast<size_t>(n));
             if (input.size() >= 1024 * 1024) break;
         }

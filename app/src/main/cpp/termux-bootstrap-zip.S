@@ -19,3 +19,5 @@ blob:
     .balign 4
 blob_size:
     .int 1b - blob
+
+    .section .note.GNU-stack,"",@progbits

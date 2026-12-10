@@ -1,13 +1,14 @@
 [versions]
-agp = "9.6.0-alpha02"
-kotlin = "2.5.0-Beta2"
-javaToolchain = "28"
-ndk = "30.0.16248370"
+agp = "9.6.0-alpha08"
+kotlin = "2.5.0"
+javaToolchain = "27"
+ndk = "31.0.16996043"
+buildTools = "37.0.2"
 compileSdk = "37"
 minSdk = "37"
 targetSdk = "37"
-appVersionCode = "700"
-appVersionName = "7.0.0"
+appVersionCode = "710"
+appVersionName = "7.1.0-beta1"
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

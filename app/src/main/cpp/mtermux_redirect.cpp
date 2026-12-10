@@ -27,6 +27,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -242,10 +243,15 @@ static void patchInstalledFileIfNeededAt(int dirfd, const char* path) noexcept {
         syscall(__NR_fchmodat, dirfd, path, origPerms | S_IRUSR, 0);
     }
 
-    int rfd = rawOpenAt(dirfd, path, O_RDONLY | O_CLOEXEC, 0);
+    int rfd = rawOpenAt(dirfd, path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW, 0);
     if (rfd < 0) return;
+    struct stat fst{};
+    if (fstat(rfd, &fst) != 0 || !S_ISREG(fst.st_mode)) {
+        close(rfd);
+        return;
+    }
 
-    size_t size = static_cast<size_t>(st.st_size);
+    size_t size = static_cast<size_t>(fst.st_size);
     auto* data = static_cast<uint8_t*>(malloc(size));
     if (!data) {
         close(rfd);
@@ -260,17 +266,17 @@ static void patchInstalledFileIfNeededAt(int dirfd, const char* path) noexcept {
         bool c2 = replaceAll16(data, size, OLD_CACHE_16, NEW_CACHE_16);
         if (c1 || c2) {
             syscall(__NR_fchmodat, dirfd, path, origPerms | S_IRUSR | S_IWUSR, 0);
-            int wfd = rawOpenAt(dirfd, path, O_WRONLY | O_CLOEXEC, 0);
+            int wfd = rawOpenAt(dirfd, path, O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0);
             if (wfd >= 0) {
                 (void)writeAllFd(wfd, data, size);
+                bool isElf = (size >= 4 && data[0] == 0x7F && data[1] == 'E' && data[2] == 'L' && data[3] == 'F');
+                mode_t restored = origPerms | S_IRUSR | S_IWUSR;
+                if (isElf || (origPerms & 0111) != 0 || strstr(path, "/bin/") || strstr(path, "/libexec/")) {
+                    restored |= S_IXUSR;
+                }
+                (void)fchmod(wfd, restored);
                 close(wfd);
             }
-            bool isElf = (size >= 4 && data[0] == 0x7F && data[1] == 'E' && data[2] == 'L' && data[3] == 'F');
-            mode_t restored = origPerms | S_IRUSR | S_IWUSR;
-            if (isElf || (origPerms & 0111) != 0 || strstr(path, "/bin/") || strstr(path, "/libexec/")) {
-                restored |= S_IXUSR;
-            }
-            syscall(__NR_fchmodat, dirfd, path, restored, 0);
         }
     }
     free(data);
@@ -542,7 +548,7 @@ static int executeResolvedPath(const char* rawFilename, char* const argv[], char
         return executeResolvedPath(USR_SH_PATH, shArgs.data(), envPtrs.data(), depth + 1);
     }
     if (rc < 0 && errno == EACCES) {
-        syscall(__NR_fchmodat, AT_FDCWD, targetPath, 0755, 0);
+        syscall(__NR_fchmodat, AT_FDCWD, targetPath, 0700, 0);
         rc = rawExecveSyscall(targetPath, effectiveArgv, envPtrs.data());
         if (rc < 0 && (errno == EACCES || errno == ENOEXEC)) {
             int checkFd = rawOpenAt(AT_FDCWD, targetPath, O_RDONLY | O_CLOEXEC, 0);
@@ -719,7 +725,7 @@ EXPORT_SYM int system(const char* command) {
 // ============================================================================
 EXPORT_SYM int open(const char* pathname, int flags, ...) {
     mode_t mode = 0;
-    if (flags & (O_CREAT | O_TMPFILE)) {
+    if ((flags & O_CREAT) || ((flags & O_TMPFILE) == O_TMPFILE)) {
         va_list ap;
         va_start(ap, flags);
         mode = static_cast<mode_t>(va_arg(ap, int));
@@ -731,7 +737,7 @@ EXPORT_SYM int open(const char* pathname, int flags, ...) {
 
 EXPORT_SYM int open64(const char* pathname, int flags, ...) {
     mode_t mode = 0;
-    if (flags & (O_CREAT | O_TMPFILE)) {
+    if ((flags & O_CREAT) || ((flags & O_TMPFILE) == O_TMPFILE)) {
         va_list ap;
         va_start(ap, flags);
         mode = static_cast<mode_t>(va_arg(ap, int));
@@ -743,7 +749,7 @@ EXPORT_SYM int open64(const char* pathname, int flags, ...) {
 
 EXPORT_SYM int openat(int dirfd, const char* pathname, int flags, ...) {
     mode_t mode = 0;
-    if (flags & (O_CREAT | O_TMPFILE)) {
+    if ((flags & O_CREAT) || ((flags & O_TMPFILE) == O_TMPFILE)) {
         va_list ap;
         va_start(ap, flags);
         mode = static_cast<mode_t>(va_arg(ap, int));
@@ -755,7 +761,7 @@ EXPORT_SYM int openat(int dirfd, const char* pathname, int flags, ...) {
 
 EXPORT_SYM int openat64(int dirfd, const char* pathname, int flags, ...) {
     mode_t mode = 0;
-    if (flags & (O_CREAT | O_TMPFILE)) {
+    if ((flags & O_CREAT) || ((flags & O_TMPFILE) == O_TMPFILE)) {
         va_list ap;
         va_start(ap, flags);
         mode = static_cast<mode_t>(va_arg(ap, int));
@@ -896,23 +902,35 @@ EXPORT_SYM int mkdirat(int dirfd, const char* pathname, mode_t mode) {
 }
 
 static bool isDpkgProcess() noexcept {
-    static int cached = -1;
-    if (cached != -1) return cached == 1;
-    char comm[64] = {0};
-    int fd = rawOpenAt(AT_FDCWD, "/proc/self/comm", O_RDONLY | O_CLOEXEC, 0);
+    static std::atomic<int> cached{-1};
+    int v = cached.load(std::memory_order_relaxed);
+    if (v != -1) return v == 1;
+    bool isDpkg = false;
+    char cmdline[512] = {0};
+    int fd = rawOpenAt(AT_FDCWD, "/proc/self/cmdline", O_RDONLY | O_CLOEXEC, 0);
     if (fd >= 0) {
-        ssize_t n = read(fd, comm, sizeof(comm) - 1);
+        ssize_t n = read(fd, cmdline, sizeof(cmdline) - 1);
         close(fd);
         if (n > 0) {
-            comm[n] = 0;
-            if (strncmp(comm, "dpkg", 4) == 0) {
-                cached = 1;
-                return true;
+            auto baseStartsWithDpkg = [](const char* arg) noexcept -> bool {
+                if (!arg || !arg[0]) return false;
+                const char* slash = strrchr(arg, '/');
+                const char* base = slash ? slash + 1 : arg;
+                return strncmp(base, "dpkg", 4) == 0;
+            };
+            const char* arg0 = cmdline;
+            if (baseStartsWithDpkg(arg0)) {
+                isDpkg = true;
+            } else if (strstr(arg0, "linker64") || strstr(arg0, "linker")) {
+                size_t len0 = strnlen(arg0, static_cast<size_t>(n));
+                if (len0 + 1 < static_cast<size_t>(n)) {
+                    isDpkg = baseStartsWithDpkg(cmdline + len0 + 1);
+                }
             }
         }
     }
-    cached = 0;
-    return false;
+    cached.store(isDpkg ? 1 : 0, std::memory_order_relaxed);
+    return isDpkg;
 }
 
 EXPORT_SYM int rmdir(const char* pathname) {

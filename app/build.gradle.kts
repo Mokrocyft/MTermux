@@ -7,6 +7,7 @@ plugins {
 android {
     namespace = "com.mtermux"
     compileSdk = libs.versions.compileSdk.get().toInt()
+    buildToolsVersion = libs.versions.buildTools.get()
     ndkVersion = System.getenv("JITPACK_NDK_VERSION") ?: libs.versions.ndk.get()
 
     defaultConfig {
@@ -31,10 +32,14 @@ android {
 
     signingConfigs {
         create("releaseSigned") {
-            storeFile = file("testkey_untrusted.jks")
-            keyAlias = "alias"
-            storePassword = "xrj45yWGLbsO7W0v"
-            keyPassword = "xrj45yWGLbsO7W0v"
+            val envStore = System.getenv("MTERMUX_KEYSTORE_PATH")
+            val envStorePass = System.getenv("MTERMUX_KEYSTORE_PASS")
+            val envKeyAlias = System.getenv("MTERMUX_KEY_ALIAS")
+            val envKeyPass = System.getenv("MTERMUX_KEY_PASS")
+            storeFile = if (!envStore.isNullOrBlank()) file(envStore) else file("testkey_untrusted.jks")
+            keyAlias = if (!envKeyAlias.isNullOrBlank()) envKeyAlias else "alias"
+            storePassword = if (!envStorePass.isNullOrBlank()) envStorePass else "xrj45yWGLbsO7W0v"
+            keyPassword = if (!envKeyPass.isNullOrBlank()) envKeyPass else "xrj45yWGLbsO7W0v"
             enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true
@@ -99,7 +104,7 @@ androidComponents {
 }
 
 dependencies {
-    // Zero external Java libraries — 100% pure Kotlin 2.5.0-Beta2 + Android 17 framework + C++26 native core!
+    // Zero external Java libraries — 100% pure Kotlin 2.5.0 + Android 17 framework + C++26 native core!
 }
 
 val prepareBootstrapAndFont = tasks.register<Exec>("prepareBootstrapAndFont") {
@@ -108,9 +113,9 @@ val prepareBootstrapAndFont = tasks.register<Exec>("prepareBootstrapAndFont") {
     commandLine("python3", "scripts/update_bootstrap.py")
     onlyIf {
         val bs = layout.projectDirectory.file("src/main/cpp/bootstrap-aarch64.zip").asFile
-        val stamp = layout.projectDirectory.file("src/main/cpp/.bootstrap_patched_mtermux_v5.stamp").asFile
+        val stamp = layout.projectDirectory.file("src/main/cpp/.bootstrap_patched_mtermux_v6.stamp").asFile
         val font = layout.projectDirectory.file("src/main/assets/fonts/JetBrainsMono.ttf").asFile
-        !bs.exists() || bs.length() < 38_000_000L || !stamp.exists() || !font.exists() || font.length() < 50_000L
+        !bs.exists() || bs.length() < 10_000_000L || !stamp.exists() || !font.exists() || font.length() < 50_000L
     }
 }
 

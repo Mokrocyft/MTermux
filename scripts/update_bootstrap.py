@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 """
 Build-Time Bootstrap Downloader, Cache-Aware Updater, OpenSSH Pre-Installer,
-APT Lists Pre-Populator & Binary Relocator for MTermux (com.mtermux).
+APT Lists Pre-Populator, Binary Relocator & Conffiles MD5 Synchronizer for MTermux (com.mtermux).
+
 Runs during APK build to:
-1. Download JetBrainsMono.ttf and bootstrap-aarch64.zip directly if not already present.
-2. If `.bootstrap_patched_mtermux_v5.stamp` is already present (restored from CI cache), skip redundant
+1. Download JetBrainsMono.ttf and pinned bootstrap-aarch64.zip (verifying SHA-256).
+2. If `.bootstrap_patched_mtermux_v6.stamp` is already present (restored from CI cache), skip redundant
    network downloads and .deb slipstreaming for instant cached builds.
-3. Otherwise fetch the live Termux aarch64 package index & InRelease, pre-populate var/lib/apt/lists/,
-   slipstream updated core .deb packages AND pre-install `openssh` (with all transitive dependencies)
-   so `ssh`, `sftp`, `scp`, and `ssh-keygen` work 100% out of the box immediately on first launch!
-4. Pre-select default mirror (`etc/termux/chosen_mirrors`) and pre-patch 16-byte tokens
-   ("com.termux/files" -> "com.mtermux/file", "com.termux/cache" -> "com.mtermux/cach").
+3. Otherwise safely extract bootstrap (with Zip Slip protection), fetch live Termux aarch64 package index
+   & InRelease, pre-populate var/lib/apt/lists/, slipstream newer core .deb packages (using dpkg version
+   comparison and SHA-256 verification) AND pre-install `openssh` (with all transitive dependencies).
+4. Pre-select default mirror, write hardened 00mtermux apt config (--force-confdef / --force-confold),
+   pre-patch 16-byte tokens ("com.termux/files" -> "com.mtermux/file", "com.termux/cache" -> "com.mtermux/cach"),
+   and recompute ALL Conffiles MD5 hashes in var/lib/dpkg/status and var/lib/dpkg/info/*.md5sums so
+   `pkg upgrade -y` never halts on false interactive conffile prompts.
 """
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -25,23 +29,77 @@ INRELEASE_URL = f"{REPO_BASE}/dists/stable/InRelease"
 PACKAGES_URL = f"{REPO_BASE}/dists/stable/main/binary-aarch64/Packages"
 
 BOOTSTRAP_ZIP = "app/src/main/cpp/bootstrap-aarch64.zip"
-STAMP_FILE = "app/src/main/cpp/.bootstrap_patched_mtermux_v5.stamp"
+STAMP_FILE = "app/src/main/cpp/.bootstrap_patched_mtermux_v6.stamp"
 FONT_FILE = "app/src/main/assets/fonts/JetBrainsMono.ttf"
+GRADLE_PROPERTIES = "gradle.properties"
 
-BOOTSTRAP_URLS = [
-    "https://github.com/termux/termux-packages/releases/latest/download/bootstrap-aarch64.zip",
-    "https://github.com/termux/termux-packages/releases/download/bootstrap-2026.02.12-r1%2Bapt.android-7/bootstrap-aarch64.zip",
-]
+DEFAULT_BOOTSTRAP_VERSION = "2026.12.06-r1%2Bapt.android-7"
+DEFAULT_BOOTSTRAP_SHA256 = "ec8a753279a52b2499a60eaf9845aba34c1e079726ebd5eab0ce6287312b94ba"
 FONT_URL = "https://raw.githubusercontent.com/google/fonts/main/ofl/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf"
 
 # Packages to pre-install (along with all their transitive Depends) into bootstrap-aarch64.zip
 EXTRA_PREINSTALLED_PKGS = ["openssh"]
 
 PREFIX_IN_DEB = "data/data/com.termux/files/usr/"
+MTERMUX_USR_PREFIX = "/data/data/com.mtermux/file/usr/"
 OLD_FILES_16 = b"com.termux/files"
 NEW_FILES_16 = b"com.mtermux/file"
 OLD_CACHE_16 = b"com.termux/cache"
 NEW_CACHE_16 = b"com.mtermux/cach"
+
+
+def read_gradle_props():
+    props = {}
+    if os.path.exists(GRADLE_PROPERTIES):
+        with open(GRADLE_PROPERTIES, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                props[k.strip()] = v.strip()
+    return props
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(131072), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def md5_file(path):
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(131072), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def safe_extract_zip(zip_path, extract_dir):
+    real_root = os.path.realpath(extract_dir)
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for info in zf.infolist():
+            name = info.filename
+            if not name or name.startswith("/") or "\x00" in name:
+                raise RuntimeError(f"Unsafe zip entry rejected: {name!r}")
+            target = os.path.realpath(os.path.join(real_root, name))
+            if target != real_root and not target.startswith(real_root + os.sep):
+                raise RuntimeError(f"Zip Slip path traversal rejected: {name!r}")
+            zf.extract(info, extract_dir)
+
+
+def is_newer_version(new_ver, inst_ver):
+    if not new_ver or not inst_ver or new_ver == inst_ver:
+        return False
+    if shutil.which("dpkg"):
+        res = subprocess.run(
+            ["dpkg", "--compare-versions", new_ver, "gt", inst_ver],
+            check=False,
+        )
+        return res.returncode == 0
+    return new_ver != inst_ver
 
 
 def ensure_font_downloaded():
@@ -51,25 +109,48 @@ def ensure_font_downloaded():
     os.makedirs(os.path.dirname(FONT_FILE), exist_ok=True)
     print(f"[update_bootstrap] Downloading JetBrainsMono.ttf from {FONT_URL} ...")
     req = urllib.request.Request(FONT_URL, headers={"User-Agent": "termux-pkg/2.0"})
-    with urllib.request.urlopen(req, timeout=45) as resp, open(FONT_FILE, "wb") as out:
+    tmp_font = FONT_FILE + ".part"
+    with urllib.request.urlopen(req, timeout=45) as resp, open(tmp_font, "wb") as out:
         shutil.copyfileobj(resp, out)
+    os.replace(tmp_font, FONT_FILE)
     print(f"[update_bootstrap] Downloaded {FONT_FILE} ({os.path.getsize(FONT_FILE):,} bytes).")
 
 
 def ensure_raw_bootstrap_downloaded():
-    if os.path.exists(BOOTSTRAP_ZIP) and os.path.getsize(BOOTSTRAP_ZIP) > 38_000_000:
+    props = read_gradle_props()
+    bs_ver = props.get("termux.bootstrapVersion", DEFAULT_BOOTSTRAP_VERSION)
+    expected_sha256 = props.get("termux.bootstrapSha256Aarch64", DEFAULT_BOOTSTRAP_SHA256).lower()
+
+    if os.path.exists(BOOTSTRAP_ZIP) and os.path.getsize(BOOTSTRAP_ZIP) > 10_000_000:
         return
+
     os.makedirs(os.path.dirname(BOOTSTRAP_ZIP), exist_ok=True)
-    for url in BOOTSTRAP_URLS:
+    pinned_url = f"https://github.com/termux/termux-packages/releases/download/bootstrap-{bs_ver}/bootstrap-aarch64.zip"
+    fallback_url = "https://github.com/termux/termux-packages/releases/latest/download/bootstrap-aarch64.zip"
+
+    for idx, url in enumerate((pinned_url, fallback_url)):
+        tmp_zip = BOOTSTRAP_ZIP + ".download"
         try:
             print(f"[update_bootstrap] Downloading bootstrap-aarch64.zip from {url} ...")
             req = urllib.request.Request(url, headers={"User-Agent": "termux-pkg/2.0"})
-            with urllib.request.urlopen(req, timeout=60) as resp, open(BOOTSTRAP_ZIP, "wb") as out:
+            with urllib.request.urlopen(req, timeout=90) as resp, open(tmp_zip, "wb") as out:
                 shutil.copyfileobj(resp, out)
-            if os.path.getsize(BOOTSTRAP_ZIP) > 10_000_000:
-                print(f"[update_bootstrap] Downloaded {BOOTSTRAP_ZIP} ({os.path.getsize(BOOTSTRAP_ZIP):,} bytes).")
-                return
+            if os.path.getsize(tmp_zip) <= 10_000_000:
+                raise RuntimeError("Downloaded bootstrap archive is unexpectedly small")
+            actual_sha = sha256_file(tmp_zip).lower()
+            if idx == 0 and expected_sha256 and actual_sha != expected_sha256:
+                raise RuntimeError(
+                    f"Bootstrap SHA-256 mismatch! expected={expected_sha256}, actual={actual_sha}"
+                )
+            os.replace(tmp_zip, BOOTSTRAP_ZIP)
+            print(
+                f"[update_bootstrap] Downloaded {BOOTSTRAP_ZIP} "
+                f"({os.path.getsize(BOOTSTRAP_ZIP):,} bytes, sha256={actual_sha[:16]}...)."
+            )
+            return
         except Exception as e:
+            if os.path.exists(tmp_zip):
+                os.remove(tmp_zip)
             print(f"[update_bootstrap] Download attempt failed ({url}): {e}")
     raise RuntimeError("Failed to download bootstrap-aarch64.zip")
 
@@ -105,7 +186,7 @@ def parse_dep_names(dep_str):
     return names
 
 
-def format_status_stanza(pkg_name, repo_info):
+def format_status_stanza(pkg_name, repo_info, conffiles=None):
     lines = [
         f"Package: {pkg_name}",
         "Status: install ok installed",
@@ -118,7 +199,96 @@ def format_status_stanza(pkg_name, repo_info):
     ):
         if k in repo_info:
             lines.append(f"{k}: {repo_info[k]}")
+    if conffiles:
+        lines.append("Conffiles:")
+        for cf_path, cf_md5 in conffiles:
+            lines.append(f" {cf_path} {cf_md5}")
     return "\n".join(lines)
+
+
+def recompute_dpkg_checksums(extract_dir):
+    """
+    Recompute MD5 digests for every Conffiles entry in var/lib/dpkg/status
+    and every var/lib/dpkg/info/*.md5sums after 16-byte path relocation patching.
+    This guarantees `dpkg` never misidentifies patched files as user-modified
+    and never blocks `pkg upgrade -y` with interactive conffile prompts.
+    """
+    status_path = os.path.join(extract_dir, "var/lib/dpkg/status")
+    updated_conffiles = 0
+    if os.path.exists(status_path):
+        with open(status_path, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+        new_lines = []
+        in_conffiles = False
+        for line in lines:
+            if line.startswith("Conffiles:"):
+                in_conffiles = True
+                new_lines.append(line)
+                continue
+            if in_conffiles:
+                if line.startswith((" ", "\t")):
+                    parts = line.strip().split()
+                    if len(parts) >= 2:
+                        cf_abs = parts[0].replace("com.termux/files", "com.mtermux/file").replace("com.termux/cache", "com.mtermux/cach")
+                        old_md5 = parts[1]
+                        suffix = " " + " ".join(parts[2:]) if len(parts) > 2 else ""
+                        if cf_abs.startswith(MTERMUX_USR_PREFIX):
+                            rel_cf = cf_abs[len(MTERMUX_USR_PREFIX):]
+                            disk_cf = os.path.join(extract_dir, rel_cf)
+                            if os.path.isfile(disk_cf) and not os.path.islink(disk_cf):
+                                real_md5 = md5_file(disk_cf)
+                                if real_md5 != old_md5:
+                                    updated_conffiles += 1
+                                new_lines.append(f" {cf_abs} {real_md5}{suffix}")
+                                continue
+                    new_lines.append(line)
+                    continue
+                else:
+                    in_conffiles = False
+            new_lines.append(line)
+        with open(status_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(new_lines) + "\n")
+
+    info_dir = os.path.join(extract_dir, "var/lib/dpkg/info")
+    updated_md5sums = 0
+    if os.path.isdir(info_dir):
+        for fname in os.listdir(info_dir):
+            if not fname.endswith(".md5sums"):
+                continue
+            fpath = os.path.join(info_dir, fname)
+            if not os.path.isfile(fpath) or os.path.islink(fpath):
+                continue
+            with open(fpath, "r", encoding="utf-8", errors="replace") as f:
+                mlines = f.read().splitlines()
+            changed = False
+            out_mlines = []
+            for mline in mlines:
+                parts = mline.split("  ", 1)
+                if len(parts) == 2:
+                    old_sum, rel_p = parts
+                    norm_p = rel_p.replace("com.termux/files", "com.mtermux/file").replace("com.termux/cache", "com.mtermux/cach")
+                    rel_disk = norm_p
+                    for pref in ("data/data/com.mtermux/file/usr/", "/data/data/com.mtermux/file/usr/"):
+                        if rel_disk.startswith(pref):
+                            rel_disk = rel_disk[len(pref):]
+                            break
+                    disk_f = os.path.join(extract_dir, rel_disk)
+                    if os.path.isfile(disk_f) and not os.path.islink(disk_f):
+                        real_sum = md5_file(disk_f)
+                        if real_sum != old_sum or norm_p != rel_p:
+                            changed = True
+                        out_mlines.append(f"{real_sum}  {norm_p}")
+                        continue
+                out_mlines.append(mline)
+            if changed:
+                with open(fpath, "w", encoding="utf-8") as f:
+                    f.write("\n".join(out_mlines) + "\n")
+                updated_md5sums += 1
+
+    print(
+        f"[update_bootstrap] Recomputed {updated_conffiles} Conffiles MD5 digest(s) "
+        f"and {updated_md5sums} .md5sums file(s)."
+    )
 
 
 def main():
@@ -140,8 +310,7 @@ def main():
     os.makedirs(extract_dir, exist_ok=True)
 
     try:
-        with zipfile.ZipFile(BOOTSTRAP_ZIP, "r") as zf:
-            zf.extractall(extract_dir)
+        safe_extract_zip(BOOTSTRAP_ZIP, extract_dir)
 
         symlinks_path = os.path.join(extract_dir, "SYMLINKS.txt")
         symlinks_map = {}
@@ -203,14 +372,19 @@ def main():
                     pkg_name = fields.get("Package")
                     inst_ver = fields.get("Version")
                     repo_info = repo_pkgs.get(pkg_name)
-                    if repo_info and inst_ver and repo_info.get("Version") != inst_ver:
+                    if repo_info and inst_ver and is_newer_version(repo_info.get("Version"), inst_ver):
                         new_ver = repo_info["Version"]
                         deb_rel = repo_info.get("Filename")
+                        expected_sha = repo_info.get("SHA256", "").lower()
                         if deb_rel:
                             print(f"[update_bootstrap] Upgrading {pkg_name}: {inst_ver} -> {new_ver}")
-                            if slipstream_deb(work_dir, extract_dir, symlinks_map, pkg_name, f"{REPO_BASE}/{deb_rel}"):
+                            ok, conffiles = slipstream_deb(
+                                work_dir, extract_dir, symlinks_map, pkg_name,
+                                f"{REPO_BASE}/{deb_rel}", expected_sha256=expected_sha
+                            )
+                            if ok:
                                 upgraded_count += 1
-                                updated_status_blocks.append(format_status_stanza(pkg_name, repo_info))
+                                updated_status_blocks.append(format_status_stanza(pkg_name, repo_info, conffiles))
                                 continue
                     updated_status_blocks.append(raw)
 
@@ -235,11 +409,16 @@ def main():
                 for pkg_name in install_order:
                     repo_info = repo_pkgs.get(pkg_name)
                     deb_rel = repo_info.get("Filename") if repo_info else None
+                    expected_sha = repo_info.get("SHA256", "").lower() if repo_info else ""
                     if deb_rel:
                         print(f"[update_bootstrap] Pre-installing {pkg_name} ({repo_info.get('Version')}) ...")
-                        if slipstream_deb(work_dir, extract_dir, symlinks_map, pkg_name, f"{REPO_BASE}/{deb_rel}"):
+                        ok, conffiles = slipstream_deb(
+                            work_dir, extract_dir, symlinks_map, pkg_name,
+                            f"{REPO_BASE}/{deb_rel}", expected_sha256=expected_sha
+                        )
+                        if ok:
                             installed_extra_count += 1
-                            updated_status_blocks.append(format_status_stanza(pkg_name, repo_info))
+                            updated_status_blocks.append(format_status_stanza(pkg_name, repo_info, conffiles))
 
                 if upgraded_count > 0 or installed_extra_count > 0:
                     with open(status_path, "w", encoding="utf-8") as f:
@@ -257,6 +436,13 @@ def main():
             f.write(
                 'Dir::Cache "/data/data/com.mtermux/cach/apt";\n'
                 'Dir::Cache::archives "/data/data/com.mtermux/cach/apt/archives";\n'
+                'Dpkg::Options {\n'
+                '  "--force-not-root";\n'
+                '  "--force-bad-path";\n'
+                '  "--force-overwrite";\n'
+                '  "--force-confdef";\n'
+                '  "--force-confold";\n'
+                '};\n'
             )
 
         if "etc/termux/chosen_mirrors" not in symlinks_map:
@@ -286,6 +472,9 @@ def main():
                     patched_files += 1
         print(f"[update_bootstrap] Pre-patched {patched_files} files for com.mtermux.")
 
+        # Recompute all Conffiles MD5 digests & .md5sums AFTER patching!
+        recompute_dpkg_checksums(extract_dir)
+
         tmp_zip = BOOTSTRAP_ZIP + ".new"
         with zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
             for root, dirs, files in os.walk(extract_dir):
@@ -305,18 +494,27 @@ def main():
 
         os.replace(tmp_zip, BOOTSTRAP_ZIP)
         with open(STAMP_FILE, "w", encoding="utf-8") as sf:
-            sf.write("patched_mtermux_v5_with_openssh\n")
+            sf.write("patched_mtermux_v6_with_openssh_and_conffiles_md5\n")
         print(f"[update_bootstrap] Repacked {BOOTSTRAP_ZIP} ({os.path.getsize(BOOTSTRAP_ZIP):,} bytes).")
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
-def slipstream_deb(work_dir, extract_dir, symlinks_map, pkg_name, deb_url):
+def slipstream_deb(work_dir, extract_dir, symlinks_map, pkg_name, deb_url, expected_sha256=""):
     deb_dir = tempfile.mkdtemp(dir=work_dir, prefix=f"deb_{pkg_name}_")
     deb_file = os.path.join(deb_dir, f"{pkg_name}.deb")
     req = urllib.request.Request(deb_url, headers={"User-Agent": "termux-pkg/2.0"})
     with urllib.request.urlopen(req, timeout=30) as resp, open(deb_file, "wb") as out:
         shutil.copyfileobj(resp, out)
+
+    if expected_sha256:
+        actual_sha = sha256_file(deb_file).lower()
+        if actual_sha != expected_sha256:
+            print(
+                f"[update_bootstrap] SHA-256 mismatch for {pkg_name}.deb "
+                f"(expected {expected_sha256[:16]}..., got {actual_sha[:16]}...), skipping."
+            )
+            return False, []
 
     data_dir = os.path.join(deb_dir, "data")
     ctrl_dir = os.path.join(deb_dir, "ctrl")
@@ -328,7 +526,7 @@ def slipstream_deb(work_dir, extract_dir, symlinks_map, pkg_name, deb_url):
 
     usr_src = os.path.join(data_dir, PREFIX_IN_DEB)
     if not os.path.isdir(usr_src):
-        return False
+        return False, []
 
     old_list_file = os.path.join(extract_dir, "var/lib/dpkg/info", f"{pkg_name}.list")
     old_dirs = []
@@ -336,7 +534,7 @@ def slipstream_deb(work_dir, extract_dir, symlinks_map, pkg_name, deb_url):
         with open(old_list_file, "r", encoding="utf-8", errors="ignore") as olf:
             for line in olf:
                 p = line.strip()
-                for pref in ("/data/data/com.termux/files/usr/", "/data/data/com.mtermux/file/usr/"):
+                for pref in ("/data/data/com.termux/files/usr/", MTERMUX_USR_PREFIX):
                     if p.startswith(pref):
                         rel_old = p[len(pref):]
                         if not rel_old:
@@ -365,7 +563,7 @@ def slipstream_deb(work_dir, extract_dir, symlinks_map, pkg_name, deb_url):
         for d in list(dirs):
             src_d = os.path.join(root, d)
             rel_d = f"{rel_root}/{d}" if rel_root else d
-            list_entries.append(f"/data/data/com.mtermux/file/usr/{rel_d}")
+            list_entries.append(f"{MTERMUX_USR_PREFIX}{rel_d}")
             dst_d = os.path.join(extract_dir, rel_d)
             if os.path.islink(src_d):
                 target = os.readlink(src_d)
@@ -381,7 +579,7 @@ def slipstream_deb(work_dir, extract_dir, symlinks_map, pkg_name, deb_url):
         for fname in files:
             src_f = os.path.join(root, fname)
             rel_f = f"{rel_root}/{fname}" if rel_root else fname
-            list_entries.append(f"/data/data/com.mtermux/file/usr/{rel_f}")
+            list_entries.append(f"{MTERMUX_USR_PREFIX}{rel_f}")
             dst_f = os.path.join(extract_dir, rel_f)
             os.makedirs(os.path.dirname(dst_f), exist_ok=True)
             if os.path.islink(src_f):
@@ -403,6 +601,21 @@ def slipstream_deb(work_dir, extract_dir, symlinks_map, pkg_name, deb_url):
         for item in sorted(list_entries):
             f.write(item + "\n")
 
+    conffiles = []
+    conffiles_ctrl = os.path.join(ctrl_dir, "conffiles")
+    if os.path.isfile(conffiles_ctrl):
+        with open(conffiles_ctrl, "r", encoding="utf-8", errors="replace") as cf:
+            for line in cf:
+                raw_cf = line.strip()
+                if not raw_cf:
+                    continue
+                patched_cf = raw_cf.replace("com.termux/files", "com.mtermux/file").replace("com.termux/cache", "com.mtermux/cach")
+                if patched_cf.startswith(MTERMUX_USR_PREFIX):
+                    rel_cf = patched_cf[len(MTERMUX_USR_PREFIX):]
+                    disk_cf = os.path.join(extract_dir, rel_cf)
+                    if os.path.isfile(disk_cf) and not os.path.islink(disk_cf):
+                        conffiles.append((patched_cf, md5_file(disk_cf)))
+
     for ctrl_name in os.listdir(ctrl_dir):
         if ctrl_name == "control":
             continue
@@ -410,7 +623,7 @@ def slipstream_deb(work_dir, extract_dir, symlinks_map, pkg_name, deb_url):
         if os.path.isfile(src_c):
             dst_c = os.path.join(info_dir, f"{pkg_name}.{ctrl_name}")
             shutil.copy2(src_c, dst_c)
-    return True
+    return True, conffiles
 
 
 if __name__ == "__main__":

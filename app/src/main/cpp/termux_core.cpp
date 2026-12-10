@@ -157,28 +157,80 @@ static pthread_mutex_t gViewMutex = PTHREAD_MUTEX_INITIALIZER;
 static jobject gSurfaceView = nullptr;
 static jmethodID gPostInvalidateId = nullptr;
 
-static void notifySurfaceFromNative() noexcept {
-    if (!gJvm) return;
-    pthread_mutex_lock(&gViewMutex);
-    jobject view = gSurfaceView;
-    jmethodID mid = gPostInvalidateId;
-    if (view && mid) {
-        JNIEnv* env = nullptr;
-        int status = gJvm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
-        bool attachedHere = false;
-        if (status != JNI_OK || !env) {
-            if (gJvm->AttachCurrentThread(&env, nullptr) == JNI_OK && env) {
-                attachedHere = true;
-            }
+// Safe UTF-8 to Java String converter (decodes to UTF-16 jchar with surrogate pairs,
+// replacing malformed bytes with U+FFFD so Android ART never aborts with SIGABRT).
+static jstring toJStringSafe(JNIEnv* env, const std::string& utf8) noexcept {
+    if (!env) return nullptr;
+    std::vector<jchar> u16;
+    u16.reserve(utf8.size());
+    const uint8_t* s = reinterpret_cast<const uint8_t*>(utf8.data());
+    size_t len = utf8.size();
+    size_t i = 0;
+    while (i < len) {
+        uint8_t b0 = s[i];
+        uint32_t cp = 0xFFFDu;
+        if (b0 < 0x80u) {
+            cp = b0;
+            i += 1;
+        } else if ((b0 & 0xE0u) == 0xC0u && i + 1 < len && (s[i + 1] & 0xC0u) == 0x80u) {
+            cp = ((b0 & 0x1Fu) << 6) | (s[i + 1] & 0x3Fu);
+            if (cp < 0x80u) cp = 0xFFFDu;
+            i += 2;
+        } else if ((b0 & 0xF0u) == 0xE0u && i + 2 < len &&
+                   (s[i + 1] & 0xC0u) == 0x80u && (s[i + 2] & 0xC0u) == 0x80u) {
+            cp = ((b0 & 0x0Fu) << 12) | ((s[i + 1] & 0x3Fu) << 6) | (s[i + 2] & 0x3Fu);
+            if (cp < 0x800u || (cp >= 0xD800u && cp <= 0xDFFFu)) cp = 0xFFFDu;
+            i += 3;
+        } else if ((b0 & 0xF8u) == 0xF0u && i + 3 < len &&
+                   (s[i + 1] & 0xC0u) == 0x80u && (s[i + 2] & 0xC0u) == 0x80u && (s[i + 3] & 0xC0u) == 0x80u) {
+            cp = ((b0 & 0x07u) << 18) | ((s[i + 1] & 0x3Fu) << 12) | ((s[i + 2] & 0x3Fu) << 6) | (s[i + 3] & 0x3Fu);
+            if (cp < 0x10000u || cp > 0x10FFFFu) cp = 0xFFFDu;
+            i += 4;
+        } else {
+            i += 1;
         }
-        if (env) {
-            env->CallVoidMethod(view, mid);
-        }
-        if (attachedHere) {
-            gJvm->DetachCurrentThread();
+        if (cp <= 0xFFFFu) {
+            u16.push_back(static_cast<jchar>(cp));
+        } else {
+            cp -= 0x10000u;
+            u16.push_back(static_cast<jchar>(0xD800u + (cp >> 10)));
+            u16.push_back(static_cast<jchar>(0xDC00u + (cp & 0x3FFu)));
         }
     }
+    return env->NewString(u16.data(), static_cast<jsize>(u16.size()));
+}
+
+static void notifySurfaceFromNative() noexcept {
+    if (!gJvm) return;
+    JNIEnv* env = nullptr;
+    int status = gJvm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+    bool attachedHere = false;
+    if (status != JNI_OK || !env) {
+        if (gJvm->AttachCurrentThread(&env, nullptr) == JNI_OK && env) {
+            attachedHere = true;
+        }
+    }
+    if (!env) return;
+
+    jobject localView = nullptr;
+    jmethodID mid = nullptr;
+    pthread_mutex_lock(&gViewMutex);
+    if (gSurfaceView && gPostInvalidateId) {
+        localView = env->NewLocalRef(gSurfaceView);
+        mid = gPostInvalidateId;
+    }
     pthread_mutex_unlock(&gViewMutex);
+
+    if (localView && mid) {
+        env->CallVoidMethod(localView, mid);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+        env->DeleteLocalRef(localView);
+    }
+    if (attachedHere) {
+        gJvm->DetachCurrentThread();
+    }
 }
 
 struct alignas(16) Cell {
@@ -224,10 +276,14 @@ struct Row {
 
     void clear(uint32_t fg = DEFAULT_FG, uint32_t bg = DEFAULT_BG, uint16_t flags = 0) noexcept {
 #if defined(__aarch64__)
-        Cell proto{' ', fg, bg, flags, 0};
-        uint32x4_t vec = vld1q_u32(reinterpret_cast<const uint32_t*>(&proto));
+        uint32_t raw[4] = {
+            static_cast<uint32_t>(' '),
+            fg,
+            bg,
+            static_cast<uint32_t>(flags)
+        };
         for (auto& c : cells) {
-            vst1q_u32(reinterpret_cast<uint32_t*>(&c), vec);
+            std::memcpy(&c, raw, sizeof(Cell));
         }
 #else
         for (auto& c : cells) {
@@ -487,8 +543,11 @@ static void writeAllFd(int fd, const void* buf, size_t len) noexcept {
 static void copyFileBinary(const char* srcPath, const char* dstPath, mode_t mode) noexcept {
     int inFd = open(srcPath, O_RDONLY | O_CLOEXEC);
     if (inFd < 0) return;
-    chmod(dstPath, 0700);
-    int outFd = open(dstPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0700);
+    struct stat dstSt{};
+    if (lstat(dstPath, &dstSt) == 0 && S_ISLNK(dstSt.st_mode)) {
+        unlink(dstPath);
+    }
+    int outFd = open(dstPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0700);
     if (outFd < 0) {
         close(inFd);
         return;
@@ -543,7 +602,9 @@ static void removeRecursiveNative(const char* path) noexcept {
         }
         rmdir(path);
     } else {
-        chmod(path, 0700);
+        if (!S_ISLNK(st.st_mode)) {
+            chmod(path, 0700);
+        }
         unlink(path);
     }
 }
@@ -603,6 +664,21 @@ static bool extractBootstrapInCpp26(const uint8_t* zipData, size_t zipSize) noex
         std::string entryName(reinterpret_cast<const char*>(zipData + ptr + 46), nameLen);
         ptr += 46 + nameLen + extraLen + commLen;
 
+        // Reject Zip Slip / path traversal entries
+        auto isSafeRelPath = [](const std::string& p) noexcept -> bool {
+            if (p.empty() || p[0] == '/' || p.find('\0') != std::string::npos) return false;
+            size_t pos = 0;
+            while (pos < p.size()) {
+                size_t slash = p.find('/', pos);
+                size_t lenSeg = (slash == std::string::npos) ? (p.size() - pos) : (slash - pos);
+                if (lenSeg == 2 && p[pos] == '.' && p[pos + 1] == '.') return false;
+                if (slash == std::string::npos) break;
+                pos = slash + 1;
+            }
+            return true;
+        };
+        if (!isSafeRelPath(entryName)) continue;
+
         if (uncompSz > 256u * 1024u * 1024u) continue;
         if (lfhOffset + 30 > zipSize || readLe32(zipData + lfhOffset) != 0x04034b50u) continue;
         uint16_t lfhNameLen  = readLe16(zipData + lfhOffset + 26);
@@ -648,8 +724,10 @@ static bool extractBootstrapInCpp26(const uint8_t* zipData, size_t zipSize) noex
                 if (arrow != std::string::npos && arrow > 0) {
                     std::string oldTarget = line.substr(0, arrow);
                     std::string relLink   = line.substr(arrow + 3);
-                    std::string fullLink  = std::string(STAGING_PATH) + "/" + relLink;
-                    symlinks.emplace_back(std::move(oldTarget), std::move(fullLink));
+                    if (isSafeRelPath(relLink)) {
+                        std::string fullLink  = std::string(STAGING_PATH) + "/" + relLink;
+                        symlinks.emplace_back(std::move(oldTarget), std::move(fullLink));
+                    }
                 }
                 lineStart = nl + 1;
             }
@@ -684,6 +762,159 @@ static bool extractBootstrapInCpp26(const uint8_t* zipData, size_t zipSize) noex
         symlink(pair.first.c_str(), pair.second.c_str());
     }
 
+    // Recompute MD5 hashes for Conffiles in STAGING_PATH/var/lib/dpkg/status after in-place patching
+    {
+        auto computeFileMd5Hex = [](const std::string& fpath) noexcept -> std::string {
+            int fd = open(fpath.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+            if (fd < 0) return {};
+            struct stat st{};
+            if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { close(fd); return {}; }
+
+            static constexpr uint32_t kS[64] = {
+                7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,
+                5, 9,14,20,5, 9,14,20,5, 9,14,20,5, 9,14,20,
+                4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,
+                6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21
+            };
+            static constexpr uint32_t kK[64] = {
+                0xd76aa478u,0xe8c7b756u,0x242070dbu,0xc1bdceeeu,0xf57c0fafu,0x4787c62au,0xa8304613u,0xfd469501u,
+                0x698098d8u,0x8b44f7afu,0xffff5bb1u,0x895cd7beu,0x6b901122u,0xfd987193u,0xa679438eu,0x49b40821u,
+                0xf61e2562u,0xc040b340u,0x265e5a51u,0xe9b6c7aau,0xd62f105du,0x02441453u,0xd8a1e681u,0xe7d3fbc8u,
+                0x21e1cde6u,0xc33707d6u,0xf4d50d87u,0x455a14edu,0xa9e3e905u,0xfcefa3f8u,0x676f02d9u,0x8d2a4c8au,
+                0xfffa3942u,0x8771f681u,0x6d9d6122u,0xfde5380cu,0xa4beea44u,0x4bdecfa9u,0xf6bb4b60u,0xbebfbc70u,
+                0x289b7ec6u,0xeaa127fau,0xd4ef3085u,0x04881d05u,0xd9d4d039u,0xe6db99e5u,0x1fa27cf8u,0xc4ac5665u,
+                0xf4292244u,0x432aff97u,0xab9423a7u,0xfc93a039u,0x655b59c3u,0x8f0ccc92u,0xffeff47du,0x85845dd1u,
+                0x6fa87e4fu,0xfe2ce6e0u,0xa3014314u,0x4e0811a1u,0xf7537e82u,0xbd3af235u,0x2ad7d2bbu,0xeb86d391u
+            };
+            uint32_t a0 = 0x67452301u, b0 = 0xefcdab89u, c0 = 0x98badcfeu, d0 = 0x10325476u;
+            uint64_t totalBits = 0;
+            uint8_t block[64];
+            size_t blockLen = 0;
+
+            auto processBlock = [&](const uint8_t* blk) noexcept {
+                uint32_t M[16];
+                for (int j = 0; j < 16; ++j) M[j] = readLe32(blk + j * 4);
+                uint32_t A = a0, B = b0, C = c0, D = d0;
+                for (int j = 0; j < 64; ++j) {
+                    uint32_t F = 0, g = 0;
+                    if (j < 16)      { F = (B & C) | ((~B) & D); g = static_cast<uint32_t>(j); }
+                    else if (j < 32) { F = (D & B) | ((~D) & C); g = static_cast<uint32_t>((5 * j + 1) & 15); }
+                    else if (j < 48) { F = B ^ C ^ D;            g = static_cast<uint32_t>((3 * j + 5) & 15); }
+                    else             { F = C ^ (B | (~D));       g = static_cast<uint32_t>((7 * j) & 15); }
+                    F = F + A + kK[j] + M[g];
+                    A = D;
+                    D = C;
+                    C = B;
+                    B = B + ((F << kS[j]) | (F >> (32u - kS[j])));
+                }
+                a0 += A; b0 += B; c0 += C; d0 += D;
+            };
+
+            uint8_t ioBuf[16384];
+            for (;;) {
+                ssize_t n = read(fd, ioBuf, sizeof(ioBuf));
+                if (n < 0) { if (errno == EINTR) continue; close(fd); return {}; }
+                if (n == 0) break;
+                totalBits += static_cast<uint64_t>(n) * 8u;
+                size_t off = 0;
+                while (off < static_cast<size_t>(n)) {
+                    size_t take = std::min(64u - blockLen, static_cast<size_t>(n) - off);
+                    memcpy(block + blockLen, ioBuf + off, take);
+                    blockLen += take;
+                    off += take;
+                    if (blockLen == 64) {
+                        processBlock(block);
+                        blockLen = 0;
+                    }
+                }
+            }
+            close(fd);
+
+            block[blockLen++] = 0x80u;
+            if (blockLen > 56) {
+                memset(block + blockLen, 0, 64 - blockLen);
+                processBlock(block);
+                blockLen = 0;
+            }
+            memset(block + blockLen, 0, 56 - blockLen);
+            for (int j = 0; j < 8; ++j) block[56 + j] = static_cast<uint8_t>((totalBits >> (j * 8)) & 0xFFu);
+            processBlock(block);
+
+            uint32_t digest[4] = {a0, b0, c0, d0};
+            static constexpr char kHex[] = "0123456789abcdef";
+            std::string hex;
+            hex.reserve(32);
+            for (int w = 0; w < 4; ++w) {
+                for (int b = 0; b < 4; ++b) {
+                    uint8_t v = static_cast<uint8_t>((digest[w] >> (b * 8)) & 0xFFu);
+                    hex.push_back(kHex[v >> 4]);
+                    hex.push_back(kHex[v & 0x0Fu]);
+                }
+            }
+            return hex;
+        };
+
+        std::string statusFile = std::string(STAGING_PATH) + "/var/lib/dpkg/status";
+        int sfd = open(statusFile.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        if (sfd >= 0) {
+            std::string content;
+            char rbuf[16384];
+            ssize_t rn;
+            while ((rn = read(sfd, rbuf, sizeof(rbuf))) > 0) {
+                content.append(rbuf, static_cast<size_t>(rn));
+            }
+            close(sfd);
+
+            const std::string usrPref = std::string(PREFIX_PATH) + "/";
+            std::string out;
+            out.reserve(content.size() + 256);
+            bool inConffiles = false;
+            bool changed = false;
+            size_t pos = 0;
+            while (pos < content.size()) {
+                size_t nl = content.find('\n', pos);
+                bool hasNl = (nl != std::string::npos);
+                std::string line = content.substr(pos, hasNl ? (nl - pos) : (content.size() - pos));
+                pos = hasNl ? (nl + 1) : content.size();
+
+                if (line.rfind("Conffiles:", 0) == 0) {
+                    inConffiles = true;
+                } else if (inConffiles) {
+                    if (!line.empty() && (line[0] == ' ' || line[0] == '	')) {
+                        size_t p1 = line.find_first_not_of(" 	");
+                        size_t sp1 = (p1 != std::string::npos) ? line.find_first_of(" 	", p1) : std::string::npos;
+                        if (p1 != std::string::npos && sp1 != std::string::npos) {
+                            std::string cfAbs = line.substr(p1, sp1 - p1);
+                            size_t p2 = line.find_first_not_of(" 	", sp1);
+                            size_t sp2 = (p2 != std::string::npos) ? line.find_first_of(" 	", p2) : std::string::npos;
+                            if (p2 != std::string::npos && cfAbs.rfind(usrPref, 0) == 0) {
+                                std::string oldMd5 = (sp2 == std::string::npos) ? line.substr(p2) : line.substr(p2, sp2 - p2);
+                                std::string suffix = (sp2 == std::string::npos) ? std::string() : line.substr(sp2);
+                                std::string diskPath = std::string(STAGING_PATH) + "/" + cfAbs.substr(usrPref.size());
+                                std::string realMd5 = computeFileMd5Hex(diskPath);
+                                if (realMd5.size() == 32 && realMd5 != oldMd5) {
+                                    line = " " + cfAbs + " " + realMd5 + suffix;
+                                    changed = true;
+                                }
+                            }
+                        }
+                    } else {
+                        inConffiles = false;
+                    }
+                }
+                out += line;
+                if (hasNl) out.push_back('\n');
+            }
+            if (changed) {
+                int wfd = open(statusFile.c_str(), O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+                if (wfd >= 0) {
+                    writeAllFd(wfd, out.data(), out.size());
+                    close(wfd);
+                }
+            }
+        }
+    }
+
     removeRecursiveNative(PREFIX_PATH);
     if (rename(STAGING_PATH, PREFIX_PATH) != 0) {
         return false;
@@ -715,11 +946,6 @@ static void ensureExecutablePermissionsInDir(const char* dirPath) noexcept {
                 ensureExecutablePermissionsInDir(full.c_str());
             } else if (S_ISREG(st.st_mode)) {
                 chmod(full.c_str(), 0700);
-            } else if (S_ISLNK(st.st_mode)) {
-                struct stat targetSt{};
-                if (stat(full.c_str(), &targetSt) == 0 && S_ISREG(targetSt.st_mode)) {
-                    chmod(full.c_str(), 0700);
-                }
             }
         }
     }
@@ -878,19 +1104,20 @@ done
 if [ -z "$SU_BIN" ]; then echo 'No su binary found on device' >&2; exit 1; fi
 MM_FLAG=""
 case "$SU_BIN" in /data/adb/ksu/*|/data/adb/ap/*|/debug_ramdisk/*|/sbin/*) MM_FLAG="--mount-master" ;; esac
-ENV_PREFIX='export PATH=/data/data/com.mtermux/file/usr/bin:/data/data/com.mtermux/file/usr/bin/applets:/sbin:/system/bin:/system/xbin; export LD_LIBRARY_PATH=/data/data/com.mtermux/file/usr/lib; export PREFIX=/data/data/com.mtermux/file/usr; export HOME=/data/data/com.mtermux/file/home; export TMPDIR=/data/data/com.mtermux/file/usr/tmp; export LD_PRELOAD=/data/data/com.mtermux/file/usr/lib/libmtermux-redirect.so'
+unset LD_PRELOAD
+sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+ENV_PREFIX='unset LD_PRELOAD; export PATH=/data/data/com.mtermux/file/usr/bin:/data/data/com.mtermux/file/usr/bin/applets:/sbin:/system/bin:/system/xbin; export LD_LIBRARY_PATH=/data/data/com.mtermux/file/usr/lib; export PREFIX=/data/data/com.mtermux/file/usr; export HOME=/data/data/com.mtermux/file/home; export TMPDIR=/data/data/com.mtermux/file/usr/tmp'
 if [ $# -eq 0 ] || [ "$1" = "-s" ] || [ "$1" = "-i" ]; then
   INNER="$ENV_PREFIX; exec /data/data/com.mtermux/file/usr/bin/bash -l"
 else
-  CMD=""
+  CMD="exec"
   for arg in "$@"; do
-    ESCAPED=$(printf "%s" "$arg" | sed "s/'/'\\''/g")
-    CMD="$CMD '$ESCAPED'"
+    CMD="$CMD $(sq "$arg")"
   done
-  INNER="$ENV_PREFIX; eval $CMD"
+  INNER="$ENV_PREFIX; $CMD"
 fi
-INNER_ESC=$(printf "%s" "$INNER" | sed "s/'/'\\''/g")
-exec "$SU_BIN" $MM_FLAG -c "if [ \"\$(readlink /proc/1/ns/mnt 2>/dev/null)\" != \"\$(readlink /proc/self/ns/mnt 2>/dev/null)\" ]; then if command -v nsenter >/dev/null 2>&1; then exec nsenter -t 1 -m -- /system/bin/sh -c '$INNER_ESC'; elif [ -x /system/bin/toybox ]; then exec /system/bin/toybox nsenter -t 1 -m -- /system/bin/sh -c '$INNER_ESC'; fi; fi; eval '$INNER_ESC'"
+INNER_SQ=$(sq "$INNER")
+exec "$SU_BIN" $MM_FLAG -c "if [ \"\$(readlink /proc/1/ns/mnt 2>/dev/null)\" != \"\$(readlink /proc/self/ns/mnt 2>/dev/null)\" ]; then if command -v nsenter >/dev/null 2>&1; then exec nsenter -t 1 -m -- /system/bin/sh -c $INNER_SQ; elif [ -x /system/bin/toybox ]; then exec /system/bin/toybox nsenter -t 1 -m -- /system/bin/sh -c $INNER_SQ; fi; fi; exec /system/bin/sh -c $INNER_SQ"
 )SH";
     int fd = open(sudoPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0700);
     if (fd >= 0) {
@@ -907,12 +1134,14 @@ done
 if [ -z "$SU_BIN" ]; then echo 'No su program found on this device.' >&2; exit 1; fi
 MM_FLAG=""
 case " $* " in *' --mount-master '*|*' -mm '*) ;; *) case "$SU_BIN" in /data/adb/ksu/*|/data/adb/ap/*|/debug_ramdisk/*|/sbin/*) MM_FLAG="--mount-master" ;; esac ;; esac
+unset LD_PRELOAD
+sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 if [ $# -eq 0 ]; then
   exec "$SU_BIN" $MM_FLAG -c 'if [ "$(readlink /proc/1/ns/mnt 2>/dev/null)" != "$(readlink /proc/self/ns/mnt 2>/dev/null)" ]; then if command -v nsenter >/dev/null 2>&1; then exec nsenter -t 1 -m -- /system/bin/sh; elif [ -x /system/bin/toybox ]; then exec /system/bin/toybox nsenter -t 1 -m -- /system/bin/sh; fi; fi; exec /system/bin/sh'
 elif [ "$1" = "-c" ] && [ $# -ge 2 ]; then
   shift
-  INNER_ESC=$(printf "%s" "$1" | sed "s/'/'\\''/g")
-  exec "$SU_BIN" $MM_FLAG -c "if [ \"\$(readlink /proc/1/ns/mnt 2>/dev/null)\" != \"\$(readlink /proc/self/ns/mnt 2>/dev/null)\" ]; then if command -v nsenter >/dev/null 2>&1; then exec nsenter -t 1 -m -- /system/bin/sh -c '$INNER_ESC'; elif [ -x /system/bin/toybox ]; then exec /system/bin/toybox nsenter -t 1 -m -- /system/bin/sh -c '$INNER_ESC'; fi; fi; eval '$INNER_ESC'"
+  INNER_SQ=$(sq "$*")
+  exec "$SU_BIN" $MM_FLAG -c "if [ \"\$(readlink /proc/1/ns/mnt 2>/dev/null)\" != \"\$(readlink /proc/self/ns/mnt 2>/dev/null)\" ]; then if command -v nsenter >/dev/null 2>&1; then exec nsenter -t 1 -m -- /system/bin/sh -c $INNER_SQ; elif [ -x /system/bin/toybox ]; then exec /system/bin/toybox nsenter -t 1 -m -- /system/bin/sh -c $INNER_SQ; fi; fi; exec /system/bin/sh -c $INNER_SQ"
 fi
 exec "$SU_BIN" $MM_FLAG "$@"
 )SH";
@@ -933,9 +1162,9 @@ if [ $# -eq 0 ]; then
 fi
 URL="$1"
 if [ -w /dev/tty ]; then
-  printf ']777;open;%s' "$URL" > /dev/tty 2>/dev/null || true
+  printf '\033]777;open;%s\007' "$URL" > /dev/tty 2>/dev/null || true
 else
-  printf ']777;open;%s' "$URL" 2>/dev/null || true
+  printf '\033]777;open;%s\007' "$URL" 2>/dev/null || true
 fi
 /system/bin/am start --user 0 -a android.intent.action.VIEW -d "$URL" >/dev/null 2>&1 || \
 /system/bin/cmd activity start -a android.intent.action.VIEW -d "$URL" >/dev/null 2>&1 || true
@@ -987,12 +1216,11 @@ else
   DATA=$(cat)
 fi
 if [ -n "$DATA" ]; then
-  B64=$(printf "%s" "$DATA" | base64 | tr -d '
-')
+  B64=$(printf "%s" "$DATA" | base64 | tr -d '\n')
   if [ -w /dev/tty ]; then
-    printf ']52;c;%s' "$B64" > /dev/tty 2>/dev/null || printf ']52;c;%s' "$B64"
+    printf '\033]52;c;%s\007' "$B64" > /dev/tty 2>/dev/null || printf '\033]52;c;%s\007' "$B64"
   else
-    printf ']52;c;%s' "$B64"
+    printf '\033]52;c;%s\007' "$B64"
   fi
 fi
 exit 0
@@ -1133,6 +1361,8 @@ static void initializeEnvironmentAndAutoUpdater(const char* nativeLibDir, bool j
         "   \"--force-not-root\";\n"
         "   \"--force-bad-path\";\n"
         "   \"--force-overwrite\";\n"
+        "   \"--force-confdef\";\n"
+        "   \"--force-confold\";\n"
         "};\n";
     int afd = open(aptConfPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (afd >= 0) {
@@ -1180,10 +1410,12 @@ static void initializeEnvironmentAndAutoUpdater(const char* nativeLibDir, bool j
         "alias ll='ls -lah --color=auto'\n"
         "alias update='pkg update -y && pkg upgrade -y'\n"
         "PS1='\\[\\e[1;38;2;110;148;204m\\]\\w\\[\\e[0m\\] \\[\\e[1;90m\\]›\\[\\e[0m\\] '\n";
-    int fd = open(bashrcPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-    if (fd >= 0) {
-        writeAllFd(fd, rcText, strlen(rcText));
-        close(fd);
+    if (justExtracted || access(bashrcPath.c_str(), F_OK) != 0) {
+        int fd = open(bashrcPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+        if (fd >= 0) {
+            writeAllFd(fd, rcText, strlen(rcText));
+            close(fd);
+        }
     }
 
     unlink("/data/data/com.mtermux/file/usr/etc/motd");
@@ -2369,14 +2601,19 @@ public:
         } else if (code == 52) {
             size_t secondSemi = mOscBuffer.find(';', semi + 1);
             if (secondSemi != std::string::npos) {
-                mOsc52Clipboard = decodeBase64(mOscBuffer.substr(secondSemi + 1));
-                if (!mOsc52Clipboard.empty()) mOsc52Changed = true;
+                std::string decoded = decodeBase64(mOscBuffer.substr(secondSemi + 1));
+                // Never allow untrusted OSC 52 clipboard writes to spoof OSC 777 URL opener
+                if (!decoded.empty() && decoded.rfind("__MTERMUX_OPEN_URL__:", 0) != 0) {
+                    mOsc52Clipboard = std::move(decoded);
+                    mOsc52Changed = true;
+                }
             }
         } else if (code == 777) {
             std::string rest = mOscBuffer.substr(semi + 1);
             if (rest.rfind("open;", 0) == 0) {
                 std::string url = rest.substr(5);
-                if (!url.empty()) {
+                bool safeScheme = (url.rfind("https://", 0) == 0 || url.rfind("http://", 0) == 0);
+                if (safeScheme && url.size() <= 8192) {
                     mOsc52Clipboard = "__MTERMUX_OPEN_URL__:" + url;
                     mOsc52Changed = true;
                 }
@@ -2490,10 +2727,18 @@ public:
                 case State::CHARSET: mState = State::NORMAL; break;
                 case State::CSI:
                     if (b == 0x1B) mState = State::ESC;
-                    else if (b >= '0' && b <= '9') mCurParam = (mCurParam < 0 ? 0 : mCurParam * 10) + (b - '0');
-                    else if (b == ';' || b == ':') {
-                        mCsiParams.push_back(mCurParam < 0 ? 0 : mCurParam);
-                        mCsiColonSubparam.push_back(mNextParamIsSub);
+                    else if (b >= '0' && b <= '9') {
+                        int cur = (mCurParam < 0) ? 0 : mCurParam;
+                        if (cur < 65535) {
+                            cur = cur * 10 + (b - '0');
+                            if (cur > 65535) cur = 65535;
+                        }
+                        mCurParam = cur;
+                    } else if (b == ';' || b == ':') {
+                        if (mCsiParams.size() < 32) {
+                            mCsiParams.push_back(mCurParam < 0 ? 0 : mCurParam);
+                            mCsiColonSubparam.push_back(mNextParamIsSub);
+                        }
                         mNextParamIsSub = (b == ':');
                         mCurParam = -1;
                     } else if (b >= '<' && b <= '?') mCsiPrefix = static_cast<char>(b);
@@ -2649,14 +2894,14 @@ public:
 
     void stopSession() noexcept {
         signalStopImmediate();
+        if (mThreadStarted) {
+            pthread_join(mReaderThread, nullptr);
+            mThreadStarted = false;
+        }
         int fd = mPtyFd;
         mPtyFd = -1;
         if (fd >= 0) {
             close(fd);
-        }
-        if (mThreadStarted) {
-            pthread_join(mReaderThread, nullptr);
-            mThreadStarted = false;
         }
         if (mWakeEventFd >= 0) {
             close(mWakeEventFd);
@@ -2664,7 +2909,7 @@ public:
         }
         if (mShellPid > 0) {
             int st = 0;
-            (void)waitpid(mShellPid, &st, WNOHANG);
+            while (waitpid(mShellPid, &st, 0) < 0 && errno == EINTR) {}
             mShellPid = -1;
         }
     }
@@ -2683,11 +2928,14 @@ static bool startSessionProcess(
     int cellW,
     int cellH) noexcept {
 
-    if (engine->mStarted) {
+    engine->lock();
+    bool alreadyStarted = engine->mStarted;
+    engine->mStarted = true;
+    engine->unlock();
+    if (alreadyStarted) {
         engine->resize(rows, cols, cellW, cellH);
         return true;
     }
-    engine->mStarted = true;
     engine->resize(rows, cols, cellW, cellH);
 
     initializeEnvironmentAndAutoUpdater(nativeLibDir, false);
@@ -2754,9 +3002,7 @@ static bool startSessionProcess(
             "export HOME=\"" + std::string(HOME_PATH) + "\"; "
             "export TMPDIR=\"" + std::string(TMP_PATH) + "\"; "
             "export TERM=xterm-256color; export COLORTERM=truecolor; ";
-        if (access(preloadPath.c_str(), R_OK) == 0) {
-            rootCmd += "export LD_PRELOAD=\"" + fullPreload + "\"; ";
-        }
+        rootCmd += "unset LD_PRELOAD; ";
         rootCmd += "cd \"" + std::string(HOME_PATH) + "\" 2>/dev/null || true; ";
         rootCmd += "if [ \"$(readlink /proc/1/ns/mnt 2>/dev/null)\" != \"$(readlink /proc/self/ns/mnt 2>/dev/null)\" ]; then ";
         rootCmd += "if command -v nsenter >/dev/null 2>&1; then exec nsenter -t 1 -m -- \"" + std::string(userShell) + "\" -l; ";
@@ -3033,6 +3279,7 @@ static void* bootstrapWorkerThread(void* /*arg*/) {
 extern "C" {
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /*reserved*/) {
+    signal(SIGPIPE, SIG_IGN);
     gJvm = vm;
     return JNI_VERSION_1_6;
 }
@@ -3050,6 +3297,7 @@ Java_com_mtermux_app_TermuxActivity_nativeRegisterSurface(JNIEnv* env, jclass /*
         jclass cls = env->GetObjectClass(surface);
         if (cls) {
             gPostInvalidateId = env->GetMethodID(cls, "postInvalidateOnAnimation", "()V");
+            env->DeleteLocalRef(cls);
         }
     }
     pthread_mutex_unlock(&gViewMutex);
@@ -3084,7 +3332,7 @@ JNIEXPORT jint JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeNewSession(
     JNIEnv* /*env*/, jclass /*clazz*/, jboolean asRoot, jint rows, jint cols, jint cellW, jint cellH) {
     pthread_mutex_lock(&gGlobalMutex);
-    auto engine = std::make_shared<NeoTerminalEngine>(rows, cols, 10000, asRoot == JNI_TRUE);
+    auto engine = std::make_shared<NeoTerminalEngine>(rows, cols, gDefaultMaxScrollback, asRoot == JNI_TRUE);
     std::string libDir = gNativeLibDir;
     gSessions.push_back(engine);
     gActiveIdx = static_cast<int>(gSessions.size()) - 1;
@@ -3205,7 +3453,7 @@ Java_com_mtermux_app_TermuxActivity_nativeConsumeOsc52Clipboard(JNIEnv* env, jcl
     eng->mOsc52Changed = false;
     std::string clip = eng->mOsc52Clipboard;
     eng->unlock();
-    return env->NewStringUTF(clip.c_str());
+    return toJStringSafe(env, clip);
 }
 
 // ============================================================================
@@ -3307,12 +3555,12 @@ Java_com_mtermux_app_TermuxActivity_nativeSelectAll(JNIEnv* /*env*/, jclass /*cl
 JNIEXPORT jstring JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeGetSelectedText(JNIEnv* env, jclass /*clazz*/) {
     auto engine = getActiveEngineSafe();
-    if (!engine) return env->NewStringUTF("");
+    if (!engine) return toJStringSafe(env, std::string(""));
 
     engine->lock();
     std::string out = engine->extractSelectedTextLocked();
     engine->unlock();
-    return env->NewStringUTF(out.c_str());
+    return toJStringSafe(env, out);
 }
 
 // ============================================================================
@@ -3484,10 +3732,7 @@ Java_com_mtermux_app_TermuxActivity_nativeSendText(
     }
 
     if (isPaste) {
-        // Only use bracketed paste if text spans multiple lines (contains an internal newline before the end)
-        size_t firstCr = sanitized.find('\r');
-        bool isMultiLine = (firstCr != std::string::npos && firstCr + 1 < sanitized.size());
-        if (isMultiLine && (engine->mModes.load(std::memory_order_relaxed) & MODE_BRACKETED_PASTE) != 0) {
+        if ((engine->mModes.load(std::memory_order_relaxed) & MODE_BRACKETED_PASTE) != 0) {
             std::string wrapped = "\x1b[200~" + sanitized + "\x1b[201~";
             engine->writeToPty(wrapped.data(), wrapped.size());
         } else {
@@ -3748,7 +3993,7 @@ Java_com_mtermux_app_TermuxActivity_nativeSetPreDeleteCount(JNIEnv* /*env*/, jcl
 JNIEXPORT jstring JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeGetInputLineBeforeCursor(JNIEnv* env, jclass /*clazz*/) {
     auto eng = getActiveEngineSafe();
-    if (!eng) return env->NewStringUTF("");
+    if (!eng) return toJStringSafe(env, std::string(""));
     std::string line;
     eng->lock();
     if (eng->mCursorRow >= 0 && eng->mCursorRow < eng->mRows) {
@@ -3763,7 +4008,7 @@ Java_com_mtermux_app_TermuxActivity_nativeGetInputLineBeforeCursor(JNIEnv* env, 
         }
     }
     eng->unlock();
-    return env->NewStringUTF(line.c_str());
+    return toJStringSafe(env, line);
 }
 
 static std::string jstringToStdString(JNIEnv* env, jstring jStr) {
@@ -3924,16 +4169,19 @@ static std::string createOneShotAskPassEnvCpp(int authType, const std::string& s
         return "";
     }
     mkdirsRecursive(TMP_PATH, 0700);
-    std::string askPath = std::string(TMP_PATH) + "/.ssh_askpass_helper.sh";
-    int fd = open(askPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0700);
+    std::string tmpl = std::string(TMP_PATH) + "/.ssh_ap_XXXXXX";
+    std::vector<char> pathBuf(tmpl.begin(), tmpl.end());
+    pathBuf.push_back('\0');
+    int fd = mkstemp(pathBuf.data());
     if (fd < 0) return "";
-    // Always use /system/bin/sh for askpass helper to guarantee kernel direct execution
-    // without dynamic linker namespace or W^X restrictions on modern Android
+    std::string askPath(pathBuf.data());
+    (void)fchmod(fd, 0700);
+    // Self-deleting one-shot askpass helper (0700, unique path per call)
     std::string script = "#!/system/bin/sh\n"
+                         "rm -f -- \"$0\" 2>/dev/null || true\n"
                          "printf '%s\\n' " + shellEscapeSingleCpp(secret) + "\n";
     writeAllFd(fd, script.data(), script.size());
     close(fd);
-    chmod(askPath.c_str(), 0700);
     return "DISPLAY=:0 SSH_ASKPASS=" + shellEscapeSingleCpp(askPath) + " SSH_ASKPASS_REQUIRE=force ";
 }
 
@@ -4086,13 +4334,49 @@ Java_com_mtermux_app_TermuxActivity_nativeBuildSshCommand(
         cmd += " -o ServerAliveCountMax=3";
     }
     if (!customFlags.empty()) {
-        cmd += " " + customFlags;
+        // Tokenize customFlags safely, stripping shell metacharacters and blocking ProxyCommand/LocalCommand
+        std::string curTok;
+        auto flushTok = [&]() {
+            if (curTok.empty()) return;
+            std::string lower = curTok;
+            for (char& ch : lower) ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+            if (lower.find("proxycommand") == std::string::npos &&
+                lower.find("localcommand") == std::string::npos) {
+                cmd += " " + shellEscapeSingleCpp(curTok);
+            }
+            curTok.clear();
+        };
+        for (char c : customFlags) {
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+                flushTok();
+            } else if (static_cast<unsigned char>(c) >= 0x20) {
+                curTok.push_back(c);
+            }
+        }
+        flushTok();
     }
-    cmd += " " + user + "@" + host;
+    auto sanitizeTargetToken = [](const std::string& s) -> std::string {
+        std::string out;
+        out.reserve(s.size());
+        for (unsigned char c : s) {
+            if (c > 0x20 && c != 0x7F && c != ';' && c != '&' && c != '|' && c != '$' && c != '`' && c != '\'' && c != '"') {
+                out.push_back(static_cast<char>(c));
+            }
+        }
+        while (!out.empty() && out[0] == '-') out.erase(out.begin());
+        return out;
+    };
+    std::string safeUser = sanitizeTargetToken(user);
+    std::string safeHost = sanitizeTargetToken(host);
+    if (safeUser.empty()) safeUser = "root";
     if (!tunnelOnlyN && !startupCmd.empty()) {
-        cmd += " -t " + shellEscapeSingleCpp(startupCmd);
+        cmd += " -t";
     }
-    return env->NewStringUTF(cmd.c_str());
+    cmd += " -- " + shellEscapeSingleCpp(safeUser + "@" + safeHost);
+    if (!tunnelOnlyN && !startupCmd.empty()) {
+        cmd += " " + shellEscapeSingleCpp(startupCmd);
+    }
+    return toJStringSafe(env, cmd);
 }
 
 JNIEXPORT jstring JNICALL
@@ -4182,7 +4466,7 @@ Java_com_mtermux_app_TermuxActivity_nativeParseSshCommand(
                       keyPath + "\t" + (tunnelOnlyN ? "1" : "0") + "\t" +
                       (compression ? "1" : "0") + "\t" + (forwardAgent ? "1" : "0") + "\t" +
                       (ipv4Only ? "1" : "0") + "\t" + customFlags;
-    return env->NewStringUTF(out.c_str());
+    return toJStringSafe(env, out);
 }
 
 static const char* resolveRootSuBinaryCpp26() noexcept {
@@ -4220,7 +4504,7 @@ static void closeRootDaemonLockedCpp26() noexcept {
         kill(-gRootDaemonPid, SIGKILL);
         kill(gRootDaemonPid, SIGKILL);
         int st = 0;
-        while (waitpid(gRootDaemonPid, &st, WNOHANG) < 0 && errno == EINTR) {}
+        while (waitpid(gRootDaemonPid, &st, 0) < 0 && errno == EINTR) {}
         gRootDaemonPid = -1;
     }
 }
@@ -4305,11 +4589,22 @@ static bool execRootShellCommandCpp26(const std::string& shellCmd, std::string& 
     }
 
     uint32_t seq = ++gRootDaemonSeq;
-    std::string startMarker = "__R_BEGIN_" + std::to_string(seq) + "__";
-    std::string endPrefix = "__R_END_" + std::to_string(seq) + "__:";
+    uint64_t rnd = static_cast<uint64_t>(seq) ^ static_cast<uint64_t>(getpid());
+    {
+        int ufd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+        if (ufd >= 0) {
+            uint64_t rtmp = 0;
+            if (read(ufd, &rtmp, sizeof(rtmp)) == static_cast<ssize_t>(sizeof(rtmp))) rnd = rtmp;
+            close(ufd);
+        }
+    }
+    char tokHex[24];
+    snprintf(tokHex, sizeof(tokHex), "%016llx", static_cast<unsigned long long>(rnd));
+    std::string startMarker = std::string("__R_B_") + tokHex + "__";
+    std::string endPrefix = std::string("__R_E_") + tokHex + "__:";
 
-    std::string payload = "printf '" + startMarker + "\\n'; ( " + shellCmd +
-        " ) 2>/dev/null; printf '\\n" + endPrefix + "%d\\n' $?\n";
+    std::string payload = "printf '" + startMarker + "\\n'; /system/bin/sh -c " +
+        shellEscapeSingleCpp(shellCmd) + " 2>/dev/null; printf '\\n" + endPrefix + "%d\\n' $?\n";
 
     size_t totalWritten = 0;
     while (totalWritten < payload.size()) {
@@ -4386,7 +4681,7 @@ Java_com_mtermux_app_TermuxActivity_nativeExecLocalRootCmd(
     std::string out;
     bool ok = execRootShellCommandCpp26(cmd, out, 10000);
     std::string res = (ok ? "OK\n" : "ERR\n") + out;
-    return env->NewStringUTF(res.c_str());
+    return toJStringSafe(env, res);
 }
 
 JNIEXPORT jstring JNICALL
@@ -4530,7 +4825,7 @@ Java_com_mtermux_app_TermuxActivity_nativeListLocalDir(
         out += e.perms;
         out.push_back('\n');
     }
-    return env->NewStringUTF(out.c_str());
+    return toJStringSafe(env, out);
 }
 
 static bool runRemoteSftpCommandInternalCpp26(
@@ -4544,15 +4839,6 @@ static bool runRemoteSftpCommandInternalCpp26(
     std::string& outResult) noexcept {
 
     std::string sshBin = std::string(BIN_PATH) + "/ssh";
-    if (access(sshBin.c_str(), R_OK) != 0 && blob_size > 0) {
-        pthread_mutex_lock(&gGlobalMutex);
-        std::string libDir = gNativeLibDir;
-        pthread_mutex_unlock(&gGlobalMutex);
-        if (extractBootstrapInCpp26(reinterpret_cast<const uint8_t*>(blob), static_cast<size_t>(blob_size))) {
-            initializeEnvironmentAndAutoUpdater(libDir.c_str(), true);
-        }
-    }
-    chmod(sshBin.c_str(), 0700);
     if (access(sshBin.c_str(), R_OK) != 0) {
         outResult = "Бинарный файл ssh ещё не готов. Подождите завершения распаковки окружения или выполните pkg install -y openssh";
         return false;
@@ -4570,8 +4856,9 @@ static bool runRemoteSftpCommandInternalCpp26(
     std::string askPassPrefix = createOneShotAskPassEnvCpp(authType, secret);
     std::string muxPath = std::string(TMP_PATH) + "/.m_%C";
 
+    std::string knownHostsPath = sshDir + "/known_hosts";
     std::string sshArgs = "-p " + std::to_string(p) +
-        " -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR"
+        " -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=" + shellEscapeSingleCpp(knownHostsPath) + " -o LogLevel=ERROR"
         " -o ConnectTimeout=8 -o ControlMaster=auto -o ControlPath=" + shellEscapeSingleCpp(muxPath) +
         " -o ControlPersist=900 -o IPQoS=lowdelay -o TCPKeepAlive=yes"
         " -o ServerAliveInterval=15 -o ServerAliveCountMax=3";
@@ -4599,7 +4886,7 @@ static bool runRemoteSftpCommandInternalCpp26(
     if (access(redirectSo.c_str(), R_OK) == 0) {
         fullShellLine += "export LD_PRELOAD=\"" + redirectSo + "\"; ";
     }
-    fullShellLine += askPassPrefix + shellEscapeSingleCpp(sshBin) + " " + sshArgs + " " +
+    fullShellLine += askPassPrefix + shellEscapeSingleCpp(sshBin) + " " + sshArgs + " -- " +
                      shellEscapeSingleCpp(cleanUser + "@" + host) + " " +
                      shellEscapeSingleCpp(remoteSh);
 
@@ -4758,7 +5045,7 @@ Java_com_mtermux_app_TermuxActivity_nativeExecRemoteSftp(
         host, static_cast<int>(port), user, static_cast<int>(authType), secret, jumpHost, remoteSh, res
     );
     std::string finalOut = (ok ? "OK\n" : "ERR\n") + res;
-    return env->NewStringUTF(finalOut.c_str());
+    return toJStringSafe(env, finalOut);
 }
 
 JNIEXPORT jstring JNICALL
@@ -4803,7 +5090,7 @@ Java_com_mtermux_app_TermuxActivity_nativeListRemoteSftpDir(
     if (!runRemoteSftpCommandInternalCpp26(
             host, static_cast<int>(port), user, static_cast<int>(authType), secret, jumpHost, remoteScript, rawOut)) {
         std::string errOut = "ERR\n" + rawOut;
-        return env->NewStringUTF(errOut.c_str());
+        return toJStringSafe(env, errOut);
     }
 
     struct RemoteItem {
@@ -4895,19 +5182,19 @@ Java_com_mtermux_app_TermuxActivity_nativeListRemoteSftpDir(
         out += e.perms;
         out.push_back('\n');
     }
-    return env->NewStringUTF(out.c_str());
+    return toJStringSafe(env, out);
 }
 
 JNIEXPORT jstring JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeGetInstalledPackages(JNIEnv* env, jclass /*clazz*/) {
     std::string statusPath = std::string(PREFIX_PATH) + "/var/lib/dpkg/status";
     int fd = open(statusPath.c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return env->NewStringUTF("");
+    if (fd < 0) return toJStringSafe(env, std::string(""));
 
     struct stat st{};
     if (fstat(fd, &st) != 0 || st.st_size <= 0) {
         close(fd);
-        return env->NewStringUTF("");
+        return toJStringSafe(env, std::string(""));
     }
     std::string content(static_cast<size_t>(st.st_size), '\0');
     size_t totalRead = 0;
@@ -4987,7 +5274,7 @@ Java_com_mtermux_app_TermuxActivity_nativeGetInstalledPackages(JNIEnv* env, jcla
     for (const auto& p : pkgs) {
         out += p.name + "\t" + p.version + "\t" + p.sizeKb + "\t" + p.desc + "\t" + (p.isCore ? "1" : "0") + "\n";
     }
-    return env->NewStringUTF(out.c_str());
+    return toJStringSafe(env, out);
 }
 
 JNIEXPORT jint JNICALL
@@ -5015,7 +5302,7 @@ Java_com_mtermux_app_TermuxActivity_nativeGetModesMask(JNIEnv* /*env*/, jclass /
 JNIEXPORT jstring JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeGetTranscriptText(JNIEnv* env, jclass /*clazz*/) {
     auto engine = getActiveEngineSafe();
-    if (!engine) return env->NewStringUTF("");
+    if (!engine) return toJStringSafe(env, std::string(""));
 
     std::string out;
     out.reserve(16384);
@@ -5040,7 +5327,7 @@ Java_com_mtermux_app_TermuxActivity_nativeGetTranscriptText(JNIEnv* env, jclass 
         if (!row.wrapped && i < engine->mRows - 1) out.push_back('\n');
     }
     engine->unlock();
-    return env->NewStringUTF(out.c_str());
+    return toJStringSafe(env, out);
 }
 
 
@@ -5260,7 +5547,7 @@ Java_com_mtermux_app_TermuxActivity_nativeDiscoverCustomFonts(JNIEnv* env, jclas
         }
         closedir(dir);
     }
-    return env->NewStringUTF(out.c_str());
+    return toJStringSafe(env, out);
 }
 
 
@@ -5272,12 +5559,25 @@ Java_com_mtermux_app_TermuxActivity_nativeSetMaxScrollback(JNIEnv* /*env*/, jcla
     for (auto& eng : gSessions) {
         if (eng) {
             eng->lock();
-            eng->mMaxScrollback = clamped;
-            if (static_cast<int>(eng->mScrollback.size()) > clamped) {
+            if (eng->mScrollbackCount > 0 && !eng->mScrollback.empty()) {
+                int oldCap = static_cast<int>(eng->mScrollback.size());
+                int keep = std::min(eng->mScrollbackCount, clamped);
+                int drop = eng->mScrollbackCount - keep;
+                std::vector<Row> linearized;
+                linearized.reserve(static_cast<size_t>(keep));
+                for (int i = 0; i < keep; ++i) {
+                    int idx = (eng->mScrollbackHead + drop + i) % oldCap;
+                    linearized.push_back(std::move(eng->mScrollback[static_cast<size_t>(idx)]));
+                }
+                eng->mScrollback = std::move(linearized);
+                eng->mScrollbackHead = 0;
+                eng->mScrollbackCount = keep;
+            } else {
                 eng->mScrollback.clear();
                 eng->mScrollbackHead = 0;
                 eng->mScrollbackCount = 0;
             }
+            eng->mMaxScrollback = clamped;
             eng->unlock();
         }
     }
@@ -5561,7 +5861,7 @@ Java_com_mtermux_app_TermuxActivity_nativeStageKeyOrParseFileZillaXml(
     std::string input = jstringToStdString(env, jInput);
     if (!isFileZillaXml) {
         std::string staged = stagePrivateKeySecureCpp26(input);
-        return env->NewStringUTF(staged.c_str());
+        return toJStringSafe(env, staged);
     }
 
     // Parse FileZilla <Server>...</Server> blocks in C++26
@@ -5605,7 +5905,7 @@ Java_com_mtermux_app_TermuxActivity_nativeStageKeyOrParseFileZillaXml(
         }
         pos = s2 + 9;
     }
-    return env->NewStringUTF(out.c_str());
+    return toJStringSafe(env, out);
 }
 
 
@@ -5851,8 +6151,8 @@ Java_com_mtermux_app_TermuxActivity_nativeConvertChmodInfo(
         sym[i * 3 + 3] = (groups[i] & 1) ? 'x' : '-';
     }
     sym[10] = '\0';
-    std::string out = std::string(octal) + "	" + std::string(sym) + "	" + std::to_string(mask);
-    return env->NewStringUTF(out.c_str());
+    std::string out = std::string(octal) + "\t" + std::string(sym) + "\t" + std::to_string(mask);
+    return toJStringSafe(env, out);
 }
 
 // ============================================================================

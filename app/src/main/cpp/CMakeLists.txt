@@ -10,7 +10,7 @@ endif()
 
 include(CheckCXXCompilerFlag)
 
-# Prefer C++26 (-std=c++26 / -std=c++2c) with automatic Clang dialect detection
+# Prefer C++26 (-std=c++26 / -std=c++2c) with safe C++23 fallback
 check_cxx_compiler_flag("-std=c++26" HAS_CXX26)
 check_cxx_compiler_flag("-std=c++2c" HAS_CXX2C)
 if(HAS_CXX26)
@@ -18,13 +18,13 @@ if(HAS_CXX26)
 elseif(HAS_CXX2C)
     set(CXX_STD_FLAG "-std=c++2c")
 else()
-    set(CXX_STD_FLAG "-std=c++26")
+    set(CXX_STD_FLAG "-std=c++23")
 endif()
 
 set(COMMON_CXX_FLAGS
     ${CXX_STD_FLAG}
     -Wall -Wextra -Werror -Wno-unused-command-line-argument
-    -Wno-null-character -Wno-unused-parameter -Wno-unused-variable -Wno-unused-function
+    -Wno-unused-parameter -Wno-unused-function
     -O3 -fno-math-errno -fomit-frame-pointer -fno-exceptions -fno-rtti
     -fvisibility=hidden -fdata-sections -ffunction-sections
 )
@@ -105,11 +105,11 @@ set_target_properties(mtermux-clip PROPERTIES
 )
 
 target_compile_options(mtermux-open PRIVATE
-    $<$<COMPILE_LANGUAGE:CXX>:${COMMON_CXX_FLAGS}>
+    $<$<COMPILE_LANGUAGE:CXX>:${COMMON_CXX_FLAGS} -fPIE>
 )
 
 target_compile_options(mtermux-clip PRIVATE
-    $<$<COMPILE_LANGUAGE:CXX>:${COMMON_CXX_FLAGS}>
+    $<$<COMPILE_LANGUAGE:CXX>:${COMMON_CXX_FLAGS} -fPIE>
 )
 
 if(HAS_ARMV8_2)
@@ -132,7 +132,7 @@ set_target_properties(mtermux-exec PROPERTIES
 )
 
 target_compile_options(mtermux-exec PRIVATE
-    $<$<COMPILE_LANGUAGE:CXX>:${COMMON_CXX_FLAGS}>
+    $<$<COMPILE_LANGUAGE:CXX>:${COMMON_CXX_FLAGS} -fPIE>
 )
 
 if(HAS_ARMV8_2)

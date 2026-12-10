@@ -1,8 +1,12 @@
--keep class com.mtermux.app.** { *; }
+# Preserve JNI native method names and public Android framework callbacks
 -keepclasseswithmembernames class * {
     native <methods>;
 }
--optimizationpasses 5
+-keepclassmembers class com.mtermux.app.TermuxActivity {
+    public void postInvalidateOnAnimation();
+}
+-keepclassmembers class com.mtermux.app.TermuxActivity$* {
+    public void postInvalidateOnAnimation();
+}
 -allowaccessmodification
 -repackageclasses 'com.mtermux.internal'
--dontwarn android.**
