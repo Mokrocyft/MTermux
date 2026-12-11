@@ -574,12 +574,7 @@ class TermuxActivity : Activity() {
     }
 
     internal fun exitAppCompletely() {
-        try {
-            stopService(Intent(this, KeepAliveService::class.java))
-            val nm = getSystemService(NotificationManager::class.java)
-            nm?.cancelAll()
-        } catch (_: Throwable) {
-        }
+        KeepAliveService.stopCompletely(this)
         try {
             nativeDestroyAll()
         } catch (_: Throwable) {
@@ -1026,13 +1021,24 @@ class TermuxActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        nativeSetBackgroundMode(false)
+        requestHighRefreshRate()
         nativeRegisterSurface(terminalSurface)
         terminalSurface.onActivityResume()
         terminalSurface.invalidateAllRows()
         terminalSurface.requestFocus()
+        KeepAliveService.refreshStatus(this)
     }
 
     override fun onPause() {
+        nativeSetBackgroundMode(true)
+        // Release 120 Hz lock so LTPO panels immediately drop to 1-10 Hz / 60 Hz in background
+        try {
+            window.attributes = window.attributes.apply {
+                preferredDisplayModeId = 0
+            }
+        } catch (_: Throwable) {
+        }
         nativeRegisterSurface(null)
         terminalSurface.onActivityPause()
         super.onPause()
@@ -15037,14 +15043,18 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
     internal fun closeCurrentSession() {
         val active = nativeGetActiveIndex()
         if (active < 0) {
-            finish()
+            exitAppCompletely()
             return
         }
         terminalSurface.stopTextSelection()
         val countBefore = nativeGetSessionCount()
         if (countBefore <= 1) {
             val rem = nativeCloseSession(active)
-            if (rem <= 0) finish()
+            if (rem <= 0) {
+                exitAppCompletely()
+            } else {
+                KeepAliveService.refreshStatus(this)
+            }
             return
         }
 
@@ -15054,8 +15064,9 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
 
         val rem = nativeCloseSession(active)
         if (rem <= 0) {
-            finish()
+            exitAppCompletely()
         } else {
+            KeepAliveService.refreshStatus(this)
             if (rem < 2 && splitScreenEnabled) {
                 splitScreenEnabled = false
             }
@@ -18267,6 +18278,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
         @JvmStatic external fun nativeSelectAll(scrollOffset: Int)
         @JvmStatic var activeInstance: TermuxActivity? = null
         @JvmStatic external fun nativeSetDefaultCursorShape(shape: Int)
+        @JvmStatic external fun nativeSetBackgroundMode(inBackground: Boolean)
         @JvmStatic external fun nativeSetMaxScrollback(maxLines: Int)
         @JvmStatic external fun nativeGetSelectedText(): String
         @JvmStatic external fun nativeGenerateColorSpec2026Palette(seedArgb: Int, styleIndex: Int): IntArray

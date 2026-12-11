@@ -1,0 +1,140 @@
+//! Pure Rust VT100 / xterm KeyEvent & Codepoint Escape Sequence Encoder.
+
+// Android KeyEvent constants
+const AKEYCODE_ENTER: i32 = 66;
+const AKEYCODE_NUMPAD_ENTER: i32 = 160;
+const AKEYCODE_DEL: i32 = 67;
+const AKEYCODE_FORWARD_DEL: i32 = 112;
+const AKEYCODE_INSERT: i32 = 124;
+const AKEYCODE_TAB: i32 = 61;
+const AKEYCODE_ESCAPE: i32 = 111;
+const AKEYCODE_DPAD_UP: i32 = 19;
+const AKEYCODE_DPAD_DOWN: i32 = 20;
+const AKEYCODE_DPAD_LEFT: i32 = 21;
+const AKEYCODE_DPAD_RIGHT: i32 = 22;
+const AKEYCODE_MOVE_HOME: i32 = 122;
+const AKEYCODE_MOVE_END: i32 = 123;
+const AKEYCODE_PAGE_UP: i32 = 92;
+const AKEYCODE_PAGE_DOWN: i32 = 93;
+const AKEYCODE_F1: i32 = 131;
+const AKEYCODE_F2: i32 = 132;
+const AKEYCODE_F3: i32 = 133;
+const AKEYCODE_F4: i32 = 134;
+const AKEYCODE_F5: i32 = 135;
+const AKEYCODE_F6: i32 = 136;
+const AKEYCODE_F7: i32 = 137;
+const AKEYCODE_F8: i32 = 138;
+const AKEYCODE_F9: i32 = 139;
+const AKEYCODE_F10: i32 = 140;
+const AKEYCODE_F11: i32 = 141;
+const AKEYCODE_F12: i32 = 142;
+
+const AMETA_SHIFT_ON: i32 = 0x1;
+const AMETA_ALT_ON: i32 = 0x2;
+const AMETA_CTRL_ON: i32 = 0x1000;
+
+fn write_bytes(out: &mut [u8], src: &[u8]) -> usize {
+    let n = src.len().min(out.len());
+    out[..n].copy_from_slice(&src[..n]);
+    n
+}
+
+fn write_csi_tilde(out: &mut [u8], code: u8, modifier: i32) -> usize {
+    let s = if modifier > 1 {
+        format!("\x1b[{code};{modifier}~")
+    } else {
+        format!("\x1b[{code}~")
+    };
+    write_bytes(out, s.as_bytes())
+}
+
+fn write_cursor_key(out: &mut [u8], letter: char, app_cursor: bool, modifier: i32) -> usize {
+    let s = if modifier > 1 {
+        format!("\x1b[1;{modifier}{letter}")
+    } else if app_cursor {
+        format!("\x1bO{letter}")
+    } else {
+        format!("\x1b[{letter}")
+    };
+    write_bytes(out, s.as_bytes())
+}
+
+/// Encodes an Android `KeyEvent` into VT100/xterm bytes inside `out`. Returns byte length (0 if unhandled).
+pub fn encode_key_event(key_code: i32, meta_state: i32, app_cursor: bool, out: &mut [u8]) -> usize {
+    let shift = (meta_state & AMETA_SHIFT_ON) != 0;
+    let alt = (meta_state & AMETA_ALT_ON) != 0;
+    let ctrl = (meta_state & AMETA_CTRL_ON) != 0;
+    let modifier = 1 + if shift { 1 } else { 0 } + if alt { 2 } else { 0 } + if ctrl { 4 } else { 0 };
+
+    match key_code {
+        AKEYCODE_ENTER | AKEYCODE_NUMPAD_ENTER => {
+            write_bytes(out, if alt { b"\x1b\r" } else { b"\r" })
+        }
+        AKEYCODE_DEL => write_bytes(
+            out,
+            if alt {
+                b"\x1b\x7f"
+            } else if ctrl {
+                b"\x08"
+            } else {
+                b"\x7f"
+            },
+        ),
+        AKEYCODE_FORWARD_DEL => write_csi_tilde(out, 3, modifier),
+        AKEYCODE_INSERT => write_csi_tilde(out, 2, modifier),
+        AKEYCODE_TAB => write_bytes(out, if shift { b"\x1b[Z" } else { b"\t" }),
+        AKEYCODE_ESCAPE => write_bytes(out, b"\x1b"),
+        AKEYCODE_DPAD_UP => write_cursor_key(out, 'A', app_cursor, modifier),
+        AKEYCODE_DPAD_DOWN => write_cursor_key(out, 'B', app_cursor, modifier),
+        AKEYCODE_DPAD_RIGHT => write_cursor_key(out, 'C', app_cursor, modifier),
+        AKEYCODE_DPAD_LEFT => write_cursor_key(out, 'D', app_cursor, modifier),
+        AKEYCODE_MOVE_HOME => write_cursor_key(out, 'H', app_cursor, modifier),
+        AKEYCODE_MOVE_END => write_cursor_key(out, 'F', app_cursor, modifier),
+        AKEYCODE_PAGE_UP => write_csi_tilde(out, 5, modifier),
+        AKEYCODE_PAGE_DOWN => write_csi_tilde(out, 6, modifier),
+        AKEYCODE_F1 => write_bytes(out, b"\x1bOP"),
+        AKEYCODE_F2 => write_bytes(out, b"\x1bOQ"),
+        AKEYCODE_F3 => write_bytes(out, b"\x1bOR"),
+        AKEYCODE_F4 => write_bytes(out, b"\x1bOS"),
+        AKEYCODE_F5 => write_bytes(out, b"\x1b[15~"),
+        AKEYCODE_F6 => write_bytes(out, b"\x1b[17~"),
+        AKEYCODE_F7 => write_bytes(out, b"\x1b[18~"),
+        AKEYCODE_F8 => write_bytes(out, b"\x1b[19~"),
+        AKEYCODE_F9 => write_bytes(out, b"\x1b[20~"),
+        AKEYCODE_F10 => write_bytes(out, b"\x1b[21~"),
+        AKEYCODE_F11 => write_bytes(out, b"\x1b[23~"),
+        AKEYCODE_F12 => write_bytes(out, b"\x1b[24~"),
+        _ => 0,
+    }
+}
+
+/// Encodes a Unicode codepoint with Ctrl/Alt modifiers into UTF-8 PTY bytes.
+pub fn encode_codepoint(mut cp: u32, ctrl_down: bool, alt_down: bool, out: &mut [u8]) -> usize {
+    if ctrl_down {
+        cp = match cp {
+            0x61..=0x7A => cp - 0x61 + 1, // 'a'..'z'
+            0x41..=0x5A => cp - 0x41 + 1, // 'A'..'Z'
+            0x20 | 0x32 | 0x40 => 0,      // Space / '2' / '@'
+            0x5B | 0x33 => 27,            // '[' / '3'
+            0x5C | 0x34 => 28,            // '\\' / '4'
+            0x5D | 0x35 => 29,            // ']' / '5'
+            0x5E | 0x36 => 30,            // '^' / '6'
+            0x5F | 0x2F | 0x37 => 31,     // '_' / '/' / '7'
+            0x38 | 0x3F => 127,           // '8' / '?'
+            _ => cp,
+        };
+    }
+    let mut len = 0usize;
+    if alt_down && len < out.len() {
+        out[len] = 0x1B;
+        len += 1;
+    }
+    if let Some(ch) = char::from_u32(cp) {
+        let mut tmp = [0u8; 4];
+        let encoded = ch.encode_utf8(&mut tmp).as_bytes();
+        let copy_n = encoded.len().min(out.len().saturating_sub(len));
+        out[len..len + copy_n].copy_from_slice(&encoded[..copy_n]);
+        len += copy_n;
+    }
+    len
+}

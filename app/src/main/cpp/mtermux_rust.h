@@ -12,6 +12,23 @@ extern "C" {
 void mtermux_rs_free_string(char* ptr);
 void mtermux_rs_free_i32_array(int32_t* ptr, size_t len);
 
+// EcoCore Adaptive Power & Background Scheduling Governor
+typedef struct MtermuxPowerDecision {
+    int32_t poll_timeout_ms;
+    int32_t nice_level;
+    int32_t max_drain_batches;
+    int32_t notify_ui;
+} MtermuxPowerDecision;
+
+void mtermux_rs_power_set_background(bool in_background);
+bool mtermux_rs_power_is_background(void);
+void mtermux_rs_power_decide(
+    bool in_background,
+    bool sync_output,
+    bool is_burst,
+    MtermuxPowerDecision* out_decision
+);
+
 // Material 3 Expressive ColorSpec 2026 OKLCH Dynamic Scheme Engine (writes 14 ARGB ints)
 void mtermux_rs_generate_colorspec2026_palette(
     uint32_t seed_argb,
@@ -81,8 +98,25 @@ char* mtermux_rs_build_ssh_command(
 char* mtermux_rs_parse_ssh_command(const char* raw_cmd_ptr);
 char* mtermux_rs_parse_filezilla_xml_raw(const char* xml_ptr);
 
-// Terminal Unicode / VT helpers
+// Terminal Unicode, VT Key/Codepoint Encoder, Procedural Box-Drawing & Base64
 int32_t mtermux_rs_char_display_width(uint32_t cp);
+bool mtermux_rs_is_word_char(uint32_t cp);
+size_t mtermux_rs_encode_key_event(
+    int32_t key_code,
+    int32_t meta_state,
+    bool app_cursor,
+    uint8_t* out_buf,
+    size_t out_cap
+);
+size_t mtermux_rs_encode_codepoint(
+    uint32_t cp,
+    bool ctrl_down,
+    bool alt_down,
+    uint8_t* out_buf,
+    size_t out_cap
+);
+size_t mtermux_rs_emit_box_or_block(uint32_t cp, uint32_t* out_rects_4);
+char* mtermux_rs_base64_decode(const char* input_ptr, size_t input_len, size_t* out_len);
 
 // Multi-Language UTF-16 Code Syntax Highlighter Lexer (returns packed [start, end, cat] triples)
 int32_t* mtermux_rs_tokenize_code_syntax(

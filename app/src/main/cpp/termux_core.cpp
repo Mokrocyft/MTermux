@@ -202,7 +202,7 @@ static jstring toJStringSafe(JNIEnv* env, const std::string& utf8) noexcept {
 }
 
 static void notifySurfaceFromNative() noexcept {
-    if (!gJvm) return;
+    if (!gJvm || mtermux_rs_power_is_background()) return;
     JNIEnv* env = nullptr;
     int status = gJvm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
     bool attachedHere = false;
@@ -352,39 +352,10 @@ static uint32_t decodeFirstUtf8Codepoint(const std::string& s, size_t& bytesCons
 }
 
 static std::string decodeBase64(const std::string& in) {
-    static constexpr int8_t T[256] = {
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63,
-        52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-1,-1,-1,
-        -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,
-        15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
-        -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,
-        41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1
-    };
-    std::string out;
-    out.reserve(in.size() * 3 / 4);
-    int val = 0, valb = -8;
-    for (unsigned char c : in) {
-        if (T[c] == -1) {
-            if (c == '=') break;
-            continue;
-        }
-        val = (val << 6) + T[c];
-        valb += 6;
-        if (valb >= 0) {
-            out.push_back(static_cast<char>((val >> valb) & 0xFF));
-            valb -= 8;
-        }
-    }
+    size_t outLen = 0;
+    char* dec = mtermux_rs_base64_decode(in.data(), in.size(), &outLen);
+    std::string out = dec ? std::string(dec, outLen) : std::string();
+    mtermux_rs_free_string(dec);
     return out;
 }
 
@@ -407,10 +378,6 @@ static inline uint32_t resolveBgColor(uint32_t fg, uint32_t bg, uint16_t flags) 
 // C++26 Procedural Box-Drawing (U+2500..U+257F) & Block Elements (U+2580..U+259F)
 // Encodes fractional 1/16th cell rectangles directly into outGlyphs (cp = -1)
 // ============================================================================
-static inline int packRect16(int x0, int y0, int x1, int y1) noexcept {
-    return ((x0 & 0xFF) << 24) | ((y0 & 0xFF) << 16) | ((x1 & 0xFF) << 8) | (y1 & 0xFF);
-}
-
 static bool emitProceduralBoxOrBlockInCpp26(
     uint32_t cp,
     int col,
@@ -418,88 +385,27 @@ static bool emitProceduralBoxOrBlockInCpp26(
     jint* glPtr,
     int& glCount,
     int maxGlyphs) noexcept {
-
     if (cp < 0x2500 || cp > 0x259F) return false;
-
-    auto pushRect = [&](int x0, int y0, int x1, int y1) {
-        if (glCount >= maxGlyphs) return;
+    uint32_t rects[4] = {0, 0, 0, 0};
+    size_t n = mtermux_rs_emit_box_or_block(cp, rects);
+    if (n == 0) return false;
+    for (size_t i = 0; i < n && glCount < maxGlyphs; ++i) {
         int base = glCount * 4;
         glPtr[base]     = -1;
         glPtr[base + 1] = col;
         glPtr[base + 2] = static_cast<jint>(fg);
-        glPtr[base + 3] = packRect16(x0, y0, x1, y1);
+        glPtr[base + 3] = static_cast<jint>(rects[i]);
         glCount++;
-    };
-
-    if (cp >= 0x2580 && cp <= 0x259F) {
-        switch (cp) {
-            case 0x2580: pushRect(0, 0, 16, 8); return true;
-            case 0x2581: pushRect(0, 14, 16, 16); return true;
-            case 0x2582: pushRect(0, 12, 16, 16); return true;
-            case 0x2583: pushRect(0, 10, 16, 16); return true;
-            case 0x2584: pushRect(0, 8, 16, 16); return true;
-            case 0x2585: pushRect(0, 6, 16, 16); return true;
-            case 0x2586: pushRect(0, 4, 16, 16); return true;
-            case 0x2587: pushRect(0, 2, 16, 16); return true;
-            case 0x2588: pushRect(0, 0, 16, 16); return true;
-            case 0x2589: pushRect(0, 0, 14, 16); return true;
-            case 0x258A: pushRect(0, 0, 12, 16); return true;
-            case 0x258B: pushRect(0, 0, 10, 16); return true;
-            case 0x258C: pushRect(0, 0, 8, 16); return true;
-            case 0x258D: pushRect(0, 0, 6, 16); return true;
-            case 0x258E: pushRect(0, 0, 4, 16); return true;
-            case 0x258F: pushRect(0, 0, 2, 16); return true;
-            case 0x2590: pushRect(8, 0, 16, 16); return true;
-            case 0x2594: pushRect(0, 0, 16, 2); return true;
-            case 0x2595: pushRect(14, 0, 16, 16); return true;
-            default: return false;
-        }
     }
-
-    switch (cp) {
-        case 0x2500: case 0x2501: pushRect(0, 7, 16, 9); return true;
-        case 0x2502: case 0x2503: pushRect(7, 0, 9, 16); return true;
-        case 0x250C: case 0x250F: case 0x256D:
-            pushRect(7, 7, 16, 9); pushRect(7, 7, 9, 16); return true;
-        case 0x2510: case 0x2513: case 0x256E:
-            pushRect(0, 7, 9, 9); pushRect(7, 7, 9, 16); return true;
-        case 0x2514: case 0x2517: case 0x2570:
-            pushRect(7, 7, 16, 9); pushRect(7, 0, 9, 9); return true;
-        case 0x2518: case 0x251B: case 0x256F:
-            pushRect(0, 7, 9, 9); pushRect(7, 0, 9, 9); return true;
-        case 0x251C: case 0x2523:
-            pushRect(7, 0, 9, 16); pushRect(7, 7, 16, 9); return true;
-        case 0x2524: case 0x252B:
-            pushRect(7, 0, 9, 16); pushRect(0, 7, 9, 9); return true;
-        case 0x252C: case 0x2533:
-            pushRect(0, 7, 16, 9); pushRect(7, 7, 9, 16); return true;
-        case 0x2534: case 0x253B:
-            pushRect(0, 7, 16, 9); pushRect(7, 0, 9, 9); return true;
-        case 0x253C: case 0x254B:
-            pushRect(0, 7, 16, 9); pushRect(7, 0, 9, 16); return true;
-        default: return false;
-    }
-}
-
-static void replaceAllTokens16(uint8_t* data, size_t len, const char* oldTok, const char* newTok) noexcept {
-    if (!data || len < TOKEN_16_LEN) return;
-    uint8_t* cur = data;
-    size_t rem = len;
-    while (rem >= TOKEN_16_LEN) {
-        auto* hit = static_cast<uint8_t*>(memmem(cur, rem, oldTok, TOKEN_16_LEN));
-        if (!hit) break;
-        memcpy(hit, newTok, TOKEN_16_LEN);
-        size_t adv = static_cast<size_t>(hit - cur) + TOKEN_16_LEN;
-        cur += adv;
-        rem -= adv;
-    }
+    return true;
 }
 
 static void patchBufferTokensInPlace(uint8_t* data, size_t len) noexcept {
-    replaceAllTokens16(data, len, OLD_FILES_16, NEW_FILES_16);
-    replaceAllTokens16(data, len, LEG_FILES_16, NEW_FILES_16);
-    replaceAllTokens16(data, len, OLD_CACHE_16, NEW_CACHE_16);
-    replaceAllTokens16(data, len, LEG_CACHE_16, NEW_CACHE_16);
+    if (!data || len < TOKEN_16_LEN) return;
+    mtermux_rs_replace_all_16(data, len, reinterpret_cast<const uint8_t*>(OLD_FILES_16), reinterpret_cast<const uint8_t*>(NEW_FILES_16));
+    mtermux_rs_replace_all_16(data, len, reinterpret_cast<const uint8_t*>(LEG_FILES_16), reinterpret_cast<const uint8_t*>(NEW_FILES_16));
+    mtermux_rs_replace_all_16(data, len, reinterpret_cast<const uint8_t*>(OLD_CACHE_16), reinterpret_cast<const uint8_t*>(NEW_CACHE_16));
+    mtermux_rs_replace_all_16(data, len, reinterpret_cast<const uint8_t*>(LEG_CACHE_16), reinterpret_cast<const uint8_t*>(NEW_CACHE_16));
 }
 
 static void writeAllFd(int fd, const void* buf, size_t len) noexcept {
@@ -1317,14 +1223,7 @@ static void initializeEnvironmentAndAutoUpdater(const char* nativeLibDir, bool j
 }
 
 static bool isWordChar(uint32_t cp) noexcept {
-    if (cp <= 0x20) return false;
-    if (cp < 0x7F) {
-        const char ch = static_cast<char>(cp);
-        return isalnum(static_cast<unsigned char>(ch)) ||
-               ch == '_' || ch == '-' || ch == '.' || ch == '/' || ch == ':' ||
-               ch == '~' || ch == '+' || ch == '@' || ch == '?' || ch == '=' || ch == '&';
-    }
-    return true;
+    return mtermux_rs_is_word_char(cp);
 }
 
 class NeoTerminalEngine {
@@ -2686,8 +2585,11 @@ public:
                 pfds[1].events = POLLIN;
                 nfds = 2;
             }
-            int timeoutMs = (mModes.load(std::memory_order_relaxed) & MODE_SYNC_OUTPUT) ? 16 : 250;
-            int prc = poll(pfds, nfds, timeoutMs);
+            bool syncOut = (mModes.load(std::memory_order_relaxed) & MODE_SYNC_OUTPUT) != 0;
+            bool inBg = mtermux_rs_power_is_background();
+            MtermuxPowerDecision idleDec{};
+            mtermux_rs_power_decide(inBg, syncOut, false, &idleDec);
+            int prc = poll(pfds, nfds, idleDec.poll_timeout_ms);
             if (!mRunning.load(std::memory_order_acquire)) break;
             if (prc < 0) {
                 if (errno == EINTR) continue;
@@ -2711,20 +2613,27 @@ public:
                     break;
                 }
                 bool isBurst = (n >= 8192);
-                applyOryonSmartAffinity(isBurst);
+                inBg = mtermux_rs_power_is_background();
+                syncOut = (mModes.load(std::memory_order_relaxed) & MODE_SYNC_OUTPUT) != 0;
+                MtermuxPowerDecision dec{};
+                mtermux_rs_power_decide(inBg, syncOut, isBurst, &dec);
+                if (inBg) {
+                    setpriority(PRIO_PROCESS, 0, dec.nice_level);
+                } else {
+                    applyOryonSmartAffinity(isBurst);
+                }
                 reply.clear();
                 lock();
                 processStream(buf, static_cast<size_t>(n), reply);
                 // Batch-drain additional immediately available kernel PTY chunks under the same lock
-                int maxBatches = isBurst ? 6 : 3;
-                for (int b = 0; b < maxBatches; ++b) {
+                for (int b = 0; b < dec.max_drain_batches; ++b) {
                     struct pollfd bpfd{fd, POLLIN, 0};
                     if (poll(&bpfd, 1, 0) <= 0 || !(bpfd.revents & POLLIN)) break;
                     ssize_t bn = read(fd, buf, sizeof(buf));
                     if (bn <= 0) break;
                     processStream(buf, static_cast<size_t>(bn), reply);
                 }
-                bool shouldWake = !(mModes.load(std::memory_order_relaxed) & MODE_SYNC_OUTPUT);
+                bool shouldWake = (dec.notify_ui != 0) && !(mModes.load(std::memory_order_relaxed) & MODE_SYNC_OUTPUT);
                 unlock();
                 if (!reply.empty()) writeAllFd(fd, reply.data(), reply.size());
                 if (shouldWake) notifySurfaceFromNative();
@@ -3048,77 +2957,10 @@ static std::shared_ptr<NeoTerminalEngine> getActiveEngineSafe() noexcept {
 static bool sendKeyCodeInternal(NeoTerminalEngine* engine, int keyCode, int metaState) noexcept {
     if (!engine) return false;
     bool appCursor = (engine->mModes.load(std::memory_order_relaxed) & MODE_APP_CURSOR_KEYS) != 0;
-    bool shift = (metaState & AMETA_SHIFT_ON) != 0;
-    bool alt   = (metaState & AMETA_ALT_ON) != 0;
-    bool ctrl  = (metaState & AMETA_CTRL_ON) != 0;
-    int mod    = 1 + (shift ? 1 : 0) + (alt ? 2 : 0) + (ctrl ? 4 : 0);
-
-    char buf[32];
-    const char* seq = nullptr;
-
-    switch (keyCode) {
-        case AKEYCODE_ENTER:
-        case AKEYCODE_NUMPAD_ENTER: seq = alt ? "\x1b\r" : "\r"; break;
-        case AKEYCODE_DEL: seq = alt ? "\x1b\x7f" : (ctrl ? "\x08" : "\x7f"); break;
-        case AKEYCODE_FORWARD_DEL:
-            if (mod > 1) { snprintf(buf, sizeof(buf), "\x1b[3;%d~", mod); seq = buf; }
-            else seq = "\x1b[3~";
-            break;
-        case AKEYCODE_INSERT:
-            if (mod > 1) { snprintf(buf, sizeof(buf), "\x1b[2;%d~", mod); seq = buf; }
-            else seq = "\x1b[2~";
-            break;
-        case AKEYCODE_TAB: seq = shift ? "\x1b[Z" : "\t"; break;
-        case AKEYCODE_ESCAPE: seq = "\x1b"; break;
-        case AKEYCODE_DPAD_UP:
-            if (mod > 1) { snprintf(buf, sizeof(buf), "\x1b[1;%dA", mod); seq = buf; }
-            else seq = appCursor ? "\x1bOA" : "\x1b[A";
-            break;
-        case AKEYCODE_DPAD_DOWN:
-            if (mod > 1) { snprintf(buf, sizeof(buf), "\x1b[1;%dB", mod); seq = buf; }
-            else seq = appCursor ? "\x1bOB" : "\x1b[B";
-            break;
-        case AKEYCODE_DPAD_RIGHT:
-            if (mod > 1) { snprintf(buf, sizeof(buf), "\x1b[1;%dC", mod); seq = buf; }
-            else seq = appCursor ? "\x1bOC" : "\x1b[C";
-            break;
-        case AKEYCODE_DPAD_LEFT:
-            if (mod > 1) { snprintf(buf, sizeof(buf), "\x1b[1;%dD", mod); seq = buf; }
-            else seq = appCursor ? "\x1bOD" : "\x1b[D";
-            break;
-        case AKEYCODE_MOVE_HOME:
-            if (mod > 1) { snprintf(buf, sizeof(buf), "\x1b[1;%dH", mod); seq = buf; }
-            else seq = appCursor ? "\x1bOH" : "\x1b[H";
-            break;
-        case AKEYCODE_MOVE_END:
-            if (mod > 1) { snprintf(buf, sizeof(buf), "\x1b[1;%dF", mod); seq = buf; }
-            else seq = appCursor ? "\x1bOF" : "\x1b[F";
-            break;
-        case AKEYCODE_PAGE_UP:
-            if (mod > 1) { snprintf(buf, sizeof(buf), "\x1b[5;%d~", mod); seq = buf; }
-            else seq = "\x1b[5~";
-            break;
-        case AKEYCODE_PAGE_DOWN:
-            if (mod > 1) { snprintf(buf, sizeof(buf), "\x1b[6;%d~", mod); seq = buf; }
-            else seq = "\x1b[6~";
-            break;
-        case AKEYCODE_F1:  seq = "\x1bOP"; break;
-        case AKEYCODE_F2:  seq = "\x1bOQ"; break;
-        case AKEYCODE_F3:  seq = "\x1bOR"; break;
-        case AKEYCODE_F4:  seq = "\x1bOS"; break;
-        case AKEYCODE_F5:  seq = "\x1b[15~"; break;
-        case AKEYCODE_F6:  seq = "\x1b[17~"; break;
-        case AKEYCODE_F7:  seq = "\x1b[18~"; break;
-        case AKEYCODE_F8:  seq = "\x1b[19~"; break;
-        case AKEYCODE_F9:  seq = "\x1b[20~"; break;
-        case AKEYCODE_F10: seq = "\x1b[21~"; break;
-        case AKEYCODE_F11: seq = "\x1b[23~"; break;
-        case AKEYCODE_F12: seq = "\x1b[24~"; break;
-        default: break;
-    }
-
-    if (seq) {
-        engine->writeToPty(seq, strlen(seq));
+    uint8_t buf[32];
+    size_t n = mtermux_rs_encode_key_event(keyCode, metaState, appCursor, buf, sizeof(buf));
+    if (n > 0) {
+        engine->writeToPty(reinterpret_cast<const char*>(buf), n);
         return true;
     }
     return false;
@@ -3126,21 +2968,11 @@ static bool sendKeyCodeInternal(NeoTerminalEngine* engine, int keyCode, int meta
 
 static void sendCodepointInternal(NeoTerminalEngine* engine, int codepoint, bool ctrlDown, bool altDown) noexcept {
     if (!engine) return;
-    if (ctrlDown) {
-        if (codepoint >= 'a' && codepoint <= 'z') codepoint = codepoint - 'a' + 1;
-        else if (codepoint >= 'A' && codepoint <= 'Z') codepoint = codepoint - 'A' + 1;
-        else if (codepoint == ' ' || codepoint == '2' || codepoint == '@') codepoint = 0;
-        else if (codepoint == '[' || codepoint == '3') codepoint = 27;
-        else if (codepoint == '\\' || codepoint == '4') codepoint = 28;
-        else if (codepoint == ']' || codepoint == '5') codepoint = 29;
-        else if (codepoint == '^' || codepoint == '6') codepoint = 30;
-        else if (codepoint == '_' || codepoint == '/' || codepoint == '7') codepoint = 31;
-        else if (codepoint == '8' || codepoint == '?') codepoint = 127;
+    uint8_t buf[16];
+    size_t n = mtermux_rs_encode_codepoint(static_cast<uint32_t>(codepoint), ctrlDown, altDown, buf, sizeof(buf));
+    if (n > 0) {
+        engine->writeToPty(reinterpret_cast<const char*>(buf), n);
     }
-    std::string out;
-    if (altDown) out.push_back('\x1b');
-    appendUtf8(out, static_cast<uint32_t>(codepoint));
-    engine->writeToPty(out.data(), out.size());
 }
 
 static void* bootstrapWorkerThread(void* /*arg*/) {
@@ -4944,6 +4776,11 @@ Java_com_mtermux_app_TermuxActivity_nativeDiscoverCustomFonts(JNIEnv* env, jclas
     std::string out = discovered ? std::string(discovered) : std::string();
     mtermux_rs_free_string(discovered);
     return toJStringSafe(env, out);
+}
+
+JNIEXPORT void JNICALL
+Java_com_mtermux_app_TermuxActivity_nativeSetBackgroundMode(JNIEnv* /*env*/, jclass /*clazz*/, jboolean inBackground) {
+    mtermux_rs_power_set_background(inBackground != JNI_FALSE);
 }
 
 JNIEXPORT void JNICALL

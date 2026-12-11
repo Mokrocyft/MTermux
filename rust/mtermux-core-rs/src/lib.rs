@@ -8,11 +8,14 @@ pub mod fs_utils;
 pub mod geometry;
 pub mod md5;
 pub mod oklch;
+pub mod power;
 pub mod redirect;
 pub mod security;
 pub mod ssh;
 pub mod syntax;
+pub mod vt_graphics;
 pub mod vt_helpers;
+pub mod vt_keys;
 
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
@@ -382,6 +385,115 @@ pub unsafe extern "C" fn mtermux_rs_is_safe_zip_entry(entry_ptr: *const c_char) 
     security::is_safe_zip_entry(&entry)
 }
 
+
+// ============================================================================
+// EcoCore Adaptive Power, VT Keys/Codepoint, Procedural Box-Drawing & Base64
+// ============================================================================
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_power_set_background(in_background: bool) {
+    power::set_background_mode(in_background);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_power_is_background() -> bool {
+    power::is_background_mode()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_power_decide(
+    in_background: bool,
+    sync_output: bool,
+    is_burst: bool,
+    out_decision: *mut power::PowerDecision,
+) {
+    if out_decision.is_null() {
+        return;
+    }
+    let dec = power::decide_power_policy(in_background, sync_output, is_burst);
+    unsafe {
+        *out_decision = dec;
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_is_word_char(cp: u32) -> bool {
+    if cp <= 0x20 {
+        return false;
+    }
+    if cp < 0x7F {
+        let b = cp as u8;
+        return b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b'_' | b'-' | b'.' | b'/' | b':' | b'~' | b'+' | b'@' | b'?' | b'=' | b'&'
+            );
+    }
+    true
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_encode_key_event(
+    key_code: i32,
+    meta_state: i32,
+    app_cursor: bool,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if out_buf.is_null() || out_cap == 0 {
+        return 0;
+    }
+    let out = unsafe { slice::from_raw_parts_mut(out_buf, out_cap) };
+    vt_keys::encode_key_event(key_code, meta_state, app_cursor, out)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_encode_codepoint(
+    cp: u32,
+    ctrl_down: bool,
+    alt_down: bool,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if out_buf.is_null() || out_cap == 0 {
+        return 0;
+    }
+    let out = unsafe { slice::from_raw_parts_mut(out_buf, out_cap) };
+    vt_keys::encode_codepoint(cp, ctrl_down, alt_down, out)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_emit_box_or_block(cp: u32, out_rects_4: *mut u32) -> usize {
+    if out_rects_4.is_null() {
+        return 0;
+    }
+    let mut tmp = [0u32; 4];
+    let n = vt_graphics::emit_box_or_block(cp, &mut tmp);
+    let out = unsafe { slice::from_raw_parts_mut(out_rects_4, 4) };
+    out[..n].copy_from_slice(&tmp[..n]);
+    n
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_base64_decode(
+    input_ptr: *const c_char,
+    input_len: usize,
+    out_len: *mut usize,
+) -> *mut c_char {
+    if !out_len.is_null() {
+        unsafe { *out_len = 0 };
+    }
+    if input_ptr.is_null() || input_len == 0 {
+        return into_c_string_ptr(String::new());
+    }
+    let bytes = unsafe { slice::from_raw_parts(input_ptr as *const u8, input_len) };
+    let decoded = vt_helpers::base64_decode(bytes);
+    if !out_len.is_null() {
+        unsafe { *out_len = decoded.len() };
+    }
+    let s = String::from_utf8_lossy(&decoded).into_owned();
+    into_c_string_ptr(s)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -588,5 +700,40 @@ Description: Fast grep alternative
         );
         assert_eq!(security::base64_encode(b"MTermux"), "TVRlcm11eA==");
         assert_eq!(security::search_text_case_insensitive("Hello MTermux!", "mtermux"), Some(6));
+    }
+
+    #[test]
+    fn ecocore_power_governor_policies() {
+        let fg_idle = power::decide_power_policy(false, false, false);
+        assert_eq!(fg_idle.poll_timeout_ms, -1); // 0 Hz idle wakeup!
+        assert_eq!(fg_idle.nice_level, 0);
+        assert_eq!(fg_idle.notify_ui, 1);
+
+        let fg_burst = power::decide_power_policy(false, false, true);
+        assert_eq!(fg_burst.nice_level, -12);
+        assert_eq!(fg_burst.max_drain_batches, 6);
+
+        let bg = power::decide_power_policy(true, false, true);
+        assert_eq!(bg.poll_timeout_ms, -1);
+        assert_eq!(bg.nice_level, 10);
+        assert_eq!(bg.max_drain_batches, 12);
+        assert_eq!(bg.notify_ui, 0);
+    }
+
+    #[test]
+    fn vt_keys_and_box_graphics() {
+        let mut buf = [0u8; 32];
+        let n = vt_keys::encode_key_event(19, 0, true, &mut buf); // DPAD_UP + appCursor
+        assert_eq!(&buf[..n], b"\x1bOA");
+        let n2 = vt_keys::encode_key_event(61, 1, false, &mut buf); // Shift+Tab
+        assert_eq!(&buf[..n2], b"\x1b[Z");
+        let n3 = vt_keys::encode_codepoint(b'c' as u32, true, false, &mut buf); // Ctrl+C
+        assert_eq!(&buf[..n3], &[3u8]);
+
+        let mut rects = [0u32; 4];
+        assert_eq!(vt_graphics::emit_box_or_block(0x2588, &mut rects), 1); // █
+        assert_eq!(vt_graphics::emit_box_or_block(0x2554, &mut rects), 4); // ╔ double corner
+        assert_eq!(vt_graphics::emit_box_or_block(0x2599, &mut rects), 2); // ▙ quadrant
+        assert_eq!(vt_graphics::emit_box_or_block(b'A' as u32, &mut rects), 0);
     }
 }
