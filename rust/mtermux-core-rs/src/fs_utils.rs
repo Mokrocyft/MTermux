@@ -241,3 +241,175 @@ pub fn parse_sftp_listing(raw_out: &str, initial_remote_dir: &str, search_query:
     }
     out
 }
+
+fn format_unix_perms(mode: u32, is_dir: bool, is_symlink: bool) -> String {
+    let mut s = String::with_capacity(10);
+    s.push(if is_dir {
+        'd'
+    } else if is_symlink {
+        'l'
+    } else {
+        '-'
+    });
+    let bits = [
+        (0o400, 'r'),
+        (0o200, 'w'),
+        (0o100, 'x'),
+        (0o040, 'r'),
+        (0o020, 'w'),
+        (0o010, 'x'),
+        (0o004, 'r'),
+        (0o002, 'w'),
+        (0o001, 'x'),
+    ];
+    for (mask, ch) in bits {
+        s.push(if (mode & mask) != 0 { ch } else { '-' });
+    }
+    s
+}
+
+/// Lists a local directory directly in Rust, returning `(opened_ok, entry_count, tsv_string)`.
+pub fn list_local_dir(dir_path: &str, show_hidden: bool, search_query: &str) -> (bool, usize, String) {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = if dir_path.is_empty() { "/" } else { dir_path };
+    let query = search_query.trim().to_ascii_lowercase();
+
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return (false, 0, String::new());
+    };
+
+    struct LocalEntry {
+        name: String,
+        lower_name: String,
+        full_path: String,
+        is_dir: bool,
+        size_bytes: i64,
+        mtime_ms: i64,
+        perms: String,
+    }
+
+    let mut entries = Vec::new();
+    for ent in rd.flatten() {
+        let name = ent.file_name().to_string_lossy().into_owned();
+        if name == "." || name == ".." {
+            continue;
+        }
+        if !show_hidden && name.starts_with('.') && query.is_empty() {
+            continue;
+        }
+        let lower_name = name.to_ascii_lowercase();
+        if !query.is_empty() && !lower_name.contains(&query) {
+            continue;
+        }
+        let full_path = if dir == "/" {
+            format!("/{name}")
+        } else {
+            format!("{dir}/{name}")
+        };
+        let meta = match std::fs::metadata(&full_path).or_else(|_| std::fs::symlink_metadata(&full_path)) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let is_dir = meta.is_dir();
+        let is_symlink = meta.file_type().is_symlink();
+        #[cfg(unix)]
+        let (size_bytes, mtime_ms, perms) = (
+            if is_dir { 0i64 } else { meta.size() as i64 },
+            meta.mtime() * 1000,
+            format_unix_perms(meta.mode(), is_dir, is_symlink),
+        );
+        #[cfg(not(unix))]
+        let (size_bytes, mtime_ms, perms) = (
+            if is_dir { 0i64 } else { meta.len() as i64 },
+            0i64,
+            if is_dir { "drwxr-xr-x".to_string() } else { "-rw-r--r--".to_string() },
+        );
+        entries.push(LocalEntry {
+            name,
+            lower_name,
+            full_path,
+            is_dir,
+            size_bytes,
+            mtime_ms,
+            perms,
+        });
+    }
+
+    entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.lower_name.cmp(&b.lower_name)));
+
+    let count = entries.len();
+    let mut out = String::with_capacity(count * 64);
+    for e in entries {
+        use std::fmt::Write;
+        let _ = writeln!(
+            out,
+            "{}\t{}\t{}\t{}\t{}\t{}",
+            e.name,
+            e.full_path,
+            if e.is_dir { 1 } else { 0 },
+            e.size_bytes,
+            e.mtime_ms,
+            e.perms
+        );
+    }
+    (true, count, out)
+}
+
+/// Parses root `stat -c '@@E@@%F|%s|%Y|%A|%n'` output in O(N log N) using `HashSet` deduplication.
+pub fn parse_local_stat_lines(raw_out: &str, dir_path: &str, search_query: &str) -> String {
+    let dir = if dir_path.is_empty() { "/" } else { dir_path };
+    let query = search_query.trim().to_ascii_lowercase();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut entries: Vec<(bool, String, String, String, i64, i64, String)> = Vec::new();
+
+    for raw_line in raw_out.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        let Some(rest) = line.strip_prefix("@@E@@") else {
+            continue;
+        };
+        let mut parts = rest.splitn(5, '|');
+        let (Some(ftype), Some(sz_s), Some(mt_s), Some(pm), Some(raw_name)) = (
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+        ) else {
+            continue;
+        };
+        let name = raw_name.strip_prefix("./").unwrap_or(raw_name);
+        if name.is_empty() || name == "." || name == ".." || name == "*" || name == ".*" {
+            continue;
+        }
+        if !seen.insert(name.to_string()) {
+            continue;
+        }
+        let lower_name = name.to_ascii_lowercase();
+        if !query.is_empty() && !lower_name.contains(&query) {
+            continue;
+        }
+        let is_dir = ftype.to_ascii_lowercase().contains("dir") || pm.starts_with('d');
+        let sz = if is_dir { 0 } else { sz_s.parse::<i64>().unwrap_or(0) };
+        let mt_ms = mt_s.parse::<i64>().unwrap_or(0) * 1000;
+        let full = if dir == "/" {
+            format!("/{name}")
+        } else {
+            format!("{dir}/{name}")
+        };
+        entries.push((is_dir, lower_name, name.to_string(), full, sz, mt_ms, pm.to_string()));
+    }
+
+    entries.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut out = String::with_capacity(entries.len() * 64);
+    for (is_dir, _, name, full, sz, mt_ms, pm) in entries {
+        use std::fmt::Write;
+        let _ = writeln!(
+            out,
+            "{name}\t{full}\t{}\t{sz}\t{mt_ms}\t{pm}",
+            if is_dir { 1 } else { 0 }
+        );
+    }
+    out
+}

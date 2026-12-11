@@ -117,38 +117,11 @@ static void applyOryonSmartAffinity(bool isBurst) noexcept {
     setpriority(PRIO_PROCESS, 0, isBurst ? -12 : 0);
 }
 
-// Android KeyEvent constants
+// Android KeyEvent constants (all keycode mapping lives in rust/mtermux-core-rs/src/vt_keys.rs)
 constexpr int AKEYCODE_ENTER        = 66;
 constexpr int AKEYCODE_NUMPAD_ENTER = 160;
-constexpr int AKEYCODE_DEL          = 67;
-constexpr int AKEYCODE_FORWARD_DEL  = 112;
-constexpr int AKEYCODE_INSERT       = 124;
-constexpr int AKEYCODE_TAB          = 61;
-constexpr int AKEYCODE_ESCAPE       = 111;
-constexpr int AKEYCODE_DPAD_UP      = 19;
-constexpr int AKEYCODE_DPAD_DOWN    = 20;
-constexpr int AKEYCODE_DPAD_LEFT    = 21;
-constexpr int AKEYCODE_DPAD_RIGHT   = 22;
-constexpr int AKEYCODE_MOVE_HOME    = 122;
-constexpr int AKEYCODE_MOVE_END     = 123;
-constexpr int AKEYCODE_PAGE_UP      = 92;
-constexpr int AKEYCODE_PAGE_DOWN    = 93;
-constexpr int AKEYCODE_F1           = 131;
-constexpr int AKEYCODE_F2           = 132;
-constexpr int AKEYCODE_F3           = 133;
-constexpr int AKEYCODE_F4           = 134;
-constexpr int AKEYCODE_F5           = 135;
-constexpr int AKEYCODE_F6           = 136;
-constexpr int AKEYCODE_F7           = 137;
-constexpr int AKEYCODE_F8           = 138;
-constexpr int AKEYCODE_F9           = 139;
-constexpr int AKEYCODE_F10          = 140;
-constexpr int AKEYCODE_F11          = 141;
-constexpr int AKEYCODE_F12          = 142;
-
-constexpr int AMETA_SHIFT_ON = 1;
-constexpr int AMETA_ALT_ON   = 2;
-constexpr int AMETA_CTRL_ON  = 4096;
+constexpr int AMETA_ALT_ON          = 2;
+constexpr int AMETA_CTRL_ON         = 4096;
 
 // Event-driven JNI UI wakeup state
 static JavaVM* gJvm = nullptr;
@@ -3301,7 +3274,6 @@ Java_com_mtermux_app_TermuxActivity_nativeDispatchCustomKey(JNIEnv* env, jclass 
 
     std::shared_ptr<NeoTerminalEngine> eng;
     std::string libDir;
-    int meta = 0;
     bool ctrl = false;
     bool alt = false;
     int mask = 0;
@@ -3322,7 +3294,6 @@ Java_com_mtermux_app_TermuxActivity_nativeDispatchCustomKey(JNIEnv* env, jclass 
         libDir = gNativeLibDir;
         ctrl = gCtrlArmed;
         alt = gAltArmed;
-        meta = (ctrl ? AMETA_CTRL_ON : 0) | (alt ? AMETA_ALT_ON : 0);
         gCtrlArmed = false;
         gAltArmed = false;
         mask = 0;
@@ -3335,70 +3306,11 @@ Java_com_mtermux_app_TermuxActivity_nativeDispatchCustomKey(JNIEnv* env, jclass 
             restartEngineIfExited(eng.get(), libDir.c_str());
             return mask;
         }
-        if (label == "ESC") sendKeyCodeInternal(eng.get(), AKEYCODE_ESCAPE, meta);
-        else if (label == "TAB") sendKeyCodeInternal(eng.get(), AKEYCODE_TAB, meta);
-        else if (label == "ENTER" || label == "RET") sendKeyCodeInternal(eng.get(), AKEYCODE_ENTER, meta);
-        else if (label == "BKSP") sendKeyCodeInternal(eng.get(), AKEYCODE_DEL, meta);
-        else if (label == "DEL") sendKeyCodeInternal(eng.get(), AKEYCODE_FORWARD_DEL, meta);
-        else if (label == "INS") sendKeyCodeInternal(eng.get(), AKEYCODE_INSERT, meta);
-        else if (label == "▲" || label == "UP") sendKeyCodeInternal(eng.get(), AKEYCODE_DPAD_UP, meta);
-        else if (label == "▼" || label == "DOWN") sendKeyCodeInternal(eng.get(), AKEYCODE_DPAD_DOWN, meta);
-        else if (label == "◀" || label == "LEFT") sendKeyCodeInternal(eng.get(), AKEYCODE_DPAD_LEFT, meta);
-        else if (label == "▶" || label == "RIGHT") sendKeyCodeInternal(eng.get(), AKEYCODE_DPAD_RIGHT, meta);
-        else if (label == "HOME") sendKeyCodeInternal(eng.get(), AKEYCODE_MOVE_HOME, meta);
-        else if (label == "END") sendKeyCodeInternal(eng.get(), AKEYCODE_MOVE_END, meta);
-        else if (label == "PGUP") sendKeyCodeInternal(eng.get(), AKEYCODE_PAGE_UP, meta);
-        else if (label == "PGDN") sendKeyCodeInternal(eng.get(), AKEYCODE_PAGE_DOWN, meta);
-        else if (label == "F1") sendKeyCodeInternal(eng.get(), AKEYCODE_F1, meta);
-        else if (label == "F2") sendKeyCodeInternal(eng.get(), AKEYCODE_F2, meta);
-        else if (label == "F3") sendKeyCodeInternal(eng.get(), AKEYCODE_F3, meta);
-        else if (label == "F4") sendKeyCodeInternal(eng.get(), AKEYCODE_F4, meta);
-        else if (label == "F5") sendKeyCodeInternal(eng.get(), AKEYCODE_F5, meta);
-        else if (label == "F6") sendKeyCodeInternal(eng.get(), AKEYCODE_F6, meta);
-        else if (label == "F7") sendKeyCodeInternal(eng.get(), AKEYCODE_F7, meta);
-        else if (label == "F8") sendKeyCodeInternal(eng.get(), AKEYCODE_F8, meta);
-        else if (label == "F9") sendKeyCodeInternal(eng.get(), AKEYCODE_F9, meta);
-        else if (label == "F10") sendKeyCodeInternal(eng.get(), AKEYCODE_F10, meta);
-        else if (label == "F11") sendKeyCodeInternal(eng.get(), AKEYCODE_F11, meta);
-        else if (label == "F12") sendKeyCodeInternal(eng.get(), AKEYCODE_F12, meta);
-        else if (label == "SPACE" || label == "SPC") {
-            sendCodepointInternal(eng.get(), ' ', ctrl, alt);
-        } else if (label.rfind("CTRL+", 0) == 0 && label.size() > 5) {
-            std::string sub = label.substr(5);
-            if (sub == "SPACE" || sub == "SPC") {
-                sendCodepointInternal(eng.get(), ' ', true, alt);
-            } else {
-                size_t consumed = 0;
-                uint32_t cp = decodeFirstUtf8Codepoint(sub, consumed);
-                sendCodepointInternal(eng.get(), static_cast<int>(cp), true, alt);
-            }
-        } else if (label.rfind("ALT+", 0) == 0 && label.size() > 4) {
-            std::string sub = label.substr(4);
-            if (sub == "BKSP" || sub == "DEL") {
-                sendKeyCodeInternal(eng.get(), AKEYCODE_DEL, meta | AMETA_ALT_ON);
-            } else {
-                size_t consumed = 0;
-                uint32_t cp = decodeFirstUtf8Codepoint(sub, consumed);
-                sendCodepointInternal(eng.get(), static_cast<int>(cp), ctrl, true);
-            }
-        } else {
-            std::string expanded;
-            expanded.reserve(label.size());
-            for (size_t i = 0; i < label.size(); ++i) {
-                if (label[i] == '\\' && i + 1 < label.size()) {
-                    char nx = label[i + 1];
-                    if (nx == 'n' || nx == 'r') { expanded.push_back('\r'); ++i; continue; }
-                    if (nx == 't') { expanded.push_back('\t'); ++i; continue; }
-                    if (nx == 'e') { expanded.push_back('\x1b'); ++i; continue; }
-                }
-                expanded.push_back(label[i]);
-            }
-            size_t consumed = 0;
-            uint32_t cp = decodeFirstUtf8Codepoint(expanded, consumed);
-            sendCodepointInternal(eng.get(), static_cast<int>(cp), ctrl, alt);
-            if (consumed < expanded.size()) {
-                eng->writeToPty(expanded.data() + consumed, expanded.size() - consumed);
-            }
+        bool appCursor = (eng->mModes.load(std::memory_order_relaxed) & MODE_APP_CURSOR_KEYS) != 0;
+        uint8_t kbuf[256];
+        size_t n = mtermux_rs_encode_custom_key(label.c_str(), ctrl, alt, appCursor, kbuf, sizeof(kbuf));
+        if (n > 0) {
+            eng->writeToPty(reinterpret_cast<const char*>(kbuf), n);
         }
     }
     return mask;
@@ -3516,11 +3428,19 @@ Java_com_mtermux_app_TermuxActivity_nativeSendMouse(
         int maxC = engine->mCols;
         int maxR = engine->mRows;
         engine->unlock();
-        int c = std::clamp<int>(col, 1, maxC);
-        int r = std::clamp<int>(row, 1, maxR);
-        char buf[48];
-        snprintf(buf, sizeof(buf), "\x1b[<%d;%d;%d%c", button, c, r, pressed ? 'M' : 'm');
-        engine->writeToPty(buf, strlen(buf));
+        uint8_t buf[48];
+        size_t n = mtermux_rs_encode_sgr_mouse(
+            static_cast<int32_t>(button),
+            static_cast<int32_t>(col),
+            static_cast<int32_t>(row),
+            maxC,
+            maxR,
+            pressed != JNI_FALSE,
+            buf,
+            sizeof(buf));
+        if (n > 0) {
+            engine->writeToPty(reinterpret_cast<const char*>(buf), n);
+        }
     }
 }
 
@@ -3876,81 +3796,9 @@ static std::string createOneShotAskPassEnvCpp(int authType, const std::string& s
 JNIEXPORT jint JNICALL
 Java_com_mtermux_app_TermuxActivity_nativePingHostMs(
     JNIEnv* env, jclass /*clazz*/, jstring jHost, jint port, jint timeoutMs) {
-    std::string host = trimCpp(jstringToStdString(env, jHost));
-    if (host.empty()) return -1;
-    int targetPort = (port > 0 && port <= 65535) ? static_cast<int>(port) : 22;
-    int maxWaitMs = std::clamp(static_cast<int>(timeoutMs), 200, 10000);
-
-    char portStr[16];
-    snprintf(portStr, sizeof(portStr), "%d", targetPort);
-
-    struct addrinfo hints{};
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    struct addrinfo* res = nullptr;
-    if (getaddrinfo(host.c_str(), portStr, &hints, &res) != 0 || !res) {
-        return -1;
-    }
-
-    // Happy Eyeballs (RFC 8305) concurrent low-latency TCP connect across candidate addresses
-    std::vector<int> socks;
-    std::vector<struct pollfd> pfds;
-    struct timespec t0{}, t1{};
-    clock_gettime(CLOCK_MONOTONIC, &t0);
-    int rttMs = -1;
-
-    for (struct addrinfo* rp = res; rp != nullptr && socks.size() < 6; rp = rp->ai_next) {
-        int sock = socket(rp->ai_family, rp->ai_socktype | SOCK_NONBLOCK | SOCK_CLOEXEC, rp->ai_protocol);
-        if (sock < 0) continue;
-
-        int one = 1;
-        setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-#ifdef TCP_QUICKACK
-        setsockopt(sock, IPPROTO_TCP, TCP_QUICKACK, &one, sizeof(one));
-#endif
-        if (rp->ai_family == AF_INET) {
-            int tos = IPTOS_LOWDELAY;
-            setsockopt(sock, IPPROTO_IP, IP_TOS, &tos, sizeof(tos));
-        }
-
-        int rc = connect(sock, rp->ai_addr, rp->ai_addrlen);
-        if (rc == 0) {
-            clock_gettime(CLOCK_MONOTONIC, &t1);
-            long long diffNs = (static_cast<long long>(t1.tv_sec - t0.tv_sec) * 1000000000LL) +
-                               static_cast<long long>(t1.tv_nsec - t0.tv_nsec);
-            rttMs = std::max(1, static_cast<int>((diffNs + 500000LL) / 1000000LL));
-            close(sock);
-            break;
-        } else if (errno == EINPROGRESS) {
-            socks.push_back(sock);
-            pfds.push_back(pollfd{sock, POLLOUT, 0});
-        } else {
-            close(sock);
-        }
-    }
-
-    if (rttMs < 0 && !pfds.empty()) {
-        int pr = poll(pfds.data(), static_cast<nfds_t>(pfds.size()), maxWaitMs);
-        if (pr > 0) {
-            for (size_t i = 0; i < pfds.size(); ++i) {
-                if (pfds[i].revents & POLLOUT) {
-                    int soErr = 0;
-                    socklen_t len = sizeof(soErr);
-                    if (getsockopt(pfds[i].fd, SOL_SOCKET, SO_ERROR, &soErr, &len) == 0 && soErr == 0) {
-                        clock_gettime(CLOCK_MONOTONIC, &t1);
-                        long long diffNs = (static_cast<long long>(t1.tv_sec - t0.tv_sec) * 1000000000LL) +
-                                           static_cast<long long>(t1.tv_nsec - t0.tv_nsec);
-                        rttMs = std::max(1, static_cast<int>((diffNs + 500000LL) / 1000000LL));
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    for (int s : socks) close(s);
-
-    freeaddrinfo(res);
-    return rttMs;
+    std::string host = jstringToStdString(env, jHost);
+    return static_cast<jint>(mtermux_rs_ping_host_ms(
+        host.c_str(), static_cast<int32_t>(port), static_cast<int32_t>(timeoutMs)));
 }
 
 JNIEXPORT jstring JNICALL
@@ -4252,141 +4100,28 @@ Java_com_mtermux_app_TermuxActivity_nativeListLocalDir(
     JNIEnv* env, jclass /*clazz*/, jstring jDirPath, jboolean showHidden, jstring jSearchQuery) {
     std::string dirPath = jstringToStdString(env, jDirPath);
     if (dirPath.empty()) dirPath = "/";
-    std::string query = trimCpp(jstringToStdString(env, jSearchQuery));
-    for (char& c : query) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    std::string query = jstringToStdString(env, jSearchQuery);
 
-    struct LocalEntry {
-        std::string name;
-        std::string lowerName;
-        std::string fullPath;
-        bool isDir;
-        long long sizeBytes;
-        long long mtimeMs;
-        std::string perms;
-    };
-    std::vector<LocalEntry> entries;
+    bool openedOk = false;
+    size_t entryCount = 0;
+    char* directTsv = mtermux_rs_list_local_dir(
+        dirPath.c_str(), showHidden != JNI_FALSE, query.c_str(), &openedOk, &entryCount);
+    std::string out = directTsv ? std::string(directTsv) : std::string();
+    mtermux_rs_free_string(directTsv);
 
-    DIR* dir = opendir(dirPath.c_str());
-    if (dir != nullptr) {
-        struct dirent* de;
-        while ((de = readdir(dir)) != nullptr) {
-            const char* n = de->d_name;
-            if (strcmp(n, ".") == 0 || strcmp(n, "..") == 0) continue;
-            if (!showHidden && n[0] == '.' && query.empty()) continue;
-
-            std::string nameStr(n);
-            std::string lowerStr = nameStr;
-            for (char& c : lowerStr) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-            if (!query.empty() && lowerStr.find(query) == std::string::npos) continue;
-
-            std::string full = (dirPath == "/") ? ("/" + nameStr) : (dirPath + "/" + nameStr);
-            struct stat st{};
-            if (stat(full.c_str(), &st) != 0) {
-                if (lstat(full.c_str(), &st) != 0) continue;
-            }
-            LocalEntry item{};
-            item.name = std::move(nameStr);
-            item.lowerName = std::move(lowerStr);
-            item.fullPath = std::move(full);
-            item.isDir = S_ISDIR(st.st_mode);
-            item.sizeBytes = item.isDir ? 0LL : static_cast<long long>(st.st_size);
-            item.mtimeMs = static_cast<long long>(st.st_mtime) * 1000LL;
-            char pbuf[11];
-            pbuf[0] = item.isDir ? 'd' : (S_ISLNK(st.st_mode) ? 'l' : '-');
-            pbuf[1] = (st.st_mode & S_IRUSR) ? 'r' : '-';
-            pbuf[2] = (st.st_mode & S_IWUSR) ? 'w' : '-';
-            pbuf[3] = (st.st_mode & S_IXUSR) ? 'x' : '-';
-            pbuf[4] = (st.st_mode & S_IRGRP) ? 'r' : '-';
-            pbuf[5] = (st.st_mode & S_IWGRP) ? 'w' : '-';
-            pbuf[6] = (st.st_mode & S_IXGRP) ? 'x' : '-';
-            pbuf[7] = (st.st_mode & S_IROTH) ? 'r' : '-';
-            pbuf[8] = (st.st_mode & S_IWOTH) ? 'w' : '-';
-            pbuf[9] = (st.st_mode & S_IXOTH) ? 'x' : '-';
-            pbuf[10] = '\0';
-            item.perms = pbuf;
-            entries.push_back(std::move(item));
-        }
-        closedir(dir);
-    }
-
-    // If directory could not be read by unprivileged app UID (e.g. /, /data, /data/adb, /system),
-    // automatically use root `su -c` fallback so root users can browse all system directories!
-    if (dir == nullptr || (entries.empty() && (dirPath == "/" || dirPath.rfind("/data", 0) == 0 || dirPath.rfind("/system", 0) == 0))) {
+    // Root `su -c` fallback for protected system directories (/, /data, /system)
+    if (!openedOk || (entryCount == 0 && (dirPath == "/" || dirPath.rfind("/data", 0) == 0 || dirPath.rfind("/system", 0) == 0))) {
         std::string pattern = showHidden ? "* .*" : "*";
         std::string rootScript = "cd -- " + shellEscapeSingleCpp(dirPath) + " 2>/dev/null && { stat -L -c '@@E@@%F|%s|%Y|%A|%n' -- " + pattern + " 2>/dev/null; stat -c '@@E@@%F|%s|%Y|%A|%n' -- " + pattern + " 2>/dev/null; }; true";
         std::string rootOut;
         if (execRootShellCommandCpp26(rootScript, rootOut, 6000) && !rootOut.empty()) {
-            entries.clear();
-            std::vector<std::string> seenNames;
-            std::string_view sv(rootOut);
-            size_t pos = 0;
-            while (pos < sv.size()) {
-                size_t nl = sv.find('\n', pos);
-                if (nl == std::string_view::npos) nl = sv.size();
-                std::string_view line = sv.substr(pos, nl - pos);
-                pos = nl + 1;
-                if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
-                if (line.rfind("@@E@@", 0) != 0) continue;
-                line.remove_prefix(5);
-
-                size_t p1 = line.find('|');
-                if (p1 == std::string_view::npos) continue;
-                size_t p2 = line.find('|', p1 + 1);
-                if (p2 == std::string_view::npos) continue;
-                size_t p3 = line.find('|', p2 + 1);
-                if (p3 == std::string_view::npos) continue;
-                size_t p4 = line.find('|', p3 + 1);
-                if (p4 == std::string_view::npos) continue;
-
-                std::string fType(line.substr(0, p1));
-                for (char& c : fType) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-                long long sz = atoll(std::string(line.substr(p1 + 1, p2 - (p1 + 1))).c_str());
-                long long mtSec = atoll(std::string(line.substr(p2 + 1, p3 - (p2 + 1))).c_str());
-                std::string pm(line.substr(p3 + 1, p4 - (p3 + 1)));
-                std::string nameStr(line.substr(p4 + 1));
-                if (nameStr.rfind("./", 0) == 0) nameStr.erase(0, 2);
-                if (nameStr.empty() || nameStr == "." || nameStr == ".." || nameStr == "*") continue;
-                if (std::find(seenNames.begin(), seenNames.end(), nameStr) != seenNames.end()) continue;
-                seenNames.push_back(nameStr);
-
-                std::string lowerStr = nameStr;
-                for (char& c : lowerStr) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-                if (!query.empty() && lowerStr.find(query) == std::string::npos) continue;
-
-                bool isDir = (fType.find("dir") != std::string::npos) || (!pm.empty() && pm[0] == 'd');
-                std::string full = (dirPath == "/") ? ("/" + nameStr) : (dirPath + "/" + nameStr);
-                entries.push_back(LocalEntry{
-                    std::move(nameStr),
-                    std::move(lowerStr),
-                    std::move(full),
-                    isDir,
-                    isDir ? 0LL : sz,
-                    mtSec * 1000LL,
-                    std::move(pm)
-                });
+            char* parsed = mtermux_rs_parse_local_stat_lines(
+                rootOut.data(), rootOut.size(), dirPath.c_str(), query.c_str());
+            if (parsed) {
+                out.assign(parsed);
+                mtermux_rs_free_string(parsed);
             }
         }
-    }
-
-    std::sort(entries.begin(), entries.end(), [](const LocalEntry& a, const LocalEntry& b) {
-        if (a.isDir != b.isDir) return a.isDir > b.isDir;
-        return a.lowerName < b.lowerName;
-    });
-
-    std::string out;
-    out.reserve(entries.size() * 64);
-    for (const auto& e : entries) {
-        out += e.name;
-        out.push_back('\t');
-        out += e.fullPath;
-        out.push_back('\t');
-        out += (e.isDir ? "1\t" : "0\t");
-        out += std::to_string(e.sizeBytes);
-        out.push_back('\t');
-        out += std::to_string(e.mtimeMs);
-        out.push_back('\t');
-        out += e.perms;
-        out.push_back('\n');
     }
     return toJStringSafe(env, out);
 }

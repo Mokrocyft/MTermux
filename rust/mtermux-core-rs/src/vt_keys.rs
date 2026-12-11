@@ -138,3 +138,132 @@ pub fn encode_codepoint(mut cp: u32, ctrl_down: bool, alt_down: bool, out: &mut 
     }
     len
 }
+
+/// Encodes a custom Extra-Keys label (e.g. "ESC", "TAB", "F1", "CTRL+C", "ALT+BKSP", "\n")
+/// into raw VT100/xterm PTY bytes.
+pub fn encode_custom_key(label: &str, ctrl: bool, alt: bool, app_cursor: bool) -> Vec<u8> {
+    if label.is_empty() {
+        return Vec::new();
+    }
+    let meta = if ctrl { AMETA_CTRL_ON } else { 0 } | if alt { AMETA_ALT_ON } else { 0 };
+    let mut buf = [0u8; 32];
+
+    let mapped_kc = match label {
+        "ESC" => Some(AKEYCODE_ESCAPE),
+        "TAB" => Some(AKEYCODE_TAB),
+        "ENTER" | "RET" => Some(AKEYCODE_ENTER),
+        "BKSP" => Some(AKEYCODE_DEL),
+        "DEL" => Some(AKEYCODE_FORWARD_DEL),
+        "INS" => Some(AKEYCODE_INSERT),
+        "▲" | "UP" => Some(AKEYCODE_DPAD_UP),
+        "▼" | "DOWN" => Some(AKEYCODE_DPAD_DOWN),
+        "◀" | "LEFT" => Some(AKEYCODE_DPAD_LEFT),
+        "▶" | "RIGHT" => Some(AKEYCODE_DPAD_RIGHT),
+        "HOME" => Some(AKEYCODE_MOVE_HOME),
+        "END" => Some(AKEYCODE_MOVE_END),
+        "PGUP" => Some(AKEYCODE_PAGE_UP),
+        "PGDN" => Some(AKEYCODE_PAGE_DOWN),
+        "F1" => Some(AKEYCODE_F1),
+        "F2" => Some(AKEYCODE_F2),
+        "F3" => Some(AKEYCODE_F3),
+        "F4" => Some(AKEYCODE_F4),
+        "F5" => Some(AKEYCODE_F5),
+        "F6" => Some(AKEYCODE_F6),
+        "F7" => Some(AKEYCODE_F7),
+        "F8" => Some(AKEYCODE_F8),
+        "F9" => Some(AKEYCODE_F9),
+        "F10" => Some(AKEYCODE_F10),
+        "F11" => Some(AKEYCODE_F11),
+        "F12" => Some(AKEYCODE_F12),
+        _ => None,
+    };
+
+    if let Some(kc) = mapped_kc {
+        let n = encode_key_event(kc, meta, app_cursor, &mut buf);
+        return buf[..n].to_vec();
+    }
+
+    if label == "SPACE" || label == "SPC" {
+        let n = encode_codepoint(b' ' as u32, ctrl, alt, &mut buf);
+        return buf[..n].to_vec();
+    }
+
+    if let Some(sub) = label.strip_prefix("CTRL+")
+        && !sub.is_empty()
+    {
+        let cp = if sub == "SPACE" || sub == "SPC" {
+            b' ' as u32
+        } else {
+            sub.chars().next().map(|c| c as u32).unwrap_or(0)
+        };
+        let n = encode_codepoint(cp, true, alt, &mut buf);
+        return buf[..n].to_vec();
+    }
+
+    if let Some(sub) = label.strip_prefix("ALT+")
+        && !sub.is_empty()
+    {
+        if sub == "BKSP" || sub == "DEL" {
+            let n = encode_key_event(AKEYCODE_DEL, meta | AMETA_ALT_ON, app_cursor, &mut buf);
+            return buf[..n].to_vec();
+        }
+        let cp = sub.chars().next().map(|c| c as u32).unwrap_or(0);
+        let n = encode_codepoint(cp, ctrl, true, &mut buf);
+        return buf[..n].to_vec();
+    }
+
+    // Expand \n, \r, \t, \e escapes
+    let mut expanded = String::with_capacity(label.len());
+    let mut chars = label.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\'
+            && let Some(&nx) = chars.peek()
+        {
+            match nx {
+                'n' | 'r' => {
+                    expanded.push('\r');
+                    chars.next();
+                    continue;
+                }
+                't' => {
+                    expanded.push('\t');
+                    chars.next();
+                    continue;
+                }
+                'e' => {
+                    expanded.push('\x1b');
+                    chars.next();
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        expanded.push(c);
+    }
+
+    let mut out = Vec::with_capacity(expanded.len() + 4);
+    let mut it = expanded.chars();
+    if let Some(first) = it.next() {
+        let n = encode_codepoint(first as u32, ctrl, alt, &mut buf);
+        out.extend_from_slice(&buf[..n]);
+        out.extend_from_slice(it.as_str().as_bytes());
+    }
+    out
+}
+
+/// Encodes an SGR 1006 mouse event into `out`.
+pub fn encode_sgr_mouse(
+    button: i32,
+    col: i32,
+    row: i32,
+    max_cols: i32,
+    max_rows: i32,
+    pressed: bool,
+    out: &mut [u8],
+) -> usize {
+    let c = col.clamp(1, max_cols.max(1));
+    let r = row.clamp(1, max_rows.max(1));
+    let suffix = if pressed { 'M' } else { 'm' };
+    let s = format!("\x1b[<{button};{c};{r}{suffix}");
+    write_bytes(out, s.as_bytes())
+}

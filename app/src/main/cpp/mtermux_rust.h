@@ -142,6 +142,44 @@ bool mtermux_rs_replace_all_16(
     const uint8_t* new_tok_ptr
 );
 
+// Happy-Eyeballs Concurrent TCP Ping
+int32_t mtermux_rs_ping_host_ms(const char* host_ptr, int32_t port, int32_t timeout_ms);
+
+// Custom Extra-Keys & SGR 1006 Mouse Encoder
+size_t mtermux_rs_encode_custom_key(
+    const char* label_ptr,
+    bool ctrl,
+    bool alt,
+    bool app_cursor,
+    uint8_t* out_buf,
+    size_t out_cap
+);
+size_t mtermux_rs_encode_sgr_mouse(
+    int32_t button,
+    int32_t col,
+    int32_t row,
+    int32_t max_cols,
+    int32_t max_rows,
+    bool pressed,
+    uint8_t* out_buf,
+    size_t out_cap
+);
+
+// Local Directory Listing & O(N log N) Root stat Parser
+char* mtermux_rs_list_local_dir(
+    const char* dir_path_ptr,
+    bool show_hidden,
+    const char* search_query_ptr,
+    bool* out_opened_ok,
+    size_t* out_count
+);
+char* mtermux_rs_parse_local_stat_lines(
+    const char* raw_out_ptr,
+    size_t raw_out_len,
+    const char* dir_path_ptr,
+    const char* search_query_ptr
+);
+
 // Zip-Slip relative path validator
 bool mtermux_rs_is_safe_zip_entry(const char* entry_ptr);
 

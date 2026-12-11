@@ -7,6 +7,7 @@ pub mod dpkg;
 pub mod fs_utils;
 pub mod geometry;
 pub mod md5;
+pub mod net_utils;
 pub mod oklch;
 pub mod power;
 pub mod redirect;
@@ -494,6 +495,113 @@ pub unsafe extern "C" fn mtermux_rs_base64_decode(
     into_c_string_ptr(s)
 }
 
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_ping_host_ms(
+    host_ptr: *const c_char,
+    port: i32,
+    timeout_ms: i32,
+) -> i32 {
+    let host = if host_ptr.is_null() {
+        ""
+    } else {
+        unsafe { CStr::from_ptr(host_ptr) }.to_str().unwrap_or("")
+    };
+    net_utils::ping_host_ms(host, port, timeout_ms)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_encode_custom_key(
+    label_ptr: *const c_char,
+    ctrl: bool,
+    alt: bool,
+    app_cursor: bool,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if label_ptr.is_null() || out_buf.is_null() || out_cap == 0 {
+        return 0;
+    }
+    let label = unsafe { CStr::from_ptr(label_ptr) }.to_str().unwrap_or("");
+    let bytes = vt_keys::encode_custom_key(label, ctrl, alt, app_cursor);
+    let n = bytes.len().min(out_cap);
+    let out = unsafe { slice::from_raw_parts_mut(out_buf, out_cap) };
+    out[..n].copy_from_slice(&bytes[..n]);
+    n
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_encode_sgr_mouse(
+    button: i32,
+    col: i32,
+    row: i32,
+    max_cols: i32,
+    max_rows: i32,
+    pressed: bool,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if out_buf.is_null() || out_cap == 0 {
+        return 0;
+    }
+    let out = unsafe { slice::from_raw_parts_mut(out_buf, out_cap) };
+    vt_keys::encode_sgr_mouse(button, col, row, max_cols, max_rows, pressed, out)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_list_local_dir(
+    dir_path_ptr: *const c_char,
+    show_hidden: bool,
+    search_query_ptr: *const c_char,
+    out_opened_ok: *mut bool,
+    out_count: *mut usize,
+) -> *mut c_char {
+    let dir = if dir_path_ptr.is_null() {
+        "/"
+    } else {
+        unsafe { CStr::from_ptr(dir_path_ptr) }.to_str().unwrap_or("/")
+    };
+    let q = if search_query_ptr.is_null() {
+        ""
+    } else {
+        unsafe { CStr::from_ptr(search_query_ptr) }.to_str().unwrap_or("")
+    };
+    let (opened, count, tsv) = fs_utils::list_local_dir(dir, show_hidden, q);
+    if !out_opened_ok.is_null() {
+        unsafe { *out_opened_ok = opened };
+    }
+    if !out_count.is_null() {
+        unsafe { *out_count = count };
+    }
+    into_c_string_ptr(tsv)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_parse_local_stat_lines(
+    raw_out_ptr: *const c_char,
+    raw_out_len: usize,
+    dir_path_ptr: *const c_char,
+    search_query_ptr: *const c_char,
+) -> *mut c_char {
+    let raw = if raw_out_ptr.is_null() || raw_out_len == 0 {
+        ""
+    } else {
+        let bytes = unsafe { slice::from_raw_parts(raw_out_ptr as *const u8, raw_out_len) };
+        std::str::from_utf8(bytes).unwrap_or("")
+    };
+    let dir = if dir_path_ptr.is_null() {
+        "/"
+    } else {
+        unsafe { CStr::from_ptr(dir_path_ptr) }.to_str().unwrap_or("/")
+    };
+    let q = if search_query_ptr.is_null() {
+        ""
+    } else {
+        unsafe { CStr::from_ptr(search_query_ptr) }.to_str().unwrap_or("")
+    };
+    into_c_string_ptr(fs_utils::parse_local_stat_lines(raw, dir, q))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -735,5 +843,27 @@ Description: Fast grep alternative
         assert_eq!(vt_graphics::emit_box_or_block(0x2554, &mut rects), 4); // ╔ double corner
         assert_eq!(vt_graphics::emit_box_or_block(0x2599, &mut rects), 2); // ▙ quadrant
         assert_eq!(vt_graphics::emit_box_or_block(b'A' as u32, &mut rects), 0);
+    }
+
+    #[test]
+    fn custom_keys_mouse_and_local_dir() {
+        assert_eq!(vt_keys::encode_custom_key("CTRL+c", false, false, false), vec![3u8]);
+        assert_eq!(vt_keys::encode_custom_key("ALT+BKSP", false, false, false), b"\x1b\x7f");
+        assert_eq!(vt_keys::encode_custom_key("UP", false, false, true), b"\x1bOA");
+        assert_eq!(vt_keys::encode_custom_key("ls\\n", false, false, false), b"ls\r");
+
+        let mut mbuf = [0u8; 48];
+        let mn = vt_keys::encode_sgr_mouse(0, 10, 5, 80, 24, true, &mut mbuf);
+        assert_eq!(&mbuf[..mn], b"\x1b[<0;10;5M");
+
+        let (ok, cnt, tsv) = fs_utils::list_local_dir("src", false, "lib");
+        assert!(ok && cnt >= 1 && tsv.contains("lib.rs"));
+
+        let raw = "@@E@@file|10|1700000000|-rw-r--r--|a.txt\n@@E@@file|20|1700000001|-rw-r--r--|a.txt\n@@E@@directory|4096|1700000002|drwxr-xr-x|bin\n";
+        let parsed = fs_utils::parse_local_stat_lines(raw, "/data", "");
+        let lines: Vec<_> = parsed.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].starts_with("bin\t/data/bin\t1\t"));
+        assert!(lines[1].starts_with("a.txt\t/data/a.txt\t0\t"));
     }
 }
