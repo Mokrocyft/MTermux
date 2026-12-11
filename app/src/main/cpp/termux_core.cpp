@@ -307,29 +307,6 @@ static void writeAllFd(int fd, const void* buf, size_t len) noexcept {
     }
 }
 
-static void removeRecursiveNative(const char* path) noexcept {
-    struct stat st{};
-    if (lstat(path, &st) != 0) return;
-    if (S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode)) {
-        DIR* d = opendir(path);
-        if (d) {
-            struct dirent* de;
-            while ((de = readdir(d)) != nullptr) {
-                if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
-                std::string child = std::string(path) + "/" + de->d_name;
-                removeRecursiveNative(child.c_str());
-            }
-            closedir(d);
-        }
-        rmdir(path);
-    } else {
-        if (!S_ISLNK(st.st_mode)) {
-            chmod(path, 0700);
-        }
-        unlink(path);
-    }
-}
-
 static bool zlibInflateRawCallback(
     const uint8_t* src, size_t srcLen, uint8_t* dst, size_t dstLen) noexcept {
     z_stream strm{};
