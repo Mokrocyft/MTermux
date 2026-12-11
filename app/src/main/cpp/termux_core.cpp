@@ -65,10 +65,8 @@ constexpr const char NEW_CACHE_16[] = "com.mtermux/cach";
 constexpr size_t TOKEN_16_LEN = 16;
 
 // Cell style bit flags (bits 0=BOLD, 2=ITALIC, 4=BLINK are set in Rust vt_core.rs)
-constexpr uint16_t FLAG_DIM              = 1u << 1;
 constexpr uint16_t FLAG_UNDERLINE        = 1u << 3;
 constexpr uint16_t FLAG_INVERSE          = 1u << 5;
-constexpr uint16_t FLAG_INVISIBLE        = 1u << 6;
 constexpr uint16_t FLAG_STRIKETHROUGH    = 1u << 7;
 constexpr uint16_t FLAG_WIDE_LEAD        = 1u << 8;
 constexpr uint16_t FLAG_WIDE_TRAIL       = 1u << 9;
@@ -89,10 +87,6 @@ constexpr int MODE_FOCUS_EVENTS    = 1 << 8;
 // Pure Dark AMOLED Palette + ColorOS 17 Neutral Gray Selection Highlight (#52525A)
 constexpr uint32_t DEFAULT_FG   = 0xFFD0D6E0u;
 constexpr uint32_t DEFAULT_BG   = 0xFF000000u;
-constexpr uint32_t SELECTION_BG = 0xFF52525Au;
-constexpr uint32_t SELECTION_FG = 0xFFFFFFFFu;
-constexpr uint32_t PREDELETE_BG = 0xFF5C1D24u;
-constexpr uint32_t PREDELETE_FG = 0xFFFFDAD6u;
 
 static void applyOryonSmartAffinity(bool isBurst) noexcept {
     cpu_set_t mask;
@@ -317,47 +311,10 @@ static std::string decodeBase64(const std::string& in) {
     return out;
 }
 
-static inline uint32_t resolveFgColor(uint32_t fg, uint32_t bg, uint16_t flags) noexcept {
-    uint32_t out = (flags & FLAG_INVERSE) ? bg : fg;
-    if (flags & FLAG_DIM) {
-        uint32_t r = ((out >> 16) & 0xFFu) * 2u / 3u;
-        uint32_t g = ((out >> 8) & 0xFFu) * 2u / 3u;
-        uint32_t b = (out & 0xFFu) * 2u / 3u;
-        out = 0xFF000000u | (r << 16) | (g << 8) | b;
-    }
-    return out;
-}
-
-static inline uint32_t resolveBgColor(uint32_t fg, uint32_t bg, uint16_t flags) noexcept {
-    return (flags & FLAG_INVERSE) ? fg : bg;
-}
-
 // ============================================================================
 // C++26 Procedural Box-Drawing (U+2500..U+257F) & Block Elements (U+2580..U+259F)
 // Encodes fractional 1/16th cell rectangles directly into outGlyphs (cp = -1)
 // ============================================================================
-static bool emitProceduralBoxOrBlockInCpp26(
-    uint32_t cp,
-    int col,
-    uint32_t fg,
-    jint* glPtr,
-    int& glCount,
-    int maxGlyphs) noexcept {
-    if (cp < 0x2500 || cp > 0x259F) return false;
-    uint32_t rects[4] = {0, 0, 0, 0};
-    size_t n = mtermux_rs_emit_box_or_block(cp, rects);
-    if (n == 0) return false;
-    for (size_t i = 0; i < n && glCount < maxGlyphs; ++i) {
-        int base = glCount * 4;
-        glPtr[base]     = -1;
-        glPtr[base + 1] = col;
-        glPtr[base + 2] = static_cast<jint>(fg);
-        glPtr[base + 3] = static_cast<jint>(rects[i]);
-        glCount++;
-    }
-    return true;
-}
-
 static void patchBufferTokensInPlace(uint8_t* data, size_t len) noexcept {
     if (!data || len < TOKEN_16_LEN) return;
     mtermux_rs_replace_all_16(data, len, reinterpret_cast<const uint8_t*>(OLD_FILES_16), reinterpret_cast<const uint8_t*>(NEW_FILES_16));
@@ -2637,39 +2594,17 @@ Java_com_mtermux_app_TermuxActivity_nativeClearDirtyFlags(JNIEnv* /*env*/, jclas
 }
 
 static int findPromptEndColOnRow(const Row& row, int cursorCol) noexcept {
-    int maxC = std::min(cursorCol, static_cast<int>(row.cells.size()));
-    int rowSize = static_cast<int>(row.cells.size());
-    for (int c = 0; c < maxC; ++c) {
-        if (row.cells[static_cast<size_t>(c)].codepoint == 0x203A) {
-            return (c + 1 < rowSize && row.cells[static_cast<size_t>(c + 1)].codepoint == ' ')
-                ? std::min(maxC, c + 2)
-                : std::min(maxC, c + 1);
-        }
-    }
-    for (int c = 0; c < maxC; ++c) {
-        uint32_t cp = row.cells[static_cast<size_t>(c)].codepoint;
-        if (cp == '$' || cp == '#' || cp == '>') {
-            return (c + 1 < rowSize && row.cells[static_cast<size_t>(c + 1)].codepoint == ' ')
-                ? std::min(maxC, c + 2)
-                : std::min(maxC, c + 1);
-        }
-    }
-    return 0;
+    return static_cast<int>(mtermux_rs_find_prompt_end_col(row.cells.data(), row.cells.size(), cursorCol));
 }
 
-JNIEXPORT jint JNICALL
-Java_com_mtermux_app_TermuxActivity_nativePackRowRender(
+static jint packEngineRowRenderViaRust(
     JNIEnv* env,
-    jclass /*clazz*/,
-    jint scrollOffset,
+    const std::shared_ptr<NeoTerminalEngine>& engine,
     jint screenRow,
+    jint scrollOffset,
     jintArray outBgRuns,
-    jintArray outGlyphs) {
-
-    if (!outBgRuns || !outGlyphs) return 0;
-    auto engine = getActiveEngineSafe();
+    jintArray outGlyphs) noexcept {
     if (!engine) return 0;
-
     int maxBgRuns = static_cast<int>(env->GetArrayLength(outBgRuns)) / 3;
     int maxGlyphs = static_cast<int>(env->GetArrayLength(outGlyphs)) / 4;
     if (maxBgRuns <= 0 || maxGlyphs <= 0) return 0;
@@ -2686,75 +2621,49 @@ Java_com_mtermux_app_TermuxActivity_nativePackRowRender(
     const Row& row = engine->getRowByLogicalY(logicalY);
     int cols = std::min<int>(engine->mCols, static_cast<int>(row.cells.size()));
 
+    // Compute selected column range [selStart, selEnd] on this logicalY row
+    int selStart = -1;
+    int selEnd = -1;
+    if (engine->mSelActive) {
+        for (int c = 0; c < cols; ++c) {
+            if (engine->isLogicalCellSelected(logicalY, c)) {
+                if (selStart < 0) selStart = c;
+                selEnd = c;
+            }
+        }
+    }
+
     auto* bgPtr = static_cast<jint*>(env->GetPrimitiveArrayCritical(outBgRuns, nullptr));
     auto* glPtr = static_cast<jint*>(env->GetPrimitiveArrayCritical(outGlyphs, nullptr));
 
-    int bgCount = 0;
-    int glCount = 0;
-
+    jint packed = 0;
     if (bgPtr && glPtr) {
-        const bool isCursorRow = (logicalY == engine->mCursorRow);
-        const int promptEndCol = isCursorRow ? findPromptEndColOnRow(row, engine->mCursorCol) : 0;
-        const int preDelStart = (isCursorRow && engine->mPreDeleteCount > 0)
-            ? std::clamp(engine->mCursorCol - engine->mPreDeleteCount, promptEndCol, engine->mCursorCol)
-            : -1;
-        const int preDelEnd = (isCursorRow && engine->mPreDeleteCount > 0)
-            ? engine->mCursorCol
-            : -1;
-
-        auto cellBgAt = [&](int c) -> uint32_t {
-            if (engine->isLogicalCellSelected(logicalY, c)) return SELECTION_BG;
-            if (c >= preDelStart && c < preDelEnd) return PREDELETE_BG;
-            const Cell& cell = row.cells[static_cast<size_t>(c)];
-            return resolveBgColor(cell.fg, cell.bg, cell.flags);
-        };
-
-        int runStart = 0;
-        while (runStart < cols && bgCount < maxBgRuns) {
-            uint32_t bg = cellBgAt(runStart);
-            int runEnd = runStart + 1;
-            while (runEnd < cols && cellBgAt(runEnd) == bg) {
-                runEnd++;
-            }
-            if (bg != DEFAULT_BG) {
-                int base = bgCount * 3;
-                bgPtr[base]     = runStart;
-                bgPtr[base + 1] = runEnd;
-                bgPtr[base + 2] = static_cast<jint>(bg);
-                bgCount++;
-            }
-            runStart = runEnd;
-        }
-
-        for (int c = 0; c < cols && glCount < maxGlyphs; ++c) {
-            const Cell& cell = row.cells[static_cast<size_t>(c)];
-            if (cell.codepoint <= ' ' || (cell.flags & (FLAG_INVISIBLE | FLAG_WIDE_TRAIL)) != 0) {
-                continue;
-            }
-            uint32_t fg = engine->isLogicalCellSelected(logicalY, c)
-                ? SELECTION_FG
-                : ((c >= preDelStart && c < preDelEnd)
-                    ? PREDELETE_FG
-                    : resolveFgColor(cell.fg, cell.bg, cell.flags));
-
-            if (!emitProceduralBoxOrBlockInCpp26(cell.codepoint, c, fg, glPtr, glCount, maxGlyphs)) {
-                if (glCount < maxGlyphs) {
-                    int base = glCount * 4;
-                    glPtr[base]     = static_cast<jint>(cell.codepoint);
-                    glPtr[base + 1] = c;
-                    glPtr[base + 2] = static_cast<jint>(fg);
-                    glPtr[base + 3] = static_cast<jint>(cell.flags);
-                    glCount++;
-                }
-            }
-        }
+        static_assert(sizeof(Cell) == 16 && alignof(Cell) == 16, "Cell ABI mismatch with Rust VtCell");
+        packed = static_cast<jint>(mtermux_rs_pack_row_render(
+            row.cells.data(),
+            static_cast<size_t>(cols),
+            static_cast<int32_t>(selStart),
+            static_cast<int32_t>(selEnd),
+            (logicalY == engine->mCursorRow),
+            static_cast<int32_t>(engine->mCursorCol),
+            static_cast<int32_t>(engine->mPreDeleteCount),
+            reinterpret_cast<int32_t*>(bgPtr),
+            static_cast<int32_t>(maxBgRuns),
+            reinterpret_cast<int32_t*>(glPtr),
+            static_cast<int32_t>(maxGlyphs)
+        ));
     }
 
     if (glPtr) env->ReleasePrimitiveArrayCritical(outGlyphs, glPtr, 0);
     if (bgPtr) env->ReleasePrimitiveArrayCritical(outBgRuns, bgPtr, 0);
     engine->unlock();
+    return packed;
+}
 
-    return (bgCount << 16) | (glCount & 0xFFFF);
+JNIEXPORT jint JNICALL
+Java_com_mtermux_app_TermuxActivity_nativePackRowRender(
+    JNIEnv* env, jclass /*clazz*/, jint screenRow, jint scrollOffset, jintArray outBgRuns, jintArray outGlyphs) {
+    return packEngineRowRenderViaRust(env, getActiveEngineSafe(), screenRow, scrollOffset, outBgRuns, outGlyphs);
 }
 
 JNIEXPORT void JNICALL
@@ -2824,13 +2733,24 @@ static std::string jstringToStdString(JNIEnv* env, jstring jStr) {
 }
 
 static std::string shellEscapeSingleCpp(const std::string& s) {
-    std::string out = "'";
-    for (char c : s) {
-        if (c == '\'') out += "'\"'\"'";
-        else out.push_back(c);
-    }
-    out.push_back('\'');
+    char* esc = mtermux_rs_shell_escape_single(s.c_str());
+    std::string out = esc ? std::string(esc) : "''";
+    mtermux_rs_free_string(esc);
     return out;
+}
+
+static bool execRootShellCommandCpp26(const std::string& shellCmd, std::string& outStdout, int timeoutMs = 6000) noexcept {
+    outStdout.clear();
+    char* resPtr = mtermux_rs_exec_root_shell(shellCmd.c_str(), static_cast<int32_t>(timeoutMs));
+    if (!resPtr) return false;
+    std::string res(resPtr);
+    mtermux_rs_free_string(resPtr);
+    if (res.rfind("OK\n", 0) == 0) {
+        outStdout = res.substr(3);
+        return true;
+    }
+    if (res.rfind("ERR\n", 0) == 0) outStdout = res.substr(4);
+    return false;
 }
 
 static std::string trimCpp(const std::string& s) {
@@ -2943,219 +2863,27 @@ Java_com_mtermux_app_TermuxActivity_nativeParseSshCommand(
     return toJStringSafe(env, out);
 }
 
-static const char* resolveRootSuBinaryCpp26() noexcept {
-    static const char* const suBins[] = {
-        "/data/adb/ksu/bin/su",
-        "/data/adb/ap/bin/su",
-        "/debug_ramdisk/su",
-        "/sbin/su",
-        "/system/bin/su",
-        "/system/xbin/su",
-        "/data/data/com.mtermux/file/usr/bin/su"
-    };
-    for (const char* p : suBins) {
-        if (access(p, X_OK) == 0) return p;
-    }
-    return "/system/bin/su";
-}
-
-static pthread_mutex_t gRootDaemonMutex = PTHREAD_MUTEX_INITIALIZER;
-static pid_t gRootDaemonPid = -1;
-static int gRootDaemonInFd = -1;
-static int gRootDaemonOutFd = -1;
-static uint32_t gRootDaemonSeq = 1;
-
-static void closeRootDaemonLockedCpp26() noexcept {
-    if (gRootDaemonInFd >= 0) {
-        close(gRootDaemonInFd);
-        gRootDaemonInFd = -1;
-    }
-    if (gRootDaemonOutFd >= 0) {
-        close(gRootDaemonOutFd);
-        gRootDaemonOutFd = -1;
-    }
-    if (gRootDaemonPid > 0) {
-        kill(-gRootDaemonPid, SIGKILL);
-        kill(gRootDaemonPid, SIGKILL);
-        int st = 0;
-        while (waitpid(gRootDaemonPid, &st, 0) < 0 && errno == EINTR) {}
-        gRootDaemonPid = -1;
-    }
-}
-
-static bool ensureRootDaemonStartedLockedCpp26() noexcept {
-    if (gRootDaemonPid > 0 && gRootDaemonInFd >= 0 && gRootDaemonOutFd >= 0) {
-        int st = 0;
-        pid_t w = waitpid(gRootDaemonPid, &st, WNOHANG);
-        if (w == 0) return true;
-        closeRootDaemonLockedCpp26();
-    }
-
-    const char* suBin = resolveRootSuBinaryCpp26();
-    int inPipe[2];
-    int outPipe[2];
-    if (pipe2(inPipe, O_CLOEXEC) != 0) return false;
-    if (pipe2(outPipe, O_CLOEXEC | O_NONBLOCK) != 0) {
-        close(inPipe[0]);
-        close(inPipe[1]);
-        return false;
-    }
-
-    pid_t pid = fork();
-    if (pid < 0) {
-        close(inPipe[0]);
-        close(inPipe[1]);
-        close(outPipe[0]);
-        close(outPipe[1]);
-        return false;
-    }
-    if (pid == 0) {
-        setsid();
-        close(inPipe[1]);
-        close(outPipe[0]);
-        dup2(inPipe[0], STDIN_FILENO);
-        close(inPipe[0]);
-
-        int fl = fcntl(outPipe[1], F_GETFL, 0);
-        if (fl >= 0) fcntl(outPipe[1], F_SETFL, fl & ~O_NONBLOCK);
-        dup2(outPipe[1], STDOUT_FILENO);
-        close(outPipe[1]);
-
-        int devNull = open("/dev/null", O_WRONLY);
-        if (devNull >= 0) {
-            dup2(devNull, STDERR_FILENO);
-            if (devNull > 2) close(devNull);
-        }
-        unsetenv("LD_PRELOAD");
-        bool useMountMaster = (strstr(suBin, "/ksu/") != nullptr ||
-                               strstr(suBin, "/ap/") != nullptr ||
-                               strstr(suBin, "/debug_ramdisk/") != nullptr ||
-                               strstr(suBin, "/sbin/") != nullptr);
-        if (useMountMaster) {
-            execl(suBin, "su", "--mount-master", static_cast<char*>(nullptr));
-        }
-        execl(suBin, "su", static_cast<char*>(nullptr));
-        _exit(127);
-    }
-
-    close(inPipe[0]);
-    close(outPipe[1]);
-    gRootDaemonPid = pid;
-    gRootDaemonInFd = inPipe[1];
-    gRootDaemonOutFd = outPipe[0];
-
-    std::string initCmd =
-        "if [ \"$(readlink /proc/1/ns/mnt 2>/dev/null)\" != \"$(readlink /proc/self/ns/mnt 2>/dev/null)\" ]; then "
-        "if command -v nsenter >/dev/null 2>&1; then exec nsenter -t 1 -m -- /system/bin/sh; "
-        "elif [ -x /system/bin/toybox ]; then exec /system/bin/toybox nsenter -t 1 -m -- /system/bin/sh; fi; fi\n"
-        "export PATH=\"" + std::string(BIN_PATH) + ":/system/bin:/system/xbin:/sbin:$PATH\"\n";
-    ssize_t wr = write(gRootDaemonInFd, initCmd.data(), initCmd.size());
-    (void)wr;
-    return true;
-}
-
-static bool execRootShellCommandCpp26(const std::string& shellCmd, std::string& outStdout, int timeoutMs = 6000) noexcept {
-    outStdout.clear();
-    pthread_mutex_lock(&gRootDaemonMutex);
-    if (!ensureRootDaemonStartedLockedCpp26()) {
-        pthread_mutex_unlock(&gRootDaemonMutex);
-        return false;
-    }
-
-    uint32_t seq = ++gRootDaemonSeq;
-    uint64_t rnd = static_cast<uint64_t>(seq) ^ static_cast<uint64_t>(getpid());
-    {
-        int ufd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
-        if (ufd >= 0) {
-            uint64_t rtmp = 0;
-            if (read(ufd, &rtmp, sizeof(rtmp)) == static_cast<ssize_t>(sizeof(rtmp))) rnd = rtmp;
-            close(ufd);
-        }
-    }
-    char tokHex[24];
-    snprintf(tokHex, sizeof(tokHex), "%016llx", static_cast<unsigned long long>(rnd));
-    std::string startMarker = std::string("__R_B_") + tokHex + "__";
-    std::string endPrefix = std::string("__R_E_") + tokHex + "__:";
-
-    std::string payload = "printf '" + startMarker + "\\n'; /system/bin/sh -c " +
-        shellEscapeSingleCpp(shellCmd) + " 2>/dev/null; printf '\\n" + endPrefix + "%d\\n' $?\n";
-
-    size_t totalWritten = 0;
-    while (totalWritten < payload.size()) {
-        ssize_t w = write(gRootDaemonInFd, payload.data() + totalWritten, payload.size() - totalWritten);
-        if (w <= 0) {
-            if (errno == EINTR) continue;
-            closeRootDaemonLockedCpp26();
-            pthread_mutex_unlock(&gRootDaemonMutex);
-            return false;
-        }
-        totalWritten += static_cast<size_t>(w);
-    }
-
-    std::string rawBuf;
-    rawBuf.reserve(16384);
-    char buf[16384];
-    struct pollfd pfd{gRootDaemonOutFd, POLLIN | POLLERR | POLLHUP, 0};
-    int elapsed = 0;
-    int exitCode = -1;
-    bool foundEnd = false;
-
-    while (elapsed < timeoutMs) {
-        int pr = poll(&pfd, 1, 15);
-        if (pr < 0) {
-            if (errno == EINTR) continue;
-            break;
-        }
-        if (pr == 0) {
-            elapsed += 15;
-            continue;
-        }
-        if (pfd.revents & (POLLIN | POLLERR | POLLHUP)) {
-            ssize_t n = read(gRootDaemonOutFd, buf, sizeof(buf));
-            if (n > 0) {
-                rawBuf.append(buf, static_cast<size_t>(n));
-                size_t endPos = rawBuf.find(endPrefix);
-                if (endPos != std::string::npos) {
-                    size_t nlPos = rawBuf.find('\n', endPos);
-                    if (nlPos != std::string::npos) {
-                        std::string codeStr = rawBuf.substr(endPos + endPrefix.size(), nlPos - (endPos + endPrefix.size()));
-                        exitCode = atoi(codeStr.c_str());
-                        size_t startPos = rawBuf.find(startMarker + "\n");
-                        size_t contentStart = (startPos != std::string::npos) ? (startPos + startMarker.size() + 1) : 0;
-                        if (endPos > contentStart) {
-                            outStdout.assign(rawBuf, contentStart, endPos - contentStart);
-                            if (!outStdout.empty() && outStdout.back() == '\n') {
-                                outStdout.pop_back();
-                            }
-                        }
-                        foundEnd = true;
-                        break;
-                    }
-                }
-                if (rawBuf.size() > 2 * 1024 * 1024) break;
-            } else if (n == 0 || (errno != EAGAIN && errno != EINTR)) {
-                break;
-            }
-        }
-    }
-
-    if (!foundEnd) {
-        closeRootDaemonLockedCpp26();
-        pthread_mutex_unlock(&gRootDaemonMutex);
-        return false;
-    }
-    pthread_mutex_unlock(&gRootDaemonMutex);
-    return (exitCode == 0);
-}
-
+// Persistent Root Shell Daemon delegated to pure Rust (`rust/mtermux-core-rs/src/root_daemon.rs`)
 JNIEXPORT jstring JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeExecLocalRootCmd(
     JNIEnv* env, jclass /*clazz*/, jstring jShellCmd) {
     std::string cmd = jstringToStdString(env, jShellCmd);
-    std::string out;
-    bool ok = execRootShellCommandCpp26(cmd, out, 10000);
-    std::string res = (ok ? "OK\n" : "ERR\n") + out;
+    char* resPtr = mtermux_rs_exec_root_shell(cmd.c_str(), 10000);
+    std::string res = resPtr ? std::string(resPtr) : std::string("ERR\n");
+    mtermux_rs_free_string(resPtr);
     return toJStringSafe(env, res);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_mtermux_app_TermuxActivity_nativeTranslateUi(
+    JNIEnv* env, jclass /*clazz*/, jstring jLang, jstring jRu, jstring jEn) {
+    std::string lang = jstringToStdString(env, jLang);
+    std::string ru = jstringToStdString(env, jRu);
+    std::string en = jstringToStdString(env, jEn);
+    char* trPtr = mtermux_rs_translate_ui(lang.c_str(), ru.c_str(), en.c_str());
+    std::string out = trPtr ? std::string(trPtr) : en;
+    mtermux_rs_free_string(trPtr);
+    return toJStringSafe(env, out);
 }
 
 JNIEXPORT jstring JNICALL
@@ -3688,110 +3416,10 @@ Java_com_mtermux_app_TermuxActivity_nativeGetSessionCursorState(
 
 JNIEXPORT jint JNICALL
 Java_com_mtermux_app_TermuxActivity_nativePackSessionRowRender(
-    JNIEnv* env,
-    jclass /*clazz*/,
-    jint index,
-    jint scrollOffset,
-    jint screenRow,
-    jintArray outBgRuns,
-    jintArray outGlyphs
-) {
-    if (!outBgRuns || !outGlyphs) return 0;
-    auto engine = getEngineAtIndexSafe(static_cast<int>(index));
-    if (!engine) return 0;
-
-    int maxBgRuns = static_cast<int>(env->GetArrayLength(outBgRuns)) / 3;
-    int maxGlyphs = static_cast<int>(env->GetArrayLength(outGlyphs)) / 4;
-    if (maxBgRuns <= 0 || maxGlyphs <= 0) return 0;
-
-    engine->lock();
-    int modes = engine->mModes.load(std::memory_order_relaxed);
-    int clampedOffset = (modes & MODE_ALT_SCREEN) ? 0 : std::clamp<int>(scrollOffset, 0, engine->mScrollbackCount);
-    int logicalY = screenRow - clampedOffset;
-    if ((modes & MODE_ALT_SCREEN) ? (logicalY < 0 || logicalY >= engine->mRows)
-                                  : (logicalY < -engine->mScrollbackCount || logicalY >= engine->mRows)) {
-        engine->unlock();
-        return 0;
-    }
-    const Row& row = engine->getRowByLogicalY(logicalY);
-    int cols = std::min<int>(engine->mCols, static_cast<int>(row.cells.size()));
-
-    auto* bgPtr = static_cast<jint*>(env->GetPrimitiveArrayCritical(outBgRuns, nullptr));
-    auto* glPtr = static_cast<jint*>(env->GetPrimitiveArrayCritical(outGlyphs, nullptr));
-
-    int bgCount = 0;
-    int glCount = 0;
-
-    if (bgPtr && glPtr) {
-        const bool isCursorRow = (logicalY == engine->mCursorRow);
-        const int promptEndCol = isCursorRow ? findPromptEndColOnRow(row, engine->mCursorCol) : 0;
-        const int preDelStart = (isCursorRow && engine->mPreDeleteCount > 0)
-            ? std::clamp(engine->mCursorCol - engine->mPreDeleteCount, promptEndCol, engine->mCursorCol)
-            : -1;
-        const int preDelEnd = (isCursorRow && engine->mPreDeleteCount > 0)
-            ? engine->mCursorCol
-            : -1;
-
-        auto cellBgAt = [&](int c) -> uint32_t {
-            if (engine->isLogicalCellSelected(logicalY, c)) return SELECTION_BG;
-            if (c >= preDelStart && c < preDelEnd) return PREDELETE_BG;
-            const Cell& cell = row.cells[static_cast<size_t>(c)];
-            return resolveBgColor(cell.fg, cell.bg, cell.flags);
-        };
-
-        int runStart = 0;
-        while (runStart < cols && bgCount < maxBgRuns) {
-            uint32_t bg = cellBgAt(runStart);
-            int runEnd = runStart + 1;
-            while (runEnd < cols && cellBgAt(runEnd) == bg) {
-                runEnd++;
-            }
-            if (bg != DEFAULT_BG) {
-                int base = bgCount * 3;
-                bgPtr[base]     = runStart;
-                bgPtr[base + 1] = runEnd;
-                bgPtr[base + 2] = static_cast<jint>(bg);
-                bgCount++;
-            }
-            runStart = runEnd;
-        }
-
-        for (int c = 0; c < cols && glCount < maxGlyphs; ++c) {
-            const Cell& cell = row.cells[static_cast<size_t>(c)];
-            if (cell.codepoint <= ' ' || (cell.flags & (FLAG_INVISIBLE | FLAG_WIDE_TRAIL)) != 0) {
-                continue;
-            }
-            uint32_t fg = engine->isLogicalCellSelected(logicalY, c)
-                ? SELECTION_FG
-                : ((c >= preDelStart && c < preDelEnd)
-                    ? PREDELETE_FG
-                    : resolveFgColor(cell.fg, cell.bg, cell.flags));
-
-            if (!emitProceduralBoxOrBlockInCpp26(cell.codepoint, c, fg, glPtr, glCount, maxGlyphs)) {
-                if (glCount < maxGlyphs) {
-                    int base = glCount * 4;
-                    glPtr[base]     = static_cast<jint>(cell.codepoint);
-                    glPtr[base + 1] = c;
-                    glPtr[base + 2] = static_cast<jint>(fg);
-                    glPtr[base + 3] = static_cast<jint>(cell.flags);
-                    glCount++;
-                }
-            }
-        }
-    }
-
-    if (glPtr) env->ReleasePrimitiveArrayCritical(outGlyphs, glPtr, 0);
-    if (bgPtr) env->ReleasePrimitiveArrayCritical(outBgRuns, bgPtr, 0);
-    engine->unlock();
-
-    return (bgCount << 16) | (glCount & 0xFFFF);
+    JNIEnv* env, jclass /*clazz*/, jint index, jint screenRow, jint scrollOffset, jintArray outBgRuns, jintArray outGlyphs) {
+    return packEngineRowRenderViaRust(env, getEngineAtIndexSafe(static_cast<int>(index)), screenRow, scrollOffset, outBgRuns, outGlyphs);
 }
 
-
-// ============================================================================
-// Multi-Language Code Syntax Highlighter Lexer
-// Delegated to memory-safe Rust core (`rust/mtermux-core-rs/src/syntax.rs`).
-// ============================================================================
 JNIEXPORT jintArray JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeTokenizeCodeSyntax(
     JNIEnv* env,

@@ -7,11 +7,13 @@ pub mod bootstrap_installer;
 pub mod dpkg;
 pub mod fs_utils;
 pub mod geometry;
+pub mod i18n;
 pub mod md5;
 pub mod net_utils;
 pub mod oklch;
 pub mod power;
 pub mod redirect;
+pub mod root_daemon;
 pub mod security;
 pub mod ssh;
 pub mod ssh_net;
@@ -812,6 +814,149 @@ pub unsafe extern "C" fn mtermux_rs_compute_selection_geometry(
     }
 }
 
+
+/// POSIX single-quote shell escaping (`'` -> `'"'"'`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_shell_escape_single(s_ptr: *const c_char) -> *mut c_char {
+    let s = unsafe { c_str_or_empty(s_ptr) };
+    into_c_string_ptr(ssh::shell_escape_single(s))
+}
+
+/// Executes a shell command in the persistent Rust root daemon (`OK\n<stdout>` or `ERR\n<stdout>`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_exec_root_shell(
+    shell_cmd_ptr: *const c_char,
+    timeout_ms: i32,
+) -> *mut c_char {
+    let cmd = unsafe { c_str_or_empty(shell_cmd_ptr) };
+    let (ok, out) = root_daemon::exec_root_shell_command(cmd, timeout_ms);
+    let prefix = if ok { "OK\n" } else { "ERR\n" };
+    into_c_string_ptr(format!("{prefix}{out}"))
+}
+
+/// Closes the persistent Rust root daemon if running.
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_close_root_daemon() {
+    root_daemon::close_root_daemon();
+}
+
+/// Zero-allocation static binary-search UI localization lookup (RU/UK/EN/DE/ES/FR/PL/PT/TR/ZH).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_translate_ui(
+    lang_ptr: *const c_char,
+    ru_ptr: *const c_char,
+    en_ptr: *const c_char,
+) -> *mut c_char {
+    let lang = unsafe { c_str_or_empty(lang_ptr) };
+    let ru = unsafe { c_str_or_empty(ru_ptr) };
+    let en = unsafe { c_str_or_empty(en_ptr) };
+    into_c_string_ptr(i18n::translate_ui(lang, ru, en))
+}
+
+/// Locates the prompt end column on a terminal row before `cursor_col`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_find_prompt_end_col(
+    cells_ptr: *const vt_core::VtCell,
+    cols: usize,
+    cursor_col: i32,
+) -> i32 {
+    if cells_ptr.is_null() || cols == 0 {
+        return 0;
+    }
+    let cells = unsafe { slice::from_raw_parts(cells_ptr, cols) };
+    vt_core::find_prompt_end_col(cells, cursor_col)
+}
+
+/// Zero-copy terminal row renderer packer (background RLE runs + visible glyphs + procedural box drawing).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_pack_row_render(
+    cells_ptr: *const vt_core::VtCell,
+    cols: usize,
+    sel_start_col: i32,
+    sel_end_col: i32,
+    is_cursor_row: bool,
+    cursor_col: i32,
+    pre_delete_count: i32,
+    out_bg_runs: *mut i32,
+    max_bg_runs: i32,
+    out_glyphs: *mut i32,
+    max_glyphs: i32,
+) -> i32 {
+    if cells_ptr.is_null()
+        || out_bg_runs.is_null()
+        || out_glyphs.is_null()
+        || cols == 0
+        || max_bg_runs <= 0
+        || max_glyphs <= 0
+    {
+        return 0;
+    }
+    let cells = unsafe { slice::from_raw_parts(cells_ptr, cols) };
+    let bg_slice = unsafe { slice::from_raw_parts_mut(out_bg_runs, (max_bg_runs as usize) * 3) };
+    let gl_slice = unsafe { slice::from_raw_parts_mut(out_glyphs, (max_glyphs as usize) * 4) };
+    vt_core::pack_row_render(
+        cells,
+        sel_start_col,
+        sel_end_col,
+        is_cursor_row,
+        cursor_col,
+        pre_delete_count,
+        bg_slice,
+        max_bg_runs,
+        gl_slice,
+        max_glyphs,
+    )
+}
+
+/// Checks whether `target_path` invokes proot/chroot or a guest rootfs binary.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_is_proot_or_chroot_exec(target_path_ptr: *const c_char) -> bool {
+    let target = unsafe { c_str_or_empty(target_path_ptr) };
+    redirect::is_proot_or_chroot_exec(target)
+}
+
+/// Checks whether the current process is `dpkg` / `dpkg-*` via `/proc/self/comm`.
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_is_dpkg_process() -> bool {
+    redirect::is_dpkg_process()
+}
+
+/// Sanitizes an array of `envp` C-strings for `execve`, returning a newline-free
+/// `\x1F`-delimited C-string of sanitized `KEY=VALUE` entries (freed via `mtermux_rs_free_string`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_sanitize_env(
+    envp: *const *const c_char,
+    target_path_ptr: *const c_char,
+) -> *mut c_char {
+    let mut entries = Vec::<&str>::new();
+    if !envp.is_null() {
+        let mut i = 0usize;
+        loop {
+            let p = unsafe { *envp.add(i) };
+            if p.is_null() {
+                break;
+            }
+            if let Ok(s) = unsafe { CStr::from_ptr(p) }.to_str() {
+                entries.push(s);
+            }
+            i += 1;
+            if i > 4096 {
+                break;
+            }
+        }
+    }
+    let target_opt = if target_path_ptr.is_null() {
+        None
+    } else {
+        let t = unsafe { c_str_or_empty(target_path_ptr) };
+        if t.is_empty() { None } else { Some(t) }
+    };
+    let sanitized = redirect::sanitize_env_entries(&entries, target_opt);
+    // Join with ASCII Unit Separator (0x1F) so values with newlines stay intact.
+    let joined = sanitized.join("\x1f");
+    into_c_string_ptr(joined)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1288,5 +1433,41 @@ Description: Fast grep alternative
         assert!(!base.join("evil.sh").exists());
         assert!(prefix.join("bin/hi").symlink_metadata().unwrap().file_type().is_symlink());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn i18n_redirect_and_pack_row_render() {
+        assert_eq!(i18n::translate_ui("uk", "Настройки", "Settings"), "Налаштування");
+        assert_eq!(i18n::translate_ui("uk", "Сессия 3", "Session 3"), "Сесія 3");
+        assert_eq!(i18n::translate_ui("de", "Файлы", "Files"), "Dateien");
+        assert_eq!(i18n::translate_ui("zh", "Сессия 2", "Session 2"), "会话 2");
+        assert_eq!(i18n::translate_ui("ru", "Привет", "Hello"), "Привет");
+
+        assert!(redirect::is_proot_or_chroot_exec("/data/data/com.mtermux/file/usr/bin/proot"));
+        assert!(!redirect::is_proot_or_chroot_exec("/data/data/com.mtermux/file/usr/bin/bash"));
+        let env_in = ["PREFIX=/data/data/com.termux/files/usr", "FOO=bar"];
+        let env_out = redirect::sanitize_env_entries(&env_in, None);
+        assert!(env_out.iter().any(|s| s == "PREFIX=/data/data/com.mtermux/file/usr"));
+        assert!(env_out.iter().any(|s| s.starts_with("LD_PRELOAD=")));
+        let env_proot = redirect::sanitize_env_entries(&env_in, Some("/usr/bin/proot"));
+        assert!(!env_proot.iter().any(|s| s.starts_with("LD_PRELOAD=")));
+        assert!(env_proot.iter().any(|s| s.starts_with("PROOT_TMP_DIR=")));
+
+        let cells = [
+            vt_core::VtCell { codepoint: '$' as u32, fg: 0xFFD0D6E0, bg: vt_core::DEFAULT_BG, flags: 0, reserved: 0 },
+            vt_core::VtCell { codepoint: ' ' as u32, fg: 0xFFD0D6E0, bg: vt_core::DEFAULT_BG, flags: 0, reserved: 0 },
+            vt_core::VtCell { codepoint: 'l' as u32, fg: 0xFFD0D6E0, bg: 0xFF112233, flags: 0, reserved: 0 },
+            vt_core::VtCell { codepoint: 's' as u32, fg: 0xFFD0D6E0, bg: 0xFF112233, flags: 0, reserved: 0 },
+        ];
+        assert_eq!(vt_core::find_prompt_end_col(&cells, 4), 2);
+        let mut bg = [0i32; 30];
+        let mut gl = [0i32; 40];
+        let packed = vt_core::pack_row_render(&cells, -1, -1, true, 4, 0, &mut bg, 10, &mut gl, 10);
+        let bg_cnt = (packed >> 16) & 0xFFFF;
+        let gl_cnt = packed & 0xFFFF;
+        assert_eq!(bg_cnt, 1);
+        assert_eq!(gl_cnt, 3); // '$', 'l', 's'
+        assert_eq!(bg[0], 2);
+        assert_eq!(bg[1], 4);
     }
 }

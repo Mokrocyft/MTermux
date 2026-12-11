@@ -249,3 +249,183 @@ pub fn compute_selection_geometry(
     out_geom[12] = rect_right.clamp(min_r, min_r.max(vw));
     out_geom[13] = rect_bot.clamp(min_b, min_b.max(vh));
 }
+
+pub const FLAG_WIDE_LEAD: u16 = 1 << 8;
+pub const FLAG_WIDE_TRAIL: u16 = 1 << 9;
+
+pub const DEFAULT_BG: u32 = 0xFF00_0000;
+pub const SELECTION_BG: u32 = 0xFF52_525A;
+pub const SELECTION_FG: u32 = 0xFFFF_FFFF;
+pub const PREDELETE_BG: u32 = 0xFF5C_1D24;
+pub const PREDELETE_FG: u32 = 0xFFFF_DAD6;
+
+/// ABI-identical 16-byte mirror of C++ `struct alignas(16) Cell`.
+#[repr(C, align(16))]
+#[derive(Clone, Copy)]
+pub struct VtCell {
+    pub codepoint: u32,
+    pub fg: u32,
+    pub bg: u32,
+    pub flags: u16,
+    pub reserved: u16,
+}
+
+#[inline]
+fn resolve_fg_color(fg: u32, bg: u32, flags: u16) -> u32 {
+    let mut c = if (flags & FLAG_INVERSE) != 0 { bg } else { fg };
+    if (flags & FLAG_DIM) != 0 {
+        let a = (c >> 24) & 0xFF;
+        let r = (((c >> 16) & 0xFF) * 165) / 255;
+        let g = (((c >> 8) & 0xFF) * 165) / 255;
+        let b = ((c & 0xFF) * 165) / 255;
+        c = (a << 24) | (r << 16) | (g << 8) | b;
+    }
+    c
+}
+
+#[inline]
+fn resolve_bg_color(fg: u32, bg: u32, flags: u16) -> u32 {
+    if (flags & FLAG_INVERSE) != 0 { fg } else { bg }
+}
+
+/// Locates the end column of a shell prompt (`$ `, `# `, `% `, `> `, `❯ `) before `cursor_col`.
+pub fn find_prompt_end_col(cells: &[VtCell], cursor_col: i32) -> i32 {
+    let limit = (cursor_col as usize).min(cells.len());
+    if limit < 2 {
+        return 0;
+    }
+    let mut c = limit - 1;
+    while c >= 1 {
+        let prev = cells[c - 1].codepoint;
+        let cur = cells[c].codepoint;
+        if cur == ' ' as u32
+            && (prev == '$' as u32
+                || prev == '#' as u32
+                || prev == '%' as u32
+                || prev == '>' as u32
+                || prev == 0x276F)
+        {
+            return (c + 1) as i32;
+        }
+        c -= 1;
+    }
+    0
+}
+
+/// Zero-copy terminal row packer for Android Canvas rendering.
+/// Packs background RLE runs into `out_bg_runs` (`[start, end, argb] * bg_count`)
+/// and visible glyphs + procedural box-drawing primitives into `out_glyphs`
+/// (`[cp_or_tag, col, fg, flags] * gl_count`).
+/// Returns `(bg_count << 16) | (gl_count & 0xFFFF)`.
+#[allow(clippy::too_many_arguments)]
+pub fn pack_row_render(
+    cells: &[VtCell],
+    sel_start_col: i32,
+    sel_end_col: i32,
+    is_cursor_row: bool,
+    cursor_col: i32,
+    pre_delete_count: i32,
+    out_bg_runs: &mut [i32],
+    max_bg_runs: i32,
+    out_glyphs: &mut [i32],
+    max_glyphs: i32,
+) -> i32 {
+    let cols = cells.len();
+    if cols == 0 || max_bg_runs <= 0 || max_glyphs <= 0 {
+        return 0;
+    }
+
+    let prompt_end_col = if is_cursor_row {
+        find_prompt_end_col(cells, cursor_col)
+    } else {
+        0
+    };
+    let (pre_del_start, pre_del_end) = if is_cursor_row && pre_delete_count > 0 {
+        let s = (cursor_col - pre_delete_count).clamp(prompt_end_col, cursor_col);
+        (s, cursor_col)
+    } else {
+        (-1, -1)
+    };
+
+    let is_selected = |c: i32| -> bool { sel_start_col >= 0 && c >= sel_start_col && c <= sel_end_col };
+
+    let cell_bg_at = |c: usize| -> u32 {
+        let ci = c as i32;
+        if is_selected(ci) {
+            return SELECTION_BG;
+        }
+        if ci >= pre_del_start && ci < pre_del_end {
+            return PREDELETE_BG;
+        }
+        let cell = cells[c];
+        resolve_bg_color(cell.fg, cell.bg, cell.flags)
+    };
+
+    let mut bg_count = 0usize;
+    let max_bg = (max_bg_runs as usize).min(out_bg_runs.len() / 3);
+    let mut run_start = 0usize;
+    while run_start < cols && bg_count < max_bg {
+        let bg = cell_bg_at(run_start);
+        let mut run_end = run_start + 1;
+        while run_end < cols && cell_bg_at(run_end) == bg {
+            run_end += 1;
+        }
+        if bg != DEFAULT_BG {
+            let base = bg_count * 3;
+            out_bg_runs[base] = run_start as i32;
+            out_bg_runs[base + 1] = run_end as i32;
+            out_bg_runs[base + 2] = bg as i32;
+            bg_count += 1;
+        }
+        run_start = run_end;
+    }
+
+    let mut gl_count = 0i32;
+    let max_gl = max_glyphs.min((out_glyphs.len() / 4) as i32);
+    for (c, &cell) in cells.iter().enumerate() {
+        if gl_count >= max_gl {
+            break;
+        }
+        if cell.codepoint <= b' ' as u32 || (cell.flags & (FLAG_INVISIBLE | FLAG_WIDE_TRAIL)) != 0 {
+            continue;
+        }
+        let ci = c as i32;
+        let fg = if is_selected(ci) {
+            SELECTION_FG
+        } else if ci >= pre_del_start && ci < pre_del_end {
+            PREDELETE_FG
+        } else {
+            resolve_fg_color(cell.fg, cell.bg, cell.flags)
+        };
+
+        let mut emitted_box = false;
+        if (0x2500..=0x259F).contains(&cell.codepoint) {
+            let mut rects = [0u32; 4];
+            let n = crate::vt_graphics::emit_box_or_block(cell.codepoint, &mut rects);
+            if n > 0 {
+                emitted_box = true;
+                for &r in &rects[..n] {
+                    if gl_count >= max_gl {
+                        break;
+                    }
+                    let base = (gl_count as usize) * 4;
+                    out_glyphs[base] = -1;
+                    out_glyphs[base + 1] = ci;
+                    out_glyphs[base + 2] = fg as i32;
+                    out_glyphs[base + 3] = r as i32;
+                    gl_count += 1;
+                }
+            }
+        }
+        if !emitted_box && gl_count < max_gl {
+            let base = (gl_count as usize) * 4;
+            out_glyphs[base] = cell.codepoint as i32;
+            out_glyphs[base + 1] = ci;
+            out_glyphs[base + 2] = fg as i32;
+            out_glyphs[base + 3] = cell.flags as i32;
+            gl_count += 1;
+        }
+    }
+
+    ((bg_count as i32) << 16) | (gl_count & 0xFFFF)
+}

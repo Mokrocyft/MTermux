@@ -124,3 +124,100 @@ pub fn replace_all_16(data: &mut [u8], old_tok: &[u8; 16], new_tok: &[u8; 16]) -
     }
     changed
 }
+
+const REDIRECT_SO_PATH: &str = "/data/data/com.mtermux/file/usr/lib/libmtermux-redirect.so";
+const USR_LIB_PATH: &str = "/data/data/com.mtermux/file/usr/lib";
+const USR_BIN_PATH: &str = "/data/data/com.mtermux/file/usr/bin";
+const USR_TMP_PATH: &str = "/data/data/com.mtermux/file/usr/tmp";
+
+/// Returns `true` when `target_path` invokes proot/chroot or a guest rootfs binary
+/// where Android Bionic `LD_PRELOAD` must be stripped to prevent cross-libc crashes.
+pub fn is_proot_or_chroot_exec(target_path: &str) -> bool {
+    if target_path.contains("/installed-rootfs/") || target_path.contains("/chroot/") {
+        return true;
+    }
+    target_path.ends_with("/proot") || target_path.ends_with("/chroot")
+}
+
+/// Checks whether the current process is `dpkg` / `dpkg-deb` / `dpkg-query` via `/proc/self/comm`.
+pub fn is_dpkg_process() -> bool {
+    if let Ok(comm) = std::fs::read_to_string("/proc/self/comm") {
+        let trimmed = comm.trim();
+        return trimmed == "dpkg" || trimmed.starts_with("dpkg-");
+    }
+    false
+}
+
+/// Sanitizes process environment entries for `execve` inside the MTermux container:
+/// rewrites legacy `com.termux/files` & `com.termux/cache` tokens, ensures `PREFIX`, `TMPDIR`,
+/// `PATH`, `LD_LIBRARY_PATH`, and manages `LD_PRELOAD` (stripping it for proot/chroot).
+pub fn sanitize_env_entries(entries: &[&str], target_path: Option<&str>) -> Vec<String> {
+    let mut out = Vec::with_capacity(entries.len() + 5);
+    let mut has_preload = false;
+    let mut has_lib_path = false;
+    let mut has_prefix = false;
+    let mut has_tmpdir = false;
+    let mut has_path = false;
+
+    for &raw in entries {
+        let mut entry = raw
+            .replace("com.termux/files", "com.mtermux/file")
+            .replace("com.termux/cache", "com.mtermux/cach");
+
+        if let Some(val) = entry.strip_prefix("LD_PRELOAD=") {
+            has_preload = true;
+            if !val.contains("libmtermux-redirect.so") && !val.contains("libtermux-exec") {
+                if val.is_empty() {
+                    entry = format!("LD_PRELOAD={REDIRECT_SO_PATH}");
+                } else {
+                    entry = format!("LD_PRELOAD={REDIRECT_SO_PATH}:{val}");
+                }
+            } else {
+                entry = format!("LD_PRELOAD={REDIRECT_SO_PATH}");
+            }
+        } else if let Some(rest) = entry.strip_prefix("LD_LIBRARY_PATH=") {
+            has_lib_path = true;
+            if !rest.contains(USR_LIB_PATH) {
+                if rest.is_empty() {
+                    entry = format!("LD_LIBRARY_PATH={USR_LIB_PATH}");
+                } else {
+                    entry = format!("LD_LIBRARY_PATH={USR_LIB_PATH}:{rest}");
+                }
+            }
+        } else if entry.starts_with("PREFIX=") {
+            has_prefix = true;
+            entry = "PREFIX=/data/data/com.mtermux/file/usr".to_string();
+        } else if entry.starts_with("TMPDIR=") {
+            has_tmpdir = true;
+        } else if let Some(rest) = entry.strip_prefix("PATH=") {
+            has_path = true;
+            if !rest.contains(USR_BIN_PATH) {
+                entry = format!("PATH={USR_BIN_PATH}:{USR_BIN_PATH}/applets:{rest}");
+            }
+        }
+        out.push(entry);
+    }
+
+    let skip_bionic_preload = target_path.is_some_and(is_proot_or_chroot_exec);
+    if skip_bionic_preload {
+        out.retain(|s| !(s.starts_with("LD_PRELOAD=") && s.contains("libmtermux-redirect.so")));
+        out.push(format!("PROOT_TMP_DIR={USR_TMP_PATH}"));
+    } else if !has_preload {
+        out.push(format!("LD_PRELOAD={REDIRECT_SO_PATH}"));
+    }
+    if !has_lib_path {
+        out.push(format!("LD_LIBRARY_PATH={USR_LIB_PATH}"));
+    }
+    if !has_prefix {
+        out.push("PREFIX=/data/data/com.mtermux/file/usr".to_string());
+    }
+    if !has_tmpdir {
+        out.push(format!("TMPDIR={USR_TMP_PATH}"));
+    }
+    if !has_path {
+        out.push(format!(
+            "PATH={USR_BIN_PATH}:{USR_BIN_PATH}/applets:/system/bin:/system/xbin"
+        ));
+    }
+    out
+}

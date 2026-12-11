@@ -42,8 +42,6 @@ constexpr const char OLD_CACHE_16[] = "com.termux/cache";
 constexpr const char NEW_CACHE_16[] = "com.mtermux/cach";
 constexpr size_t TOKEN_16_LEN = 16;
 
-constexpr const char REDIRECT_SO_PATH[] = "/data/data/com.mtermux/file/usr/lib/libmtermux-redirect.so";
-constexpr const char USR_LIB_PATH[]     = "/data/data/com.mtermux/file/usr/lib";
 constexpr const char USR_BIN_PATH[]     = "/data/data/com.mtermux/file/usr/bin";
 constexpr const char USR_TMP_PATH[]     = "/data/data/com.mtermux/file/usr/tmp";
 constexpr const char USR_SH_PATH[]      = "/data/data/com.mtermux/file/usr/bin/sh";
@@ -227,98 +225,31 @@ static void patchInstalledFileIfNeeded(const char* path) noexcept {
 }
 
 static bool isProotOrChrootExec(const char* targetPath) noexcept {
-    if (!targetPath) return false;
-    if (strstr(targetPath, "/installed-rootfs/") || strstr(targetPath, "/chroot/")) return true;
-    size_t len = strlen(targetPath);
-    if (len >= 6 && strcmp(targetPath + len - 6, "/proot") == 0) return true;
-    if (len >= 7 && strcmp(targetPath + len - 7, "/chroot") == 0) return true;
-    return false;
+    return targetPath && mtermux_rs_is_proot_or_chroot_exec(targetPath);
 }
 
+// Delegated to pure Rust (`rust/mtermux-core-rs/src/redirect.rs`)
 static std::vector<std::string> buildSanitizedEnvStrings(char* const envp[], const char* targetPath = nullptr) {
     std::vector<std::string> out;
     char* const* src = envp ? envp : environ;
-    bool hasPreload = false;
-    bool hasLibPath = false;
-    bool hasPrefix  = false;
-    bool hasTmpdir  = false;
-    bool hasPath    = false;
-
-    if (src) {
-        for (size_t i = 0; src[i] != nullptr; ++i) {
-            std::string entry(src[i]);
-            size_t pos = 0;
-            while ((pos = entry.find(OLD_FILES_16, pos)) != std::string::npos) {
-                entry.replace(pos, TOKEN_16_LEN, NEW_FILES_16);
-                pos += TOKEN_16_LEN;
-            }
-            pos = 0;
-            while ((pos = entry.find(OLD_CACHE_16, pos)) != std::string::npos) {
-                entry.replace(pos, TOKEN_16_LEN, NEW_CACHE_16);
-                pos += TOKEN_16_LEN;
-            }
-
-            if (entry.rfind("LD_PRELOAD=", 0) == 0) {
-                hasPreload = true;
-                std::string val = entry.substr(11);
-                if (val.find("libmtermux-redirect.so") == std::string::npos &&
-                    val.find("libtermux-exec") == std::string::npos) {
-                    if (val.empty()) {
-                        entry = std::string("LD_PRELOAD=") + REDIRECT_SO_PATH;
-                    } else {
-                        entry = std::string("LD_PRELOAD=") + REDIRECT_SO_PATH + ":" + val;
-                    }
-                } else {
-                    entry = std::string("LD_PRELOAD=") + REDIRECT_SO_PATH;
-                }
-            } else if (entry.rfind("LD_LIBRARY_PATH=", 0) == 0) {
-                hasLibPath = true;
-                if (entry.find(USR_LIB_PATH) == std::string::npos) {
-                    std::string rest = entry.substr(16);
-                    entry = std::string("LD_LIBRARY_PATH=") + USR_LIB_PATH + (rest.empty() ? "" : (":" + rest));
-                }
-            } else if (entry.rfind("PREFIX=", 0) == 0) {
-                hasPrefix = true;
-                entry = "PREFIX=/data/data/com.mtermux/file/usr";
-            } else if (entry.rfind("TMPDIR=", 0) == 0) {
-                hasTmpdir = true;
-            } else if (entry.rfind("PATH=", 0) == 0) {
-                hasPath = true;
-                if (entry.find(USR_BIN_PATH) == std::string::npos) {
-                    entry = std::string("PATH=") + USR_BIN_PATH + ":" + USR_BIN_PATH + "/applets:" + entry.substr(5);
-                }
-            }
-            out.push_back(std::move(entry));
+    char* packed = mtermux_rs_sanitize_env(
+        const_cast<const char* const*>(src),
+        targetPath ? targetPath : ""
+    );
+    if (!packed) return out;
+    const char* cur = packed;
+    while (*cur) {
+        const char* sep = strchr(cur, '\x1f');
+        if (!sep) {
+            out.emplace_back(cur);
+            break;
         }
+        out.emplace_back(cur, static_cast<size_t>(sep - cur));
+        cur = sep + 1;
     }
-
-    bool skipBionicPreload = isProotOrChrootExec(targetPath);
-    if (skipBionicPreload) {
-        out.erase(
-            std::remove_if(out.begin(), out.end(), [](const std::string& s) {
-                return s.rfind("LD_PRELOAD=", 0) == 0 && s.find("libmtermux-redirect.so") != std::string::npos;
-            }),
-            out.end()
-        );
-        out.emplace_back(std::string("PROOT_TMP_DIR=") + USR_TMP_PATH);
-    } else if (!hasPreload) {
-        out.emplace_back(std::string("LD_PRELOAD=") + REDIRECT_SO_PATH);
-    }
-    if (!hasLibPath) {
-        out.emplace_back(std::string("LD_LIBRARY_PATH=") + USR_LIB_PATH);
-    }
-    if (!hasPrefix) {
-        out.emplace_back("PREFIX=/data/data/com.mtermux/file/usr");
-    }
-    if (!hasTmpdir) {
-        out.emplace_back(std::string("TMPDIR=") + USR_TMP_PATH);
-    }
-    if (!hasPath) {
-        out.emplace_back(std::string("PATH=") + USR_BIN_PATH + ":" + USR_BIN_PATH + "/applets:/system/bin:/system/xbin");
-    }
+    mtermux_rs_free_string(packed);
     return out;
 }
-
 
 static void ensureDirectExecWrappedInRedirect() noexcept {
     char libDir[512] = {0};

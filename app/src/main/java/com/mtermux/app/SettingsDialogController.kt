@@ -104,7 +104,6 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 import com.mtermux.app.TermuxActivity.ColorPreviewCanvasView
-import com.mtermux.app.TermuxActivity.MaterialIconView
 import com.mtermux.app.TermuxActivity.Companion.nativeDiscoverCustomFonts
 import com.mtermux.app.TermuxActivity.Companion.nativeGenerateColorSpec2026Palette
 import com.mtermux.app.TermuxActivity.Companion.nativeSetDefaultCursorShape

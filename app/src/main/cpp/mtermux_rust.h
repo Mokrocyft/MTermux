@@ -244,6 +244,30 @@ void mtermux_rs_compute_selection_geometry(
     float* out_geom_14
 );
 
+
+// Pure Rust Persistent Root Daemon, Static i18n, Zero-Copy Row Packer & Redirect Env Sanitizer
+char* mtermux_rs_shell_escape_single(const char* s_ptr);
+char* mtermux_rs_exec_root_shell(const char* shell_cmd_ptr, int32_t timeout_ms);
+void mtermux_rs_close_root_daemon(void);
+char* mtermux_rs_translate_ui(const char* lang_ptr, const char* ru_ptr, const char* en_ptr);
+int32_t mtermux_rs_find_prompt_end_col(const void* cells_ptr, size_t cols, int32_t cursor_col);
+int32_t mtermux_rs_pack_row_render(
+    const void* cells_ptr,
+    size_t cols,
+    int32_t sel_start_col,
+    int32_t sel_end_col,
+    bool is_cursor_row,
+    int32_t cursor_col,
+    int32_t pre_delete_count,
+    int32_t* out_bg_runs,
+    int32_t max_bg_runs,
+    int32_t* out_glyphs,
+    int32_t max_glyphs
+);
+bool mtermux_rs_is_proot_or_chroot_exec(const char* target_path_ptr);
+bool mtermux_rs_is_dpkg_process(void);
+char* mtermux_rs_sanitize_env(const char* const* envp, const char* target_path_ptr);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif
