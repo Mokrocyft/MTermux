@@ -103,7 +103,10 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-import com.mtermux.app.TermuxActivity.Companion.*
+import com.mtermux.app.TermuxActivity.Companion.nativeDiscoverCustomFonts
+import com.mtermux.app.TermuxActivity.Companion.nativeGenerateColorSpec2026Palette
+import com.mtermux.app.TermuxActivity.Companion.nativeSetDefaultCursorShape
+import com.mtermux.app.TermuxActivity.Companion.nativeSetMaxScrollback
 
 internal fun TermuxActivity.showCategorizedSettingsDialog() {
     val dlg = Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar)

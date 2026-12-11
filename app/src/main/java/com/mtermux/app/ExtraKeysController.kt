@@ -103,7 +103,9 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-import com.mtermux.app.TermuxActivity.Companion.*
+import com.mtermux.app.TermuxActivity.Companion.nativeDispatchCustomKey
+import com.mtermux.app.TermuxActivity.Companion.nativeGetModifierMask
+import com.mtermux.app.TermuxActivity.Companion.nativeSendText
 
 internal fun TermuxActivity.parseKeyToken(rawToken: String): Pair<String, String> {
     val trimmed = rawToken.trim()

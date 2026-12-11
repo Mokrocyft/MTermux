@@ -103,7 +103,20 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-import com.mtermux.app.TermuxActivity.Companion.*
+import com.mtermux.app.TermuxActivity.Companion.nativeBuildSshCommand
+import com.mtermux.app.TermuxActivity.Companion.nativeCalculateDirWeight
+import com.mtermux.app.TermuxActivity.Companion.nativeComputeLiquidPillStep
+import com.mtermux.app.TermuxActivity.Companion.nativeConvertChmodInfo
+import com.mtermux.app.TermuxActivity.Companion.nativeExecLocalRootCmd
+import com.mtermux.app.TermuxActivity.Companion.nativeExecRemoteSftp
+import com.mtermux.app.TermuxActivity.Companion.nativeGetInstalledPackages
+import com.mtermux.app.TermuxActivity.Companion.nativeListLocalDir
+import com.mtermux.app.TermuxActivity.Companion.nativeListRemoteSftpDir
+import com.mtermux.app.TermuxActivity.Companion.nativeParseSshCommand
+import com.mtermux.app.TermuxActivity.Companion.nativePingHostMs
+import com.mtermux.app.TermuxActivity.Companion.nativeSendText
+import com.mtermux.app.TermuxActivity.Companion.nativeStageKeyOrParseFileZillaXml
+import com.mtermux.app.TermuxActivity.Companion.nativeTokenizeCodeSyntax
 
 internal fun TermuxActivity.encryptSshSecret(plain: String): String = SshCryptoStore.encryptSecret(plain)
 internal fun TermuxActivity.decryptSshSecret(stored: String): String = SshCryptoStore.decryptSecret(stored)

@@ -103,7 +103,14 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-import com.mtermux.app.TermuxActivity.Companion.*
+import com.mtermux.app.TermuxActivity.Companion.nativeCloseSession
+import com.mtermux.app.TermuxActivity.Companion.nativeGetActiveIndex
+import com.mtermux.app.TermuxActivity.Companion.nativeGetSessionCount
+import com.mtermux.app.TermuxActivity.Companion.nativeInitAndPollBootstrap
+import com.mtermux.app.TermuxActivity.Companion.nativeIsSessionRoot
+import com.mtermux.app.TermuxActivity.Companion.nativeNewSession
+import com.mtermux.app.TermuxActivity.Companion.nativeSendText
+import com.mtermux.app.TermuxActivity.Companion.nativeSwitchSession
 
 internal fun TermuxActivity.syncModifierButtons(mask: Int) {
     val ctrl = ctrlLocked || (mask and 1) != 0
