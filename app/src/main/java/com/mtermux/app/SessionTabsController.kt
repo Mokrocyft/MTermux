@@ -103,6 +103,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+import com.mtermux.app.TermuxActivity.MaterialIconView
 import com.mtermux.app.TermuxActivity.Companion.nativeCloseSession
 import com.mtermux.app.TermuxActivity.Companion.nativeGetActiveIndex
 import com.mtermux.app.TermuxActivity.Companion.nativeGetSessionCount
