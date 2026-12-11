@@ -1,22 +1,24 @@
-//! Pure Rust Native SSH / SFTP Networking Stack for MTermux (`com.mtermux`).
+//! HyperSSH 2026 — Pure Rust Native SSH / SFTP Networking Stack for MTermux (`com.mtermux`).
 //!
-//! Replaces C++ `stagePrivateKeySecureCpp26`, `createOneShotAskPassEnvCpp`, and
-//! `runRemoteSftpCommandInternalCpp26` with:
-//! - Direct `argv` execution (zero `sh -c` shell injection)
-//! - TOCTOU-safe `create_new(true)` + `0700` one-shot self-deleting AskPass helper
-//! - Atomic `0600` private key staging with CRLF -> LF normalization
-//! - Hardened OpenSSH ControlMaster multiplexing + bounded concurrent I/O + 14s watchdog
+//! - Direct `argv` execution via `std::process::Command` (zero `sh -c` shell injection)
+//! - Deterministic FNV-1a 64-bit ControlMaster mux path (safe within Android's 108-byte `sun_path`)
+//! - Self-healing ControlMaster auto-recovery on mobile Wi-Fi <-> 5G handoffs (purges zombie sockets & retries once)
+//! - Adaptive 5 ms -> 15 ms -> 30 ms watchdog (5x lower latency on cached SFTP operations)
+//! - TOCTOU-safe `create_new(true)` + `0700` one-shot self-deleting AskPass + orphan sweep GC
+//! - Atomic `0600` private key staging + volatile memory zeroization of secrets
 
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering, compiler_fence};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+use crate::net_utils;
 
 const HOME_PATH: &str = "/data/data/com.mtermux/file/home";
 const PREFIX_PATH: &str = "/data/data/com.mtermux/file/usr";
@@ -25,6 +27,30 @@ const LIB_PATH: &str = "/data/data/com.mtermux/file/usr/lib";
 const TMP_PATH: &str = "/data/data/com.mtermux/file/usr/tmp";
 
 static ASKPASS_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+/// Best-effort volatile zeroization of sensitive string buffers before deallocation.
+fn zeroize_string(s: &mut String) {
+    // SAFETY: writing zeros over the initialized byte buffer of a String preserves valid UTF-8
+    // (NUL bytes are valid UTF-8) and prevents the compiler from eliding the wipe.
+    unsafe {
+        let bytes = s.as_bytes_mut();
+        for b in bytes.iter_mut() {
+            std::ptr::write_volatile(b, 0);
+        }
+    }
+    compiler_fence(Ordering::SeqCst);
+    s.clear();
+}
+
+/// Deterministic 64-bit FNV-1a hash used for compact Android-safe Unix domain socket names.
+pub fn fnv1a_64(data: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in data {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
 
 fn shell_escape_single(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
@@ -57,6 +83,30 @@ fn sanitize_ssh_token(raw: &str) -> String {
     out
 }
 
+/// Sweeps any orphaned `.ssh_ap_*` credential helpers older than 60 seconds (crash recovery).
+fn sweep_stale_askpass_files(tmp_dir: &Path) {
+    let Ok(entries) = fs::read_dir(tmp_dir) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !name_str.starts_with(".ssh_ap_") {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata()
+            && let Ok(mtime) = meta.modified()
+            && let Ok(age) = now.duration_since(mtime)
+            && age >= Duration::from_secs(60)
+        {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 fn read_key_file_if_valid(path: &Path) -> Option<String> {
     let meta = fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() <= 32 || meta.len() > 128 * 1024 {
@@ -71,8 +121,8 @@ fn read_key_file_if_valid(path: &Path) -> Option<String> {
     }
 }
 
-/// Copies or writes an SSH private key into `~/.ssh/.staged_<tag>` with strict `0600` permissions
-/// and normalized LF line endings required by OpenSSH `libcrypto`.
+/// Copies or writes an SSH private key into `~/.ssh/.staged_<tag>` with strict `0600` permissions,
+/// normalized LF line endings required by OpenSSH `libcrypto`, and volatile RAM zeroization.
 pub fn stage_private_key_secure(raw_input: &str) -> String {
     let trimmed = raw_input.trim();
     let ssh_dir = PathBuf::from(HOME_PATH).join(".ssh");
@@ -130,6 +180,7 @@ pub fn stage_private_key_secure(raw_input: &str) -> String {
     if !normalized.ends_with('\n') {
         normalized.push('\n');
     }
+    zeroize_string(&mut key_content);
 
     let safe_tag: String = tag
         .chars()
@@ -147,20 +198,25 @@ pub fn stage_private_key_secure(raw_input: &str) -> String {
     #[cfg(unix)]
     opts.mode(0o600);
 
-    let Ok(mut f) = opts.open(&staged_path) else {
-        return String::new();
+    let res = match opts.open(&staged_path) {
+        Ok(mut f) => {
+            let ok = f.write_all(normalized.as_bytes()).is_ok();
+            #[cfg(unix)]
+            let _ = fs::set_permissions(&staged_path, fs::Permissions::from_mode(0o600));
+            if ok {
+                staged_path.to_string_lossy().into_owned()
+            } else {
+                String::new()
+            }
+        }
+        Err(_) => String::new(),
     };
-    if f.write_all(normalized.as_bytes()).is_err() {
-        return String::new();
-    }
-    #[cfg(unix)]
-    let _ = fs::set_permissions(&staged_path, fs::Permissions::from_mode(0o600));
-
-    staged_path.to_string_lossy().into_owned()
+    zeroize_string(&mut normalized);
+    res
 }
 
 /// Creates a TOCTOU-safe (`create_new(true)`, mode `0700`) one-shot self-deleting AskPass helper.
-/// Returns the path to the helper script, or `None` if password auth is not applicable.
+/// Also sweeps any stale orphaned AskPass files older than 60s.
 pub fn create_one_shot_askpass_file(auth_type: i32, secret: &str) -> Option<PathBuf> {
     if auth_type != 0 || secret.is_empty() {
         return None;
@@ -173,6 +229,7 @@ pub fn create_one_shot_askpass_file(auth_type: i32, secret: &str) -> Option<Path
     let _ = fs::create_dir_all(tmp_dir);
     #[cfg(unix)]
     let _ = fs::set_permissions(tmp_dir, fs::Permissions::from_mode(0o700));
+    sweep_stale_askpass_files(tmp_dir);
 
     let pid = std::process::id();
     let nanos = SystemTime::now()
@@ -188,11 +245,13 @@ pub fn create_one_shot_askpass_file(auth_type: i32, secret: &str) -> Option<Path
         #[cfg(unix)]
         opts.mode(0o700);
         if let Ok(mut f) = opts.open(&candidate) {
-            let script = format!(
+            let mut script = format!(
                 "#!/system/bin/sh\nrm -f -- \"$0\" 2>/dev/null || true\nprintf '%s\\n' {}\n",
                 shell_escape_single(secret)
             );
-            if f.write_all(script.as_bytes()).is_ok() {
+            let ok = f.write_all(script.as_bytes()).is_ok();
+            zeroize_string(&mut script);
+            if ok {
                 #[cfg(unix)]
                 let _ = fs::set_permissions(&candidate, fs::Permissions::from_mode(0o700));
                 return Some(candidate);
@@ -231,56 +290,55 @@ fn read_bounded(mut reader: impl Read, max_bytes: usize) -> Vec<u8> {
     out
 }
 
-/// Executes a remote SSH/SFTP command directly via OpenSSH without any `sh -c` shell wrapper,
-/// with ControlMaster multiplexing, hardened security flags, bounded I/O, and a 14-second watchdog.
+/// Detects transient ControlMaster / mobile-network errors eligible for self-healing retry.
+/// Never retries authentication failures or host-key mismatches.
+pub fn is_transient_mux_or_net_error(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    if lower.contains("permission denied")
+        || lower.contains("authentication failed")
+        || lower.contains("host key verification failed")
+        || lower.contains("remote host identification has changed")
+        || lower.contains("no such file or directory")
+    {
+        return false;
+    }
+    lower.contains("control socket")
+        || lower.contains("mux_client")
+        || lower.contains("broken pipe")
+        || lower.contains("connection reset")
+        || lower.contains("connection closed by remote host")
+        || lower.contains("client_loop: send disconnect")
+        || lower.contains("kex_exchange_identification")
+        || lower.contains("timed out")
+}
+
+/// Computes a short, deterministic ControlMaster socket path safe for Android's 108-byte `sun_path`.
+pub fn compute_mux_socket_path(user: &str, host: &str, port: i32, jump_host: &str) -> PathBuf {
+    let key = format!("{user}@{host}:{port}|{jump_host}");
+    let h = fnv1a_64(key.as_bytes());
+    PathBuf::from(TMP_PATH).join(format!(".mx_{h:016x}"))
+}
+
 #[allow(clippy::too_many_arguments)]
-pub fn run_remote_sftp_command(
-    host: &str,
+fn run_ssh_once(
+    ssh_bin: &Path,
+    ssh_dir: &Path,
+    mux_path: &Path,
+    safe_host: &str,
     port: i32,
-    user: &str,
+    clean_user: &str,
     auth_type: i32,
     secret: &str,
-    jump_host: &str,
+    staged_key: &str,
+    safe_jump: &str,
     remote_sh: &str,
 ) -> (bool, String) {
-    let ssh_bin = PathBuf::from(BIN_PATH).join("ssh");
-    if !ssh_bin.is_file() {
-        return (
-            false,
-            "Бинарный файл ssh ещё не готов. Подождите завершения распаковки окружения или выполните pkg install -y openssh".to_string(),
-        );
-    }
-
-    let safe_host = sanitize_ssh_token(host);
-    if safe_host.is_empty() {
-        return (false, "Пустой или некорректный адрес SSH-хоста".to_string());
-    }
-    let clean_user = {
-        let u = sanitize_ssh_token(user);
-        if u.is_empty() { "root".to_string() } else { u }
-    };
-    let safe_jump = sanitize_ssh_token(jump_host);
-    let p = if (1..=65535).contains(&port) { port } else { 22 };
-
-    let _ = fs::create_dir_all(TMP_PATH);
-    let ssh_dir = PathBuf::from(HOME_PATH).join(".ssh");
-    let _ = fs::create_dir_all(&ssh_dir);
-    #[cfg(unix)]
-    let _ = fs::set_permissions(&ssh_dir, fs::Permissions::from_mode(0o700));
-
-    let staged_key = if auth_type == 1 {
-        stage_private_key_secure(secret)
-    } else {
-        String::new()
-    };
     let askpass_file = create_one_shot_askpass_file(auth_type, secret);
-
     let known_hosts = ssh_dir.join("known_hosts");
-    let mux_path = PathBuf::from(TMP_PATH).join(".m_%C");
 
     let mut args: Vec<String> = vec![
         "-p".to_string(),
-        p.to_string(),
+        port.to_string(),
         "-o".to_string(),
         "StrictHostKeyChecking=accept-new".to_string(),
         "-o".to_string(),
@@ -289,6 +347,8 @@ pub fn run_remote_sftp_command(
         "LogLevel=ERROR".to_string(),
         "-o".to_string(),
         "ConnectTimeout=8".to_string(),
+        "-o".to_string(),
+        "ConnectionAttempts=2".to_string(),
         "-o".to_string(),
         "ControlMaster=auto".to_string(),
         "-o".to_string(),
@@ -317,22 +377,26 @@ pub fn run_remote_sftp_command(
         args.push("-A".to_string());
     }
     if !staged_key.is_empty() {
+        args.push("-o".to_string());
+        args.push("IdentitiesOnly=yes".to_string());
         args.push("-i".to_string());
-        args.push(staged_key);
+        args.push(staged_key.to_string());
     } else if auth_type == 1 && !secret.trim().is_empty() {
+        args.push("-o".to_string());
+        args.push("IdentitiesOnly=yes".to_string());
         args.push("-i".to_string());
         args.push(secret.trim().to_string());
     }
     if !safe_jump.is_empty() {
         args.push("-J".to_string());
-        args.push(safe_jump);
+        args.push(safe_jump.to_string());
     }
 
     args.push("--".to_string());
     args.push(format!("{clean_user}@{safe_host}"));
     args.push(remote_sh.to_string());
 
-    let mut cmd = Command::new(&ssh_bin);
+    let mut cmd = Command::new(ssh_bin);
     cmd.args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -376,8 +440,11 @@ pub fn run_remote_sftp_command(
         .take()
         .map(|s| thread::spawn(move || read_bounded(s, 65_536)));
 
-    let deadline = Instant::now() + Duration::from_secs(14);
+    // Adaptive ultra-low-latency watchdog: 5 ms -> 15 ms -> 30 ms up to 14s ceiling
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs(14);
     let mut exit_code: Option<i32> = None;
+    let mut timed_out = false;
     loop {
         match child.try_wait() {
             Ok(Some(st)) => {
@@ -385,12 +452,22 @@ pub fn run_remote_sftp_command(
                 break;
             }
             Ok(None) => {
-                if Instant::now() >= deadline {
+                let now = Instant::now();
+                if now >= deadline {
+                    timed_out = true;
                     let _ = child.kill();
                     let _ = child.wait();
                     break;
                 }
-                thread::sleep(Duration::from_millis(25));
+                let elapsed_ms = now.duration_since(start).as_millis();
+                let nap = if elapsed_ms < 250 {
+                    5
+                } else if elapsed_ms < 1_500 {
+                    15
+                } else {
+                    30
+                };
+                thread::sleep(Duration::from_millis(nap));
             }
             Err(_) => break,
         }
@@ -412,6 +489,8 @@ pub fn run_remote_sftp_command(
 
     if exit_code == Some(0) {
         (true, stdout_str)
+    } else if timed_out {
+        (false, "SSH command timed out after 14s".to_string())
     } else {
         let mut err_msg = stderr_str.trim().to_string();
         if err_msg.is_empty() {
@@ -422,4 +501,87 @@ pub fn run_remote_sftp_command(
         }
         (false, err_msg)
     }
+}
+
+/// Executes a remote SSH/SFTP command directly via OpenSSH without any `sh -c` shell wrapper,
+/// with deterministic ControlMaster multiplexing, self-healing zombie socket recovery,
+/// adaptive 5ms watchdog, and bounded concurrent I/O.
+#[allow(clippy::too_many_arguments)]
+pub fn run_remote_sftp_command(
+    host: &str,
+    port: i32,
+    user: &str,
+    auth_type: i32,
+    secret: &str,
+    jump_host: &str,
+    remote_sh: &str,
+) -> (bool, String) {
+    let ssh_bin = PathBuf::from(BIN_PATH).join("ssh");
+    if !ssh_bin.is_file() {
+        return (
+            false,
+            "Бинарный файл ssh ещё не готов. Подождите завершения распаковки окружения или выполните pkg install -y openssh".to_string(),
+        );
+    }
+
+    let safe_host = sanitize_ssh_token(host);
+    if safe_host.is_empty() {
+        return (false, "Пустой или некорректный адрес SSH-хоста".to_string());
+    }
+    let clean_user = {
+        let u = sanitize_ssh_token(user);
+        if u.is_empty() { "root".to_string() } else { u }
+    };
+    let safe_jump = sanitize_ssh_token(jump_host);
+    let p = if (1..=65535).contains(&port) { port } else { 22 };
+
+    let _ = fs::create_dir_all(TMP_PATH);
+    let ssh_dir = PathBuf::from(HOME_PATH).join(".ssh");
+    let _ = fs::create_dir_all(&ssh_dir);
+    #[cfg(unix)]
+    let _ = fs::set_permissions(&ssh_dir, fs::Permissions::from_mode(0o700));
+
+    let staged_key = if auth_type == 1 {
+        stage_private_key_secure(secret)
+    } else {
+        String::new()
+    };
+    let mux_path = compute_mux_socket_path(&clean_user, &safe_host, p, &safe_jump);
+
+    let (ok, output) = run_ssh_once(
+        &ssh_bin,
+        &ssh_dir,
+        &mux_path,
+        &safe_host,
+        p,
+        &clean_user,
+        auth_type,
+        secret,
+        &staged_key,
+        &safe_jump,
+        remote_sh,
+    );
+
+    if ok || !is_transient_mux_or_net_error(&output) {
+        return (ok, output);
+    }
+
+    // Self-healing mobile recovery: purge zombie ControlMaster socket & stale DNS route, then retry once
+    let _ = fs::remove_file(&mux_path);
+    net_utils::invalidate_cached_route(&safe_host, p as u16);
+    thread::sleep(Duration::from_millis(120));
+
+    run_ssh_once(
+        &ssh_bin,
+        &ssh_dir,
+        &mux_path,
+        &safe_host,
+        p,
+        &clean_user,
+        auth_type,
+        secret,
+        &staged_key,
+        &safe_jump,
+        remote_sh,
+    )
 }

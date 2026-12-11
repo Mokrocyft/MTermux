@@ -982,4 +982,54 @@ Description: Fast grep alternative
         );
         assert!(!ok && !msg.is_empty());
     }
+
+    #[test]
+    fn hypernet_rfc8305_and_hyperssh_2026() {
+        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+
+        let addrs = vec![
+            SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 22),
+            SocketAddr::new(IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)), 22),
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 22),
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)), 22),
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 22), // duplicate
+        ];
+        let interleaved = net_utils::interleave_rfc8305(addrs);
+        assert_eq!(interleaved.len(), 4);
+        assert!(interleaved[0].is_ipv6());
+        assert!(interleaved[1].is_ipv4());
+        assert!(interleaved[2].is_ipv6());
+        assert!(interleaved[3].is_ipv4());
+
+        // Android 108-byte sun_path safety & determinism
+        let mux1 = ssh_net::compute_mux_socket_path("dev", "very-long-hostname.production.internal.example.com", 2222, "bastion.example.com");
+        let mux2 = ssh_net::compute_mux_socket_path("dev", "very-long-hostname.production.internal.example.com", 2222, "bastion.example.com");
+        assert_eq!(mux1, mux2);
+        assert!(mux1.to_string_lossy().len() < 100);
+
+        // Self-healing error classification
+        assert!(ssh_net::is_transient_mux_or_net_error("Control socket connect(/tmp/.mx_1): Connection refused"));
+        assert!(ssh_net::is_transient_mux_or_net_error("client_loop: send disconnect: Broken pipe"));
+        assert!(!ssh_net::is_transient_mux_or_net_error("Permission denied (publickey)."));
+        assert!(!ssh_net::is_transient_mux_or_net_error("Host key verification failed."));
+
+        // IPv6-native SSH command parser & hardened builder
+        let parsed_v6 = ssh::parse_ssh_command("ssh dev@[2001:db8::1]:2222");
+        let f: Vec<&str> = parsed_v6.split('\t').collect();
+        assert_eq!(f[0], "2001:db8::1");
+        assert_eq!(f[1], "2222");
+        assert_eq!(f[2], "dev");
+
+        let built = ssh::build_ssh_command(
+            "", "2001:db8::1", 2222, "dev", 1, "/home/k",
+            "8080:80", "", "", "", 15, true, false, false, false,
+            "-o RemoteCommand=evil -o KnownHostsCommand=bad", ""
+        );
+        assert!(built.contains("IdentitiesOnly=yes"));
+        assert!(built.contains("ExitOnForwardFailure=yes"));
+        assert!(built.contains("TCPKeepAlive=yes"));
+        assert!(built.contains("IPQoS=lowdelay"));
+        assert!(!built.to_ascii_lowercase().contains("remotecommand"));
+        assert!(!built.to_ascii_lowercase().contains("knownhostscommand"));
+    }
 }

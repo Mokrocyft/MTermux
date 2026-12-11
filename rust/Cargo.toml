@@ -1,14 +1,24 @@
 [workspace]
-resolver = "2"
+resolver = "3"
 members = [
     "mtermux-core-rs",
     "mtermux-bins",
     "mtermux-bootstrap",
 ]
 
+[workspace.package]
+version = "7.6.0-beta1"
+edition = "2024"
+rust-version = "1.90"
+license = "GPL-3.0-or-later"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
 [profile.release]
 opt-level = 3
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"

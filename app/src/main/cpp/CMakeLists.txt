@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.22.1)
+cmake_minimum_required(VERSION 4.0)
 project(mtermux-core LANGUAGES C CXX)
 
 # Automatically use ccache when available to cache C++ object compilation across builds
@@ -27,7 +27,19 @@ set(COMMON_CXX_FLAGS
     -Wno-unused-parameter -Wno-unused-function
     -O3 -fno-math-errno -fomit-frame-pointer -fno-exceptions -fno-rtti
     -fvisibility=hidden -fdata-sections -ffunction-sections
+    -D_FORTIFY_SOURCE=3 -fstack-protector-strong
 )
+
+# 2026 NDK r31 ARM64 hardware CFI (PAC + BTI) & ThinLTO
+check_cxx_compiler_flag("-mbranch-protection=standard" HAS_BRANCH_PROTECTION)
+if(HAS_BRANCH_PROTECTION)
+    list(APPEND COMMON_CXX_FLAGS -mbranch-protection=standard)
+endif()
+
+check_cxx_compiler_flag("-flto=thin" HAS_THIN_LTO)
+if(HAS_THIN_LTO)
+    list(APPEND COMMON_CXX_FLAGS -flto=thin)
+endif()
 
 # Locate pre-built Rust core staticlib (built by Cargo for aarch64-linux-android,
 # containing core algorithms + 16 KB page-aligned bootstrap-aarch64.zip blob)
@@ -87,10 +99,15 @@ target_link_libraries(mtermux-redirect
 set(COMMON_LINK_FLAGS
     -Wl,-z,max-page-size=16384
     -Wl,-z,common-page-size=16384
+    -Wl,-z,relro,-z,now
+    -Wl,-z,noexecstack
     -Wl,--gc-sections
     -Wl,-O3
     -Wl,--strip-all
 )
+if(HAS_THIN_LTO)
+    list(APPEND COMMON_LINK_FLAGS -flto=thin)
+endif()
 
 target_link_options(mtermux-core PRIVATE ${COMMON_LINK_FLAGS})
 target_link_options(mtermux-redirect PRIVATE ${COMMON_LINK_FLAGS})

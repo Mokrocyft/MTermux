@@ -1,7 +1,9 @@
 [package]
 name = "mtermux-bins"
-version = "7.5.0-beta1"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 description = "Pure Rust CLI & exec helper binaries for MTermux (mtermux-open, mtermux-clip, mtermux-exec)"
 
 [[bin]]
@@ -18,3 +20,6 @@ path = "src/bin/mtermux_exec.rs"
 
 [dependencies]
 mtermux-core-rs = { path = "../mtermux-core-rs" }
+
+[lints]
+workspace = true

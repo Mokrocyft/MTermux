@@ -171,7 +171,7 @@ jobs:
 
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_CLANG"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="${NDK_BIN}/llvm-ar"
-          export RUSTFLAGS="-D warnings -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
+          export RUSTFLAGS="-D warnings -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384 -C link-arg=-Wl,-z,relro,-z,now -C link-arg=-Wl,-z,noexecstack"
 
           cargo build --manifest-path rust/Cargo.toml --release --target aarch64-linux-android -p mtermux-core-rs -p mtermux-bins
 

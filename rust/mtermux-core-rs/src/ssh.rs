@@ -1,4 +1,5 @@
-//! SSH command parser, shell escaper, forward-spec normalizer, and FileZilla XML parser.
+//! SSH command parser (IPv6-native), shell escaper, forward-spec normalizer,
+//! FileZilla XML parser, and hardened 2026 interactive SSH command builder.
 
 pub fn shell_escape_single(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
@@ -134,7 +135,20 @@ pub fn parse_ssh_command(raw_cmd: &str) -> String {
                 } else {
                     host = t.clone();
                 }
-                if port == "22" {
+                // IPv6-native host:port parsing: `[2001:db8::1]:2222`, bare `2001:db8::1`, or `host:2222`
+                if host.starts_with('[') {
+                    if let Some(end_bracket) = host.find(']') {
+                        let ip6 = host[1..end_bracket].to_string();
+                        let tail = &host[end_bracket + 1..];
+                        if port == "22"
+                            && let Some(p_str) = tail.strip_prefix(':')
+                            && !p_str.is_empty()
+                        {
+                            port = p_str.to_string();
+                        }
+                        host = ip6;
+                    }
+                } else if port == "22" && host.matches(':').count() == 1 {
                     if let Some((h, p)) = host.split_once(':') {
                         port = p.to_string();
                         host = h.to_string();
@@ -232,6 +246,14 @@ pub fn parse_filezilla_xml_raw(input: &str) -> String {
     out
 }
 
+fn is_forbidden_ssh_option(lower: &str) -> bool {
+    lower.contains("proxycommand")
+        || lower.contains("localcommand")
+        || lower.contains("remotecommand")
+        || lower.contains("knownhostscommand")
+        || lower.contains("permitlocalcommand")
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn build_ssh_command(
     askpass_prefix: &str,
@@ -252,11 +274,11 @@ pub fn build_ssh_command(
     custom_flags: &str,
     startup_cmd: &str,
 ) -> String {
-    let mut cmd = String::with_capacity(256);
+    let mut cmd = String::with_capacity(320);
     if !askpass_prefix.is_empty() {
         cmd.push_str(askpass_prefix);
     }
-    cmd.push_str("ssh");
+    cmd.push_str("ssh -o TCPKeepAlive=yes -o IPQoS=lowdelay");
 
     let p = if (1..=65535).contains(&port) { port } else { 22 };
     if p != 22 {
@@ -273,7 +295,7 @@ pub fn build_ssh_command(
         cmd.push_str(" -A");
     }
     if tunnel_only_n {
-        cmd.push_str(" -N");
+        cmd.push_str(" -N -o ExitOnForwardFailure=yes");
     }
 
     let append_fwds = |out: &mut String, flag: &str, raw: &str| {
@@ -303,7 +325,7 @@ pub fn build_ssh_command(
         cmd.push_str(&shell_escape_single(jump_host.trim()));
     }
     if auth_type == 1 && !key_to_use.trim().is_empty() {
-        cmd.push_str(" -i ");
+        cmd.push_str(" -o IdentitiesOnly=yes -i ");
         cmd.push_str(&shell_escape_single(key_to_use.trim()));
     }
     if keep_alive_sec > 0 {
@@ -312,14 +334,14 @@ pub fn build_ssh_command(
         cmd.push_str(" -o ServerAliveCountMax=3");
     }
 
-    // Tokenize custom_flags safely, stripping control bytes and blocking ProxyCommand/LocalCommand
+    // Tokenize custom_flags safely, stripping control bytes and blocking command-execution options
     for tok in custom_flags.split_whitespace() {
         let clean: String = tok.chars().filter(|&c| (c as u32) >= 0x20).collect();
         if clean.is_empty() {
             continue;
         }
         let lower = clean.to_ascii_lowercase();
-        if !lower.contains("proxycommand") && !lower.contains("localcommand") {
+        if !is_forbidden_ssh_option(&lower) {
             cmd.push(' ');
             cmd.push_str(&shell_escape_single(&clean));
         }
