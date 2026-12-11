@@ -750,7 +750,7 @@ internal fun TermuxActivity.rebuildTabs(
 
 internal fun TermuxActivity.copyToClipboard(text: String?, showToast: Boolean, isSensitive: Boolean = false) {
     if (text.isNullOrEmpty()) return
-    val cm = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     val clip = ClipData.newPlainText("Termux", text)
     if (isSensitive) {
         clip.description.extras = android.os.PersistableBundle().apply {
@@ -764,7 +764,7 @@ internal fun TermuxActivity.copyToClipboard(text: String?, showToast: Boolean, i
 }
 
 internal fun TermuxActivity.pasteFromClipboard() {
-    val cm = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     val clip = cm.primaryClip ?: return
     if (clip.itemCount == 0) return
     val text = clip.getItemAt(0).coerceToText(this)
@@ -776,7 +776,7 @@ internal fun TermuxActivity.pasteFromClipboard() {
 }
 
 internal fun TermuxActivity.hasClipboardText(): Boolean {
-    val cm = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
     if (!cm.hasPrimaryClip()) return false
     val desc = cm.primaryClipDescription ?: return true
     return desc.hasMimeType(android.content.ClipDescription.MIMETYPE_TEXT_PLAIN) ||

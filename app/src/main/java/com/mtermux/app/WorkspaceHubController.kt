@@ -317,7 +317,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         setBackgroundColor(COLOR_AMOLED_BG)
     }
     root.setWindowInsetsAnimationCallback(
-        object : WindowInsetsAnimation.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+        object : WindowInsetsAnimation.Callback(WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
             override fun onProgress(
                 insets: WindowInsets,
                 runningAnimations: MutableList<WindowInsetsAnimation>
@@ -8201,7 +8201,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     rebuildSearchFilterChips()
                     refreshSftpListInPlace(false, null)
                 }
-                val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                 imm?.hideSoftInputFromWindow(floatingPill.windowToken, 0)
                 populateBottomFloatingPill(true)
             }
@@ -8276,7 +8276,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 })
                 searchEt.post {
                     searchEt.requestFocus()
-                    val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+                    val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                     imm?.showSoftInput(searchEt, 0)
                 }
             } else {
