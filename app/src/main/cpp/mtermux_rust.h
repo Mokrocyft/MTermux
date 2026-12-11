@@ -200,6 +200,50 @@ char* mtermux_rs_parse_local_stat_lines(
 // Zip-Slip relative path validator
 bool mtermux_rs_is_safe_zip_entry(const char* entry_ptr);
 
+
+// Pure Rust Bootstrap ZIP Extractor & Android 17 Environment Initializer
+typedef bool (*MtermuxInflateRawFn)(
+    const uint8_t* src,
+    size_t src_len,
+    uint8_t* dst,
+    size_t dst_len
+);
+bool mtermux_rs_extract_bootstrap_zip(
+    const uint8_t* zip_data_ptr,
+    size_t zip_len,
+    MtermuxInflateRawFn inflate_raw
+);
+void mtermux_rs_initialize_environment(const char* native_lib_dir_ptr, bool just_extracted);
+
+// Pure Rust VT100/ANSI Palette, SGR, OSC 0/2/52/777 & Selection Geometry
+void mtermux_rs_init_xterm_palette(uint32_t* out_palette_256);
+void mtermux_rs_apply_sgr(
+    const int32_t* params_ptr,
+    size_t params_len,
+    const uint8_t* colon_ptr,
+    size_t colon_len,
+    const uint32_t* palette_ptr,
+    uint32_t default_fg,
+    uint32_t default_bg,
+    uint32_t* cur_fg,
+    uint32_t* cur_bg,
+    uint16_t* cur_flags
+);
+char* mtermux_rs_parse_osc_sequence(const char* osc_ptr, size_t osc_len, int32_t* out_kind);
+void mtermux_rs_compute_selection_geometry(
+    int32_t sel_x1,
+    int32_t sel_y1,
+    int32_t sel_x2,
+    int32_t sel_y2,
+    int32_t clamped_offset,
+    float cell_w,
+    float cell_h,
+    float view_w,
+    float view_h,
+    float radius_px,
+    float* out_geom_14
+);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

@@ -3,6 +3,7 @@
 
 pub mod anim;
 pub mod bootstrap_blob;
+pub mod bootstrap_installer;
 pub mod dpkg;
 pub mod fs_utils;
 pub mod geometry;
@@ -15,6 +16,7 @@ pub mod security;
 pub mod ssh;
 pub mod ssh_net;
 pub mod syntax;
+pub mod vt_core;
 pub mod vt_graphics;
 pub mod vt_helpers;
 pub mod vt_keys;
@@ -671,6 +673,145 @@ pub unsafe extern "C" fn mtermux_rs_run_remote_sftp_command(
     into_c_string_ptr(output)
 }
 
+
+/// Pure Rust bootstrap ZIP extractor (with C zlib raw-inflate callback).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_extract_bootstrap_zip(
+    zip_data_ptr: *const u8,
+    zip_len: usize,
+    inflate_raw: Option<bootstrap_installer::InflateRawFn>,
+) -> bool {
+    if zip_data_ptr.is_null() || zip_len < 22 {
+        return false;
+    }
+    let slice = unsafe { slice::from_raw_parts(zip_data_ptr, zip_len) };
+    bootstrap_installer::extract_bootstrap_zip(slice, inflate_raw)
+}
+
+/// Pure Rust Android 17 environment, permissions, wrappers, apt.conf, and .bashrc initializer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_initialize_environment(
+    native_lib_dir_ptr: *const c_char,
+    just_extracted: bool,
+) {
+    let native_lib_dir = unsafe { c_str_or_empty(native_lib_dir_ptr) };
+    bootstrap_installer::initialize_environment(native_lib_dir, just_extracted);
+}
+
+/// Initializes a 256-entry xterm ARGB palette.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_init_xterm_palette(out_palette_256: *mut u32) {
+    if out_palette_256.is_null() {
+        return;
+    }
+    let mut pal = [0u32; 256];
+    vt_core::init_xterm_palette(&mut pal);
+    unsafe {
+        std::ptr::copy_nonoverlapping(pal.as_ptr(), out_palette_256, 256);
+    }
+}
+
+/// Applies VT100/ANSI SGR attributes (including colon subparams, 256-color, and 24-bit TrueColor).
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn mtermux_rs_apply_sgr(
+    params_ptr: *const i32,
+    params_len: usize,
+    colon_ptr: *const u8,
+    colon_len: usize,
+    palette_ptr: *const u32,
+    default_fg: u32,
+    default_bg: u32,
+    cur_fg: *mut u32,
+    cur_bg: *mut u32,
+    cur_flags: *mut u16,
+) {
+    if palette_ptr.is_null() || cur_fg.is_null() || cur_bg.is_null() || cur_flags.is_null() {
+        return;
+    }
+    let params = if params_ptr.is_null() || params_len == 0 {
+        &[]
+    } else {
+        unsafe { slice::from_raw_parts(params_ptr, params_len) }
+    };
+    let colons = if colon_ptr.is_null() || colon_len == 0 {
+        &[]
+    } else {
+        unsafe { slice::from_raw_parts(colon_ptr, colon_len) }
+    };
+    let pal_slice = unsafe { slice::from_raw_parts(palette_ptr, 256) };
+    let mut pal = [0u32; 256];
+    pal.copy_from_slice(pal_slice);
+
+    let mut fg = unsafe { *cur_fg };
+    let mut bg = unsafe { *cur_bg };
+    let mut fl = unsafe { *cur_flags };
+    vt_core::apply_sgr(params, colons, &pal, default_fg, default_bg, &mut fg, &mut bg, &mut fl);
+    unsafe {
+        *cur_fg = fg;
+        *cur_bg = bg;
+        *cur_flags = fl;
+    }
+}
+
+/// Parses OSC 0/2 (title), OSC 52 (clipboard), and OSC 777 (URL opener) sequences securely.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_parse_osc_sequence(
+    osc_ptr: *const c_char,
+    osc_len: usize,
+    out_kind: *mut i32,
+) -> *mut c_char {
+    let osc = if osc_ptr.is_null() || osc_len == 0 {
+        ""
+    } else {
+        let bytes = unsafe { slice::from_raw_parts(osc_ptr as *const u8, osc_len) };
+        std::str::from_utf8(bytes).unwrap_or("")
+    };
+    let (kind, payload) = vt_core::parse_osc_sequence(osc);
+    if !out_kind.is_null() {
+        unsafe { *out_kind = kind };
+    }
+    into_c_string_ptr(payload)
+}
+
+/// Computes the 14-float ColorOS 17 Lollipop Selection Geometry.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn mtermux_rs_compute_selection_geometry(
+    sel_x1: i32,
+    sel_y1: i32,
+    sel_x2: i32,
+    sel_y2: i32,
+    clamped_offset: i32,
+    cell_w: f32,
+    cell_h: f32,
+    view_w: f32,
+    view_h: f32,
+    radius_px: f32,
+    out_geom_14: *mut f32,
+) {
+    if out_geom_14.is_null() {
+        return;
+    }
+    let mut g = [0.0f32; 14];
+    vt_core::compute_selection_geometry(
+        sel_x1,
+        sel_y1,
+        sel_x2,
+        sel_y2,
+        clamped_offset,
+        cell_w,
+        cell_h,
+        view_w,
+        view_h,
+        radius_px,
+        &mut g,
+    );
+    unsafe {
+        std::ptr::copy_nonoverlapping(g.as_ptr(), out_geom_14, 14);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1031,5 +1172,115 @@ Description: Fast grep alternative
         assert!(built.contains("IPQoS=lowdelay"));
         assert!(!built.to_ascii_lowercase().contains("remotecommand"));
         assert!(!built.to_ascii_lowercase().contains("knownhostscommand"));
+    }
+
+    #[test]
+    fn vt_core_palette_sgr_osc_and_selection() {
+        let mut pal = [0u32; 256];
+        vt_core::init_xterm_palette(&mut pal);
+        assert_eq!(pal[0], 0xFF00_0000);
+        assert_eq!(pal[15], 0xFFFF_FFFF);
+        assert_eq!(pal[196], 0xFFFF_0000); // pure red in 6x6x6 cube
+
+        let mut fg = 0xFFEB_EBF0;
+        let mut bg = 0xFF0B_0E14;
+        let mut flags = 0u16;
+        // Bold + Undercurl (4:3) + TrueColor fg (38;2;10;20;30)
+        let params = [1, 4, 3, 38, 2, 10, 20, 30];
+        let colons = [0, 0, 1, 0, 0, 0, 0, 0];
+        vt_core::apply_sgr(&params, &colons, &pal, 0xFFEB_EBF0, 0xFF0B_0E14, &mut fg, &mut bg, &mut flags);
+        assert_ne!(flags & vt_core::FLAG_BOLD, 0);
+        assert_ne!(flags & vt_core::FLAG_UNDERCURL, 0);
+        assert_eq!(fg, 0xFF0A_141E);
+
+        // OSC 0 title, OSC 52 anti-spoof, OSC 777 URL
+        assert_eq!(vt_core::parse_osc_sequence("2;MTermux Shell"), (1, "MTermux Shell".to_string()));
+        assert_eq!(vt_core::parse_osc_sequence("52;c;TVRlcm11eA=="), (2, "MTermux".to_string()));
+        assert_eq!(
+            vt_core::parse_osc_sequence("777;open;https://github.com/test"),
+            (2, "__MTERMUX_OPEN_URL__:https://github.com/test".to_string())
+        );
+        assert_eq!(vt_core::parse_osc_sequence("777;open;file:///etc/passwd").0, 0);
+
+        // Selection geometry finite & ordered
+        let mut geom = [0.0f32; 14];
+        vt_core::compute_selection_geometry(2, 3, 10, 3, 0, 18.0, 36.0, 1080.0, 2400.0, 14.0, &mut geom);
+        assert!(geom.iter().all(|v| v.is_finite()));
+        assert!(geom[5] > geom[0]);
+        assert!(geom[12] > geom[10] && geom[13] > geom[11]);
+    }
+
+    #[test]
+    fn bootstrap_installer_stored_zip_and_zip_slip_guard() {
+        // Build a minimal stored ZIP in memory with a valid file + a Zip-Slip entry + SYMLINKS.txt
+        fn add_stored(
+            out: &mut Vec<u8>,
+            cd: &mut Vec<u8>,
+            name: &str,
+            data: &[u8],
+        ) {
+            let lfh_off = out.len() as u32;
+            out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes()); // stored
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(data);
+
+            cd.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+            cd.extend_from_slice(&0x0314u16.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u32.to_le_bytes());
+            cd.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            cd.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            cd.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u32.to_le_bytes());
+            cd.extend_from_slice(&lfh_off.to_le_bytes());
+            cd.extend_from_slice(name.as_bytes());
+        }
+
+        let mut zip = Vec::new();
+        let mut cd = Vec::new();
+        add_stored(&mut zip, &mut cd, "bin/hello", b"#!/data/data/com.termux/files/usr/bin/sh\necho hi\n");
+        add_stored(&mut zip, &mut cd, "../evil.sh", b"bad");
+        add_stored(&mut zip, &mut cd, "SYMLINKS.txt", "hello\u{2190}bin/hi\n".as_bytes());
+        let cd_off = zip.len() as u32;
+        let cd_sz = cd.len() as u32;
+        zip.extend_from_slice(&cd);
+        zip.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&3u16.to_le_bytes());
+        zip.extend_from_slice(&3u16.to_le_bytes());
+        zip.extend_from_slice(&cd_sz.to_le_bytes());
+        zip.extend_from_slice(&cd_off.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+
+        let base = std::env::temp_dir().join(format!("mtermux_bs_test_{}", std::process::id()));
+        let staging = base.join("staging");
+        let prefix = base.join("prefix");
+        let _ = std::fs::remove_dir_all(&base);
+        let ok = bootstrap_installer::extract_bootstrap_zip_to(&zip, &staging, &prefix, None);
+        assert!(ok);
+        let extracted = std::fs::read_to_string(prefix.join("bin/hello")).unwrap();
+        assert!(extracted.contains("/data/data/com.mtermux/file/usr/bin/sh"));
+        assert!(!base.join("evil.sh").exists());
+        assert!(prefix.join("bin/hi").symlink_metadata().unwrap().file_type().is_symlink());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
