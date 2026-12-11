@@ -19,6 +19,7 @@ pub mod ssh;
 pub mod ssh_net;
 pub mod syntax;
 pub mod vt_core;
+pub mod vt_engine;
 pub mod vt_graphics;
 pub mod vt_helpers;
 pub mod vt_keys;
@@ -1002,6 +1003,316 @@ pub extern "C" fn mtermux_rs_stage_key_or_parse_filezilla(
     into_c_string_ptr(out)
 }
 
+
+// ============================================================================
+// Opaque Rust VT100/xterm Terminal Engine FFI (`vt_engine.rs`)
+// ============================================================================
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_new(
+    rows: i32,
+    cols: i32,
+    max_scrollback: i32,
+    default_cursor_shape: i32,
+) -> *mut vt_engine::VtEngine {
+    Box::into_raw(Box::new(vt_engine::VtEngine::new(
+        rows,
+        cols,
+        max_scrollback,
+        default_cursor_shape,
+    )))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_free(ptr: *mut vt_engine::VtEngine) {
+    if !ptr.is_null() {
+        unsafe { drop(Box::from_raw(ptr)); }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_process_stream(
+    ptr: *mut vt_engine::VtEngine,
+    data: *const u8,
+    len: usize,
+    out_reply_len: *mut usize,
+) -> *mut u8 {
+    if !out_reply_len.is_null() {
+        unsafe { *out_reply_len = 0; }
+    }
+    if ptr.is_null() || data.is_null() || len == 0 {
+        return std::ptr::null_mut();
+    }
+    let eng = unsafe { &mut *ptr };
+    let bytes = unsafe { slice::from_raw_parts(data, len) };
+    let reply = eng.process_stream(bytes);
+    if reply.is_empty() {
+        return std::ptr::null_mut();
+    }
+    let mut boxed = reply.into_boxed_slice();
+    let rlen = boxed.len();
+    let rptr = boxed.as_mut_ptr();
+    std::mem::forget(boxed);
+    if !out_reply_len.is_null() {
+        unsafe { *out_reply_len = rlen; }
+    }
+    rptr
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_free_bytes(ptr: *mut u8, len: usize) {
+    if !ptr.is_null() && len > 0 {
+        unsafe {
+            let s = slice::from_raw_parts_mut(ptr, len);
+            drop(Box::from_raw(s as *mut [u8]));
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_resize(
+    ptr: *mut vt_engine::VtEngine,
+    new_rows: i32,
+    new_cols: i32,
+    cell_w: i32,
+    cell_h: i32,
+) {
+    if !ptr.is_null() {
+        unsafe { (*ptr).resize(new_rows, new_cols, cell_w, cell_h); }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_reset(ptr: *mut vt_engine::VtEngine) {
+    if !ptr.is_null() {
+        unsafe { (*ptr).reset(); }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_mark_all_dirty(ptr: *mut vt_engine::VtEngine) {
+    if !ptr.is_null() {
+        unsafe { (*ptr).mark_all_dirty(); }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_consume_frame_dirty(ptr: *mut vt_engine::VtEngine) -> bool {
+    if ptr.is_null() { return false; }
+    unsafe { (*ptr).consume_frame_dirty() }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_consume_osc52(ptr: *mut vt_engine::VtEngine) -> *mut c_char {
+    if ptr.is_null() { return std::ptr::null_mut(); }
+    match unsafe { (*ptr).consume_osc52_clipboard() } {
+        Some(s) => into_c_string_ptr(s),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_get_modes(ptr: *const vt_engine::VtEngine) -> i32 {
+    if ptr.is_null() { return 0; }
+    unsafe { (*ptr).modes }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_get_rows(ptr: *const vt_engine::VtEngine) -> i32 {
+    if ptr.is_null() { return 24; }
+    unsafe { (*ptr).rows }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_get_cols(ptr: *const vt_engine::VtEngine) -> i32 {
+    if ptr.is_null() { return 80; }
+    unsafe { (*ptr).cols }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_get_scrollback(ptr: *const vt_engine::VtEngine) -> i32 {
+    if ptr.is_null() { return 0; }
+    unsafe { (*ptr).get_scrollback_count() }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_get_cursor_state(ptr: *const vt_engine::VtEngine) -> i32 {
+    if ptr.is_null() { return -1; }
+    unsafe { (*ptr).get_cursor_state() }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_set_default_cursor_shape(ptr: *mut vt_engine::VtEngine, shape: i32) {
+    if !ptr.is_null() {
+        unsafe { (*ptr).set_default_cursor_shape(shape); }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_is_row_dirty(ptr: *const vt_engine::VtEngine, screen_row: i32) -> bool {
+    if ptr.is_null() { return false; }
+    unsafe { (*ptr).is_row_dirty(screen_row) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_clear_dirty_flags(ptr: *mut vt_engine::VtEngine) {
+    if !ptr.is_null() {
+        unsafe { (*ptr).clear_dirty_flags(); }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_pack_row_render(
+    ptr: *const vt_engine::VtEngine,
+    screen_row: i32,
+    scroll_offset: i32,
+    out_bg_runs: *mut i32,
+    bg_cap_ints: usize,
+    out_glyphs: *mut i32,
+    glyph_cap_ints: usize,
+) -> i32 {
+    if ptr.is_null() || out_bg_runs.is_null() || out_glyphs.is_null() {
+        return 0;
+    }
+    let eng = unsafe { &*ptr };
+    let bg_slice = unsafe { slice::from_raw_parts_mut(out_bg_runs, bg_cap_ints) };
+    let gl_slice = unsafe { slice::from_raw_parts_mut(out_glyphs, glyph_cap_ints) };
+    eng.pack_row_render(screen_row, scroll_offset, bg_slice, gl_slice)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_has_root_prompt(ptr: *const vt_engine::VtEngine) -> bool {
+    if ptr.is_null() { return false; }
+    unsafe { (*ptr).has_root_prompt() }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_set_pre_delete_count(ptr: *mut vt_engine::VtEngine, count: i32) {
+    if !ptr.is_null() {
+        unsafe { (*ptr).set_pre_delete_count(count); }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_get_input_line_before_cursor(ptr: *const vt_engine::VtEngine) -> *mut c_char {
+    if ptr.is_null() { return into_c_string_ptr(String::new()); }
+    into_c_string_ptr(unsafe { (*ptr).get_input_line_before_cursor() })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_start_selection(
+    ptr: *mut vt_engine::VtEngine,
+    scroll_offset: i32,
+    screen_col: i32,
+    screen_row: i32,
+) {
+    if !ptr.is_null() {
+        unsafe { (*ptr).start_selection_at(scroll_offset, screen_col, screen_row); }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_on_selection_touch(
+    ptr: *mut vt_engine::VtEngine,
+    action: i32,
+    scroll_offset: i32,
+    touch_x: f32,
+    touch_y: f32,
+    cell_w: f32,
+    cell_h: f32,
+    view_w: f32,
+    view_h: f32,
+    radius_px: f32,
+) -> i32 {
+    if ptr.is_null() { return 0; }
+    unsafe {
+        (*ptr).on_selection_touch(
+            action, scroll_offset, touch_x, touch_y, cell_w, cell_h, view_w, view_h, radius_px,
+        )
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_compute_selection_geometry(
+    ptr: *const vt_engine::VtEngine,
+    scroll_offset: i32,
+    cell_w: f32,
+    cell_h: f32,
+    view_w: f32,
+    view_h: f32,
+    radius_px: f32,
+    out_geom_14: *mut f32,
+) -> bool {
+    if ptr.is_null() || out_geom_14.is_null() { return false; }
+    match unsafe { (*ptr).compute_selection_geometry(scroll_offset, cell_w, cell_h, view_w, view_h, radius_px) } {
+        Some(g) => {
+            unsafe { std::ptr::copy_nonoverlapping(g.as_ptr(), out_geom_14, 14); }
+            true
+        }
+        None => false,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_is_selection_active(ptr: *const vt_engine::VtEngine) -> bool {
+    if ptr.is_null() { return false; }
+    unsafe { (*ptr).sel_active }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_stop_selection(ptr: *mut vt_engine::VtEngine) -> bool {
+    if ptr.is_null() { return false; }
+    unsafe { (*ptr).stop_selection() }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_select_all(ptr: *mut vt_engine::VtEngine) {
+    if !ptr.is_null() {
+        unsafe { (*ptr).select_all(); }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_extract_selected_text(ptr: *const vt_engine::VtEngine) -> *mut c_char {
+    if ptr.is_null() { return into_c_string_ptr(String::new()); }
+    into_c_string_ptr(unsafe { (*ptr).extract_selected_text() })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_search(ptr: *const vt_engine::VtEngine, query_ptr: *const c_char) -> *mut c_char {
+    if ptr.is_null() { return into_c_string_ptr(String::new()); }
+    let q = unsafe { c_str_or_empty(query_ptr) };
+    into_c_string_ptr(unsafe { (*ptr).search_terminal(q) })
+}
+
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_select_visible_page(ptr: *mut vt_engine::VtEngine, scroll_offset: i32) {
+    if !ptr.is_null() {
+        unsafe { (*ptr).select_visible_page(scroll_offset); }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_get_transcript_text(ptr: *const vt_engine::VtEngine) -> *mut c_char {
+    if ptr.is_null() { return into_c_string_ptr(String::new()); }
+    into_c_string_ptr(unsafe { (*ptr).get_transcript_text() })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_set_max_scrollback(ptr: *mut vt_engine::VtEngine, max_lines: i32) {
+    if !ptr.is_null() {
+        unsafe { (*ptr).set_max_scrollback(max_lines); }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_vt_clear_sync_output(ptr: *mut vt_engine::VtEngine) {
+    if !ptr.is_null() {
+        unsafe { (*ptr).clear_sync_output(); }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1524,5 +1835,46 @@ Description: Fast grep alternative
         let xml = "<FileZilla3><Servers><Server><Name>Prod</Name><Host>10.0.0.1</Host><Port>2222</Port><User>root</User></Server></Servers></FileZilla3>";
         let rows = ssh_net::stage_key_or_parse_filezilla(xml, true);
         assert_eq!(rows, "Prod\t10.0.0.1\t2222\troot\t0\t\n");
+    }
+
+    #[test]
+    fn vt_engine_multiline_scroll_reflow_selection_search() {
+        let mut vt = vt_engine::VtEngine::new(5, 20, 100, 0);
+        let reply = vt.process_stream(b"row0\r\nrow1\r\nrow2\x1b[6n");
+        assert_eq!(reply, b"\x1b[3;5R");
+
+        // Verify distinct rows pack distinct glyphs (regression guard against row-0 duplication)
+        let mut bg0 = [0i32; 60];
+        let mut gl0 = [0i32; 80];
+        let mut bg1 = [0i32; 60];
+        let mut gl1 = [0i32; 80];
+        let p0 = vt.pack_row_render(0, 0, &mut bg0, &mut gl0);
+        let p1 = vt.pack_row_render(1, 0, &mut bg1, &mut gl1);
+        assert_eq!(p0 & 0xFFFF, 4);
+        assert_eq!(p1 & 0xFFFF, 4);
+        assert_eq!(gl0[3 * 4], '0' as i32);
+        assert_eq!(gl1[3 * 4], '1' as i32);
+
+        // Selection & extraction
+        vt.start_selection_at(0, 1, 1);
+        assert!(vt.sel_active);
+        assert_eq!(vt.extract_selected_text(), "row1");
+        assert!(vt.stop_selection());
+        assert!(!vt.sel_active);
+
+        // Search
+        let found = vt.search_terminal("ROW2");
+        assert!(found.contains("row2"));
+
+        // Alt screen save/restore
+        vt.process_stream(b"\x1b[?1049halt");
+        assert_ne!(vt.modes & vt_engine::MODE_ALT_SCREEN, 0);
+        vt.process_stream(b"\x1b[?1049l");
+        assert_eq!(vt.modes & vt_engine::MODE_ALT_SCREEN, 0);
+
+        // Reflow on resize
+        vt.resize(4, 10, 18, 36);
+        assert_eq!(vt.rows, 4);
+        assert_eq!(vt.cols, 10);
     }
 }

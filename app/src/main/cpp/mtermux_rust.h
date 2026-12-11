@@ -282,6 +282,72 @@ char* mtermux_rs_list_remote_sftp_dir(
 );
 char* mtermux_rs_stage_key_or_parse_filezilla(const char* input_ptr, bool is_filezilla_xml);
 
+
+// Opaque Rust VT100/xterm Terminal Engine (`vt_engine.rs`)
+typedef struct MTermuxVtEngine MTermuxVtEngine;
+MTermuxVtEngine* mtermux_rs_vt_new(int32_t rows, int32_t cols, int32_t max_scrollback, int32_t default_cursor_shape);
+void mtermux_rs_vt_free(MTermuxVtEngine* ptr);
+uint8_t* mtermux_rs_vt_process_stream(MTermuxVtEngine* ptr, const uint8_t* data, size_t len, size_t* out_reply_len);
+void mtermux_rs_vt_free_bytes(uint8_t* ptr, size_t len);
+void mtermux_rs_vt_resize(MTermuxVtEngine* ptr, int32_t new_rows, int32_t new_cols, int32_t cell_w, int32_t cell_h);
+void mtermux_rs_vt_reset(MTermuxVtEngine* ptr);
+void mtermux_rs_vt_mark_all_dirty(MTermuxVtEngine* ptr);
+bool mtermux_rs_vt_consume_frame_dirty(MTermuxVtEngine* ptr);
+char* mtermux_rs_vt_consume_osc52(MTermuxVtEngine* ptr);
+int32_t mtermux_rs_vt_get_modes(const MTermuxVtEngine* ptr);
+int32_t mtermux_rs_vt_get_rows(const MTermuxVtEngine* ptr);
+int32_t mtermux_rs_vt_get_cols(const MTermuxVtEngine* ptr);
+int32_t mtermux_rs_vt_get_scrollback(const MTermuxVtEngine* ptr);
+int32_t mtermux_rs_vt_get_cursor_state(const MTermuxVtEngine* ptr);
+void mtermux_rs_vt_set_default_cursor_shape(MTermuxVtEngine* ptr, int32_t shape);
+bool mtermux_rs_vt_is_row_dirty(const MTermuxVtEngine* ptr, int32_t screen_row);
+void mtermux_rs_vt_clear_dirty_flags(MTermuxVtEngine* ptr);
+int32_t mtermux_rs_vt_pack_row_render(
+    const MTermuxVtEngine* ptr,
+    int32_t screen_row,
+    int32_t scroll_offset,
+    int32_t* out_bg_runs,
+    size_t bg_cap_ints,
+    int32_t* out_glyphs,
+    size_t glyph_cap_ints
+);
+bool mtermux_rs_vt_has_root_prompt(const MTermuxVtEngine* ptr);
+void mtermux_rs_vt_set_pre_delete_count(MTermuxVtEngine* ptr, int32_t count);
+char* mtermux_rs_vt_get_input_line_before_cursor(const MTermuxVtEngine* ptr);
+void mtermux_rs_vt_start_selection(MTermuxVtEngine* ptr, int32_t scroll_offset, int32_t screen_col, int32_t screen_row);
+int32_t mtermux_rs_vt_on_selection_touch(
+    MTermuxVtEngine* ptr,
+    int32_t action,
+    int32_t scroll_offset,
+    float touch_x,
+    float touch_y,
+    float cell_w,
+    float cell_h,
+    float view_w,
+    float view_h,
+    float radius_px
+);
+bool mtermux_rs_vt_compute_selection_geometry(
+    const MTermuxVtEngine* ptr,
+    int32_t scroll_offset,
+    float cell_w,
+    float cell_h,
+    float view_w,
+    float view_h,
+    float radius_px,
+    float* out_geom_14
+);
+bool mtermux_rs_vt_is_selection_active(const MTermuxVtEngine* ptr);
+bool mtermux_rs_vt_stop_selection(MTermuxVtEngine* ptr);
+void mtermux_rs_vt_select_all(MTermuxVtEngine* ptr);
+char* mtermux_rs_vt_extract_selected_text(const MTermuxVtEngine* ptr);
+char* mtermux_rs_vt_search(const MTermuxVtEngine* ptr, const char* query_ptr);
+
+void mtermux_rs_vt_select_visible_page(MTermuxVtEngine* ptr, int32_t scroll_offset);
+char* mtermux_rs_vt_get_transcript_text(const MTermuxVtEngine* ptr);
+void mtermux_rs_vt_set_max_scrollback(MTermuxVtEngine* ptr, int32_t max_lines);
+void mtermux_rs_vt_clear_sync_output(MTermuxVtEngine* ptr);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

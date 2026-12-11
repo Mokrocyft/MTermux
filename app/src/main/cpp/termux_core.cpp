@@ -58,28 +58,15 @@ constexpr const char HOME_PATH[]       = "/data/data/com.mtermux/file/home";
 
 
 // Cell style bit flags (bits 0=BOLD, 2=ITALIC, 4=BLINK are set in Rust vt_core.rs)
-constexpr uint16_t FLAG_UNDERLINE        = 1u << 3;
-constexpr uint16_t FLAG_INVERSE          = 1u << 5;
-constexpr uint16_t FLAG_STRIKETHROUGH    = 1u << 7;
-constexpr uint16_t FLAG_WIDE_LEAD        = 1u << 8;
-constexpr uint16_t FLAG_WIDE_TRAIL       = 1u << 9;
-constexpr uint16_t FLAG_UNDERCURL        = 1u << 10;
-constexpr uint16_t FLAG_DOUBLE_UNDERLINE = 1u << 11;
 
 // Mode mask bits
 constexpr int MODE_APP_CURSOR_KEYS = 1 << 0;
 constexpr int MODE_BRACKETED_PASTE = 1 << 1;
-constexpr int MODE_ALT_SCREEN      = 1 << 2;
 constexpr int MODE_MOUSE_TRACKING  = 1 << 3;
 constexpr int MODE_MOUSE_SGR       = 1 << 4;
-constexpr int MODE_BELL_TRIGGERED  = 1 << 5;
-constexpr int MODE_AUTOWRAP        = 1 << 6;
 constexpr int MODE_SYNC_OUTPUT     = 1 << 7;
-constexpr int MODE_FOCUS_EVENTS    = 1 << 8;
 
 // Pure Dark AMOLED Palette + ColorOS 17 Neutral Gray Selection Highlight (#52525A)
-constexpr uint32_t DEFAULT_FG   = 0xFFD0D6E0u;
-constexpr uint32_t DEFAULT_BG   = 0xFF000000u;
 
 // Android KeyEvent constants (all keycode mapping lives in rust/mtermux-core-rs/src/vt_keys.rs)
 constexpr int AKEYCODE_ENTER        = 66;
@@ -171,91 +158,6 @@ static void notifySurfaceFromNative() noexcept {
     }
 }
 
-struct alignas(16) Cell {
-    uint32_t codepoint;
-    uint32_t fg;
-    uint32_t bg;
-    uint16_t flags;
-    uint16_t reserved;
-
-    void reset(uint32_t defaultFg = DEFAULT_FG, uint32_t defaultBg = DEFAULT_BG, uint16_t defaultFlags = 0) noexcept {
-        codepoint = ' ';
-        fg = defaultFg;
-        bg = defaultBg;
-        flags = defaultFlags;
-        reserved = 0;
-    }
-
-    bool isDefaultBlank() const noexcept {
-        return codepoint == ' ' && bg == DEFAULT_BG &&
-               (flags & (FLAG_INVERSE | FLAG_UNDERLINE | FLAG_UNDERCURL | FLAG_DOUBLE_UNDERLINE |
-                         FLAG_STRIKETHROUGH | FLAG_WIDE_LEAD | FLAG_WIDE_TRAIL)) == 0;
-    }
-};
-
-struct Row {
-    std::vector<Cell> cells;
-    bool dirty = true;
-    bool wrapped = false;
-
-    explicit Row(int cols = 80) : cells(static_cast<size_t>(std::max(1, cols))) {
-        clear(DEFAULT_FG, DEFAULT_BG, 0);
-    }
-
-    void resize(int newCols) {
-        newCols = std::max(1, newCols);
-        size_t oldSize = cells.size();
-        cells.resize(static_cast<size_t>(newCols));
-        for (size_t i = oldSize; i < cells.size(); ++i) {
-            cells[i].reset();
-        }
-        dirty = true;
-    }
-
-    void clear(uint32_t fg = DEFAULT_FG, uint32_t bg = DEFAULT_BG, uint16_t flags = 0) noexcept {
-#if defined(__aarch64__)
-        uint32_t raw[4] = {
-            static_cast<uint32_t>(' '),
-            fg,
-            bg,
-            static_cast<uint32_t>(flags)
-        };
-        for (auto& c : cells) {
-            std::memcpy(&c, raw, sizeof(Cell));
-        }
-#else
-        for (auto& c : cells) {
-            c.reset(fg, bg, flags);
-        }
-#endif
-        dirty = true;
-        wrapped = false;
-    }
-};
-
-static int unicodeCharWidth(uint32_t ucs) noexcept {
-    if (ucs >= 0x20 && ucs < 0x7F) return 1;
-    return static_cast<int>(mtermux_rs_char_display_width(ucs));
-}
-
-static void appendUtf8(std::string& out, uint32_t cp) {
-    if (cp <= 0x7F) {
-        out.push_back(static_cast<char>(cp));
-    } else if (cp <= 0x7FF) {
-        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    } else if (cp <= 0xFFFF) {
-        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    } else if (cp <= 0x10FFFF) {
-        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    }
-}
-
 static uint32_t decodeFirstUtf8Codepoint(const std::string& s, size_t& bytesConsumed) noexcept {
     if (s.empty()) {
         bytesConsumed = 0;
@@ -340,72 +242,12 @@ static void initializeEnvironmentAndAutoUpdater(const char* nativeLibDir, bool j
     mtermux_rs_initialize_environment(nativeLibDir ? nativeLibDir : "", justExtracted);
 }
 
-static bool isWordChar(uint32_t cp) noexcept {
-    return mtermux_rs_is_word_char(cp);
-}
-
 class TerminalEngine {
 public:
     mutable pthread_mutex_t mMutex;
-    int mRows;
-    int mCols;
+    MTermuxVtEngine* mVt = nullptr;
     int mCellWidthPx = 18;
     int mCellHeightPx = 36;
-    int mMaxScrollback;
-
-    std::vector<Row> mPrimaryGrid;
-    std::vector<Row> mAltGrid;
-    std::vector<Row> mScrollback;
-    int mScrollbackHead = 0;
-    int mScrollbackCount = 0;
-
-    int mCursorRow = 0;
-    int mCursorCol = 0;
-    int mCursorShape = gDefaultCursorShape; // 0 = Block, 1 = Underline, 2 = Bar/Beam (DECSCUSR)
-    bool mCursorVisible = true;
-    bool mPendingWrap = false;
-
-    int mSavedRowPrimary = 0, mSavedColPrimary = 0;
-    int mSavedRowAlt = 0, mSavedColAlt = 0;
-    uint32_t mSavedFg = DEFAULT_FG, mSavedBg = DEFAULT_BG;
-    uint16_t mSavedFlags = 0;
-
-    int mScrollTop = 0;
-    int mScrollBottom = 0;
-
-    uint32_t mCurFg = DEFAULT_FG;
-    uint32_t mCurBg = DEFAULT_BG;
-    uint16_t mCurFlags = 0;
-
-    std::atomic<int> mModes{MODE_AUTOWRAP};
-    uint32_t mPalette[256];
-
-    // ColorOS 17 Logical-Row Text Selection & Handle Drag State:
-    bool mSelActive = false;
-    int mSelX1 = -1, mSelY1 = -1;
-    int mSelX2 = -1, mSelY2 = -1;
-    int mDragHandle = 0;
-    int mPreDeleteCount = 0; // 0 = none, 1 = start handle, 2 = end handle
-    float mDragOffsetX = 0.0f;
-    float mDragOffsetY = 0.0f;
-
-    enum class State { NORMAL, ESC, CSI, OSC, OSC_ESC, CHARSET };
-    State mState = State::NORMAL;
-    char mCsiPrefix = 0;
-    char mCsiIntermediate = 0;
-    std::vector<int> mCsiParams;
-    std::vector<bool> mCsiColonSubparam;
-    bool mNextParamIsSub = false;
-    int mCurParam = -1;
-    std::string mOscBuffer;
-
-    uint32_t mUtf8Codepoint = 0;
-    int mUtf8BytesNeeded = 0;
-
-    std::string mWindowTitle;
-    bool mTitleChanged = false;
-    std::string mOsc52Clipboard;
-    bool mOsc52Changed = false;
 
     int mPtyFd = -1;
     int mWakeEventFd = -1;
@@ -413,540 +255,55 @@ public:
     bool mIsRoot = false;
     bool mStarted = false;
     std::atomic<bool> mRunning{false};
-    std::atomic<bool> mFrameDirty{true};
     std::atomic<int> mExitCode{0};
     pthread_t mReaderThread{};
     bool mThreadStarted = false;
 
     TerminalEngine(int rows, int cols, int maxScrollback, bool isRoot)
-        : mRows(std::max(2, rows)),
-          mCols(std::max(4, cols)),
-          mMaxScrollback(std::max(100, maxScrollback)),
-          mScrollTop(0),
-          mScrollBottom(std::max(2, rows) - 1),
-          mIsRoot(isRoot) {
+        : mIsRoot(isRoot) {
         pthread_mutex_init(&mMutex, nullptr);
-        initPalette();
-        mPrimaryGrid.reserve(static_cast<size_t>(mRows));
-        mAltGrid.reserve(static_cast<size_t>(mRows));
-        for (int r = 0; r < mRows; ++r) {
-            mPrimaryGrid.emplace_back(mCols);
-            mAltGrid.emplace_back(mCols);
-        }
-        mScrollback.reserve(256);
+        mVt = mtermux_rs_vt_new(rows, cols, maxScrollback, gDefaultCursorShape);
     }
 
     ~TerminalEngine() {
         stopSession();
+        if (mVt) {
+            mtermux_rs_vt_free(mVt);
+            mVt = nullptr;
+        }
         pthread_mutex_destroy(&mMutex);
     }
 
     void lock() const noexcept { pthread_mutex_lock(&mMutex); }
     void unlock() const noexcept { pthread_mutex_unlock(&mMutex); }
 
-    void initPalette() noexcept {
-        mtermux_rs_init_xterm_palette(mPalette);
-    }
+    int rowsLocked() const noexcept { return mtermux_rs_vt_get_rows(mVt); }
+    int colsLocked() const noexcept { return mtermux_rs_vt_get_cols(mVt); }
+    int modesLocked() const noexcept { return mtermux_rs_vt_get_modes(mVt); }
 
-    std::vector<Row>& activeGrid() noexcept {
-        return (mModes.load(std::memory_order_relaxed) & MODE_ALT_SCREEN) ? mAltGrid : mPrimaryGrid;
-    }
-
-    void markAllDirtyLocked() noexcept {
-        for (auto& r : mPrimaryGrid) r.dirty = true;
-        for (auto& r : mAltGrid) r.dirty = true;
-        mFrameDirty.store(true, std::memory_order_release);
-    }
-
+    void markAllDirtyLocked() noexcept { mtermux_rs_vt_mark_all_dirty(mVt); }
     void markAllDirty() noexcept {
         lock();
-        markAllDirtyLocked();
+        mtermux_rs_vt_mark_all_dirty(mVt);
         unlock();
     }
 
-    const Row& getRowByLogicalY(int logicalY) const noexcept {
-        int modes = mModes.load(std::memory_order_relaxed);
-        const auto& grid = (modes & MODE_ALT_SCREEN) ? mAltGrid : mPrimaryGrid;
-        if ((modes & MODE_ALT_SCREEN) || logicalY >= 0 || mScrollbackCount == 0) {
-            int r = std::clamp(logicalY, 0, mRows - 1);
-            return grid[static_cast<size_t>(r)];
+    void feedStreamLocked(const uint8_t* data, size_t len, std::string& reply) {
+        size_t replyLen = 0;
+        uint8_t* rptr = mtermux_rs_vt_process_stream(mVt, data, len, &replyLen);
+        if (rptr && replyLen > 0) {
+            reply.append(reinterpret_cast<const char*>(rptr), replyLen);
+            mtermux_rs_vt_free_bytes(rptr, replyLen);
         }
-        int sbLogical = std::clamp(mScrollbackCount + logicalY, 0, mScrollbackCount - 1);
-        int sbPhysical = (mScrollbackHead + sbLogical) % mMaxScrollback;
-        return mScrollback[static_cast<size_t>(sbPhysical)];
-    }
-
-    [[nodiscard]] bool isCurrentlyRootOrSu() const noexcept {
-        if (mIsRoot) return true;
-        int fd = mPtyFd;
-        int shellPid = mShellPid;
-        if (fd >= 0 && shellPid > 0) {
-            pid_t fgPgrp = tcgetpgrp(fd);
-            if (fgPgrp > 0 && fgPgrp != shellPid) {
-                // Kernel guarantee: kill(pid, 0) returns -1 with EPERM iff process is alive under UID 0 (root)
-                if (kill(fgPgrp, 0) < 0 && errno == EPERM) {
-                    return true;
-                }
-                char pathBuf[64];
-                snprintf(pathBuf, sizeof(pathBuf), "/proc/%d", static_cast<int>(fgPgrp));
-                struct stat st{};
-                if (stat(pathBuf, &st) == 0 && st.st_uid == 0) {
-                    return true;
-                }
-                snprintf(pathBuf, sizeof(pathBuf), "/proc/%d/comm", static_cast<int>(fgPgrp));
-                int cfd = open(pathBuf, O_RDONLY | O_CLOEXEC);
-                if (cfd >= 0) {
-                    char comm[32] = {0};
-                    ssize_t n = read(cfd, comm, sizeof(comm) - 1);
-                    close(cfd);
-                    if (n > 0) {
-                        for (ssize_t i = 0; i < n; ++i) {
-                            if (comm[i] == '\n' || comm[i] == '\r') { comm[i] = '\0'; break; }
-                        }
-                        if (strcmp(comm, "su") == 0 || strcmp(comm, "sudo") == 0 ||
-                            strcmp(comm, "tsu") == 0 || strcmp(comm, "ksud") == 0 ||
-                            strcmp(comm, "magisk") == 0) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        // Also inspect active shell prompt line for root '#' prompt indicator (e.g. "root@... # " or ":/ # ")
-        int modes = mModes.load(std::memory_order_relaxed);
-        if (!(modes & MODE_ALT_SCREEN)) {
-            lock();
-            int cr = std::clamp(mCursorRow, 0, mRows - 1);
-            int cc = std::clamp(mCursorCol, 0, mCols - 1);
-            const Row& row = mPrimaryGrid[static_cast<size_t>(cr)];
-            bool rootPrompt = false;
-            // Scan first 48 columns up to cursor for prompt ending in "# "
-            int limit = std::min(cc, std::min(48, static_cast<int>(row.cells.size()) - 1));
-            for (int c = limit; c >= 1; --c) {
-                uint32_t cp = row.cells[static_cast<size_t>(c)].codepoint;
-                if (cp == '#') {
-                    uint32_t prevCp = row.cells[static_cast<size_t>(c - 1)].codepoint;
-                    uint32_t nextCp = (c + 1 < static_cast<int>(row.cells.size())) ? row.cells[static_cast<size_t>(c + 1)].codepoint : ' ';
-                    if (nextCp == ' ' && (prevCp == ' ' || prevCp == '~' || prevCp == '/' || prevCp == '$' || prevCp == ']' || prevCp == ')' || isalnum(static_cast<unsigned char>(prevCp)))) {
-                        rootPrompt = true;
-                        break;
-                    }
-                }
-            }
-            unlock();
-            if (rootPrompt) return true;
-        }
-        return false;
-    }
-
-    bool isLogicalCellSelected(int logicalY, int col) const noexcept {
-        if (!mSelActive) return false;
-        if (logicalY < mSelY1 || logicalY > mSelY2) return false;
-        if (mSelY1 == mSelY2) return col >= mSelX1 && col <= mSelX2;
-        if (logicalY == mSelY1) return col >= mSelX1;
-        if (logicalY == mSelY2) return col <= mSelX2;
-        return true;
-    }
-
-    void startSelectionAt(int scrollOffset, int screenCol, int screenRow) noexcept {
-        lock();
-        int modes = mModes.load(std::memory_order_relaxed);
-        int maxSb = (modes & MODE_ALT_SCREEN) ? 0 : mScrollbackCount;
-        int clampedOffset = (modes & MODE_ALT_SCREEN) ? 0 : std::clamp(scrollOffset, 0, maxSb);
-        int logicalY = std::clamp(screenRow - clampedOffset, -maxSb, mRows - 1);
-        int col = std::clamp(screenCol, 0, mCols - 1);
-
-        const Row& row = getRowByLogicalY(logicalY);
-        int x1 = col;
-        int x2 = col;
-        if (col < static_cast<int>(row.cells.size()) && isWordChar(row.cells[static_cast<size_t>(col)].codepoint)) {
-            while (x1 > 0 && isWordChar(row.cells[static_cast<size_t>(x1 - 1)].codepoint)) x1--;
-            while (x2 + 1 < static_cast<int>(row.cells.size()) && isWordChar(row.cells[static_cast<size_t>(x2 + 1)].codepoint)) x2++;
-        }
-
-        mSelX1 = x1;
-        mSelX2 = x2;
-        mSelY1 = logicalY;
-        mSelY2 = logicalY;
-        mSelActive = true;
-        mDragHandle = 0;
-        markAllDirtyLocked();
-        unlock();
-    }
-
-    void updateSelectionHandle(bool isStartHandle, int col, int logicalY) noexcept {
-        lock();
-        updateSelectionHandleLocked(isStartHandle, col, logicalY);
-        unlock();
-    }
-
-    void updateSelectionHandleLocked(bool isStartHandle, int col, int logicalY) noexcept {
-        if (!mSelActive) return;
-        int modes = mModes.load(std::memory_order_relaxed);
-        int maxSb = (modes & MODE_ALT_SCREEN) ? 0 : mScrollbackCount;
-        col = std::clamp(col, 0, mCols - 1);
-        logicalY = std::clamp(logicalY, -maxSb, mRows - 1);
-
-        const Row& row = getRowByLogicalY(logicalY);
-        if (isStartHandle) {
-            mSelX1 = col;
-            mSelY1 = logicalY;
-            if (mSelY1 > mSelY2 || (mSelY1 == mSelY2 && mSelX1 > mSelX2)) {
-                std::swap(mSelX1, mSelX2);
-                std::swap(mSelY1, mSelY2);
-                if (mDragHandle == 1) mDragHandle = 2;
-            }
-            if (mSelX1 > 0 && mSelX1 < static_cast<int>(row.cells.size()) &&
-                (row.cells[static_cast<size_t>(mSelX1)].flags & FLAG_WIDE_TRAIL)) {
-                mSelX1--;
-            }
-        } else {
-            mSelX2 = col;
-            mSelY2 = logicalY;
-            if (mSelY2 < mSelY1 || (mSelY1 == mSelY2 && mSelX2 < mSelX1)) {
-                std::swap(mSelX1, mSelX2);
-                std::swap(mSelY1, mSelY2);
-                if (mDragHandle == 2) mDragHandle = 1;
-            }
-            if (mSelX2 + 1 < mCols && mSelX2 < static_cast<int>(row.cells.size()) &&
-                (row.cells[static_cast<size_t>(mSelX2)].flags & FLAG_WIDE_LEAD)) {
-                mSelX2++;
-            }
-        }
-        markAllDirtyLocked();
-    }
-
-    // ColorOS 17 Lollipop Selection Geometry & Touch State Machine in C++26:
-    // Start Handle: vertical stem on left edge of mSelX1, circle on TOP of stem (or bottom if rowTop1 < 2*radius)
-    // End Handle:   vertical stem on right edge of mSelX2, circle on BOTTOM of stem
-    bool computeSelectionGeometryLocked(
-        int scrollOffset,
-        float cellW,
-        float cellH,
-        float viewW,
-        float viewH,
-        float radiusPx,
-        float outGeom[14]) const noexcept {
-        if (!mSelActive) return false;
-        int modes = mModes.load(std::memory_order_relaxed);
-        int clampedOffset = (modes & MODE_ALT_SCREEN) ? 0 : std::clamp(scrollOffset, 0, mScrollbackCount);
-        mtermux_rs_compute_selection_geometry(
-            mSelX1, mSelY1, mSelX2, mSelY2, clampedOffset,
-            cellW, cellH, viewW, viewH, radiusPx, outGeom
-        );
-        return true;
-    }
-
-    int onSelectionTouchLocked(
-        int action,
-        int scrollOffset,
-        float touchX,
-        float touchY,
-        float cellW,
-        float cellH,
-        float viewW,
-        float viewH,
-        float radiusPx) noexcept {
-
-        if (!mSelActive || !std::isfinite(touchX) || !std::isfinite(touchY)) return 0;
-        cellW = std::max(1.0f, cellW);
-        cellH = std::max(1.0f, cellH);
-
-        float geom[14];
-        computeSelectionGeometryLocked(scrollOffset, cellW, cellH, viewW, viewH, radiusPx, geom);
-
-        if (action == 0) { // ACTION_DOWN
-            float dx1 = touchX - geom[3];
-            float dy1 = touchY - geom[4];
-            float d1Sq = dx1 * dx1 + dy1 * dy1;
-
-            float stemMid1Y = 0.5f * (geom[1] + geom[2]);
-            float d1StemSq = (touchX - geom[0]) * (touchX - geom[0]) + (touchY - stemMid1Y) * (touchY - stemMid1Y);
-            d1Sq = std::min(d1Sq, d1StemSq);
-
-            float dx2 = touchX - geom[8];
-            float dy2 = touchY - geom[9];
-            float d2Sq = dx2 * dx2 + dy2 * dy2;
-            float stemMid2Y = 0.5f * (geom[6] + geom[7]);
-            float d2StemSq = (touchX - geom[5]) * (touchX - geom[5]) + (touchY - stemMid2Y) * (touchY - stemMid2Y);
-            d2Sq = std::min(d2Sq, d2StemSq);
-
-            float hitRad = radiusPx * 3.6f;
-            float hitRadSq = hitRad * hitRad;
-
-            if (d1Sq <= hitRadSq || d2Sq <= hitRadSq) {
-                if (d1Sq <= d2Sq) {
-                    mDragHandle = 1;
-                    mDragOffsetX = touchX - (geom[0] + cellW * 0.5f);
-                    mDragOffsetY = touchY - stemMid1Y;
-                } else {
-                    mDragHandle = 2;
-                    mDragOffsetX = touchX - (geom[5] - cellW * 0.5f);
-                    mDragOffsetY = touchY - stemMid2Y;
-                }
-                return 1;
-            }
-            mDragHandle = 0;
-            return 0;
-        } else if (action == 2) { // ACTION_MOVE
-            if (mDragHandle == 0) return 0;
-            int modes = mModes.load(std::memory_order_relaxed);
-            int clampedOffset = (modes & MODE_ALT_SCREEN) ? 0 : std::clamp(scrollOffset, 0, mScrollbackCount);
-            float targetX = touchX - mDragOffsetX;
-            float targetY = touchY - mDragOffsetY;
-
-            int maxSb = (modes & MODE_ALT_SCREEN) ? 0 : mScrollbackCount;
-            int screenCol = std::clamp(static_cast<int>(targetX / cellW), 0, mCols - 1);
-            int screenRow = static_cast<int>(std::floor(targetY / cellH));
-            int logicalY = std::clamp(screenRow - clampedOffset, -maxSb, mRows - 1);
-
-            updateSelectionHandleLocked(mDragHandle == 1, screenCol, logicalY);
-            return 1;
-        } else if (action == 1 || action == 3) { // ACTION_UP / ACTION_CANCEL
-            if (mDragHandle != 0) {
-                mDragHandle = 0;
-                return 2;
-            }
-        }
-        return 0;
-    }
-
-    bool stopSelection() noexcept {
-        lock();
-        if (!mSelActive) {
-            unlock();
-            return false;
-        }
-        mSelActive = false;
-        mDragHandle = 0;
-        mSelX1 = mSelY1 = mSelX2 = mSelY2 = -1;
-        markAllDirtyLocked();
-        unlock();
-        return true;
-    }
-
-    std::string extractSelectedTextLocked() const {
-        if (!mSelActive) return "";
-        std::string out;
-        out.reserve(4096);
-
-        for (int y = mSelY1; y <= mSelY2; ++y) {
-            const Row& row = getRowByLogicalY(y);
-            int xStart = (y == mSelY1) ? std::max(0, mSelX1) : 0;
-            int xEnd   = (y == mSelY2) ? std::min<int>(mCols - 1, mSelX2) : (mCols - 1);
-
-            int lastNonSpace = xStart - 1;
-            for (int c = xEnd; c >= xStart; --c) {
-                if (c < static_cast<int>(row.cells.size()) &&
-                    row.cells[static_cast<size_t>(c)].codepoint != ' ' &&
-                    !(row.cells[static_cast<size_t>(c)].flags & FLAG_WIDE_TRAIL)) {
-                    lastNonSpace = c;
-                    break;
-                }
-            }
-            if (y == mSelY2 && lastNonSpace < xEnd && xEnd < static_cast<int>(row.cells.size())) {
-                if (mSelY1 == mSelY2 && lastNonSpace < xStart) lastNonSpace = xEnd;
-            }
-            for (int c = xStart; c <= lastNonSpace; ++c) {
-                const Cell& cell = row.cells[static_cast<size_t>(c)];
-                if (cell.flags & FLAG_WIDE_TRAIL) continue;
-                appendUtf8(out, cell.codepoint);
-            }
-            if (y < mSelY2 && !row.wrapped) {
-                out.push_back('\n');
-            }
-        }
-        return out;
-    }
-
-    void resetLocked() noexcept {
-        mCurFg = DEFAULT_FG;
-        mCurBg = DEFAULT_BG;
-        mCurFlags = 0;
-        mCursorRow = 0;
-        mCursorCol = 0;
-        mCursorShape = gDefaultCursorShape;
-        mCursorVisible = true;
-        mPendingWrap = false;
-        mScrollTop = 0;
-        mScrollBottom = mRows - 1;
-        mModes.store(MODE_AUTOWRAP, std::memory_order_relaxed);
-        mState = State::NORMAL;
-        mUtf8BytesNeeded = 0;
-        mSelActive = false;
-        mDragHandle = 0;
-        for (auto& r : mPrimaryGrid) r.clear();
-        for (auto& r : mAltGrid) r.clear();
-        mFrameDirty.store(true, std::memory_order_release);
-    }
-
-    void reflowPrimaryAndScrollback(int newRows, int newCols) {
-        mSelActive = false;
-        mDragHandle = 0;
-        int maxActivePrimary = mCursorRow;
-        for (int r = mRows - 1; r > mCursorRow; --r) {
-            const Row& row = mPrimaryGrid[static_cast<size_t>(r)];
-            bool nonEmpty = row.wrapped;
-            if (!nonEmpty) {
-                for (const auto& c : row.cells) {
-                    if (!c.isDefaultBlank()) { nonEmpty = true; break; }
-                }
-            }
-            if (nonEmpty) {
-                maxActivePrimary = r;
-                break;
-            }
-        }
-
-        int totalInputRows = mScrollbackCount + (maxActivePrimary + 1);
-        auto getInputRow = [&](int idx) -> const Row& {
-            if (idx < mScrollbackCount) {
-                int phys = (mScrollbackHead + idx) % mMaxScrollback;
-                return mScrollback[static_cast<size_t>(phys)];
-            }
-            return mPrimaryGrid[static_cast<size_t>(idx - mScrollbackCount)];
-        };
-
-        int cursorInputRow = mScrollbackCount + mCursorRow;
-        int newCursorGlobalRow = 0;
-        int newCursorCol = mCursorCol;
-        bool cursorMapped = false;
-
-        std::vector<Row> outRows;
-        outRows.reserve(static_cast<size_t>(totalInputRows + 32));
-        std::vector<Cell> logicalLine;
-        logicalLine.reserve(static_cast<size_t>(std::max(mCols, newCols) * 4));
-
-        int idx = 0;
-        while (idx < totalInputRows) {
-            logicalLine.clear();
-            int cursorOffsetInLogical = -1;
-
-            while (idx < totalInputRows) {
-                const Row& r = getInputRow(idx);
-                bool isCursorRow = (idx == cursorInputRow);
-                int rowCols = static_cast<int>(r.cells.size());
-
-                int effectiveLen = rowCols;
-                if (!r.wrapped) {
-                    effectiveLen = 0;
-                    for (int c = rowCols - 1; c >= 0; --c) {
-                        if (!r.cells[static_cast<size_t>(c)].isDefaultBlank()) {
-                            effectiveLen = c + 1;
-                            break;
-                        }
-                    }
-                    if (isCursorRow) {
-                        effectiveLen = std::max(effectiveLen, std::min(mCursorCol, rowCols));
-                    }
-                }
-
-                if (isCursorRow) {
-                    cursorOffsetInLogical = static_cast<int>(logicalLine.size()) + std::min(mCursorCol, rowCols);
-                }
-
-                for (int c = 0; c < effectiveLen; ++c) {
-                    logicalLine.push_back(r.cells[static_cast<size_t>(c)]);
-                }
-
-                idx++;
-                if (!r.wrapped) break;
-            }
-
-            if (logicalLine.empty()) {
-                Row blankRow(newCols);
-                if (cursorOffsetInLogical >= 0 && !cursorMapped) {
-                    newCursorGlobalRow = static_cast<int>(outRows.size());
-                    newCursorCol = 0;
-                    cursorMapped = true;
-                }
-                outRows.push_back(std::move(blankRow));
-                continue;
-            }
-
-            size_t pos = 0;
-            size_t totalCells = logicalLine.size();
-            while (pos < totalCells) {
-                Row slice(newCols);
-                int dstCol = 0;
-                while (pos < totalCells && dstCol < newCols) {
-                    const Cell& cell = logicalLine[pos];
-                    if ((cell.flags & FLAG_WIDE_LEAD) && dstCol == newCols - 1) {
-                        break;
-                    }
-                    if (cursorOffsetInLogical >= 0 && !cursorMapped && static_cast<size_t>(cursorOffsetInLogical) == pos) {
-                        newCursorGlobalRow = static_cast<int>(outRows.size());
-                        newCursorCol = dstCol;
-                        cursorMapped = true;
-                    }
-                    slice.cells[static_cast<size_t>(dstCol++)] = cell;
-                    pos++;
-                }
-                if (cursorOffsetInLogical >= 0 && !cursorMapped && static_cast<size_t>(cursorOffsetInLogical) <= pos) {
-                    newCursorGlobalRow = static_cast<int>(outRows.size());
-                    newCursorCol = std::min(dstCol, newCols - 1);
-                    cursorMapped = true;
-                }
-                slice.wrapped = (pos < totalCells);
-                slice.dirty = true;
-                outRows.push_back(std::move(slice));
-            }
-        }
-
-        mScrollback.clear();
-        mScrollbackHead = 0;
-        mScrollbackCount = 0;
-
-        mPrimaryGrid.assign(static_cast<size_t>(newRows), Row(newCols));
-        int totalOut = static_cast<int>(outRows.size());
-        if (totalOut <= newRows) {
-            for (int r = 0; r < totalOut; ++r) {
-                mPrimaryGrid[static_cast<size_t>(r)] = std::move(outRows[static_cast<size_t>(r)]);
-            }
-            mCursorRow = std::clamp(newCursorGlobalRow, 0, newRows - 1);
-        } else {
-            int sbCount = totalOut - newRows;
-            for (int i = 0; i < sbCount; ++i) {
-                pushScrollbackRow(outRows[static_cast<size_t>(i)]);
-            }
-            for (int r = 0; r < newRows; ++r) {
-                mPrimaryGrid[static_cast<size_t>(r)] = std::move(outRows[static_cast<size_t>(sbCount + r)]);
-            }
-            mCursorRow = std::clamp(newCursorGlobalRow - sbCount, 0, newRows - 1);
-        }
-        mCursorCol = std::clamp(newCursorCol, 0, newCols - 1);
     }
 
     void resize(int newRows, int newCols, int cellW = 18, int cellH = 36) {
         newRows = std::max(2, newRows);
         newCols = std::max(4, newCols);
-
         lock();
         mCellWidthPx = std::max(4, cellW);
         mCellHeightPx = std::max(8, cellH);
-
-        if (newRows != mRows || newCols != mCols) {
-            int modes = mModes.load(std::memory_order_relaxed);
-            if (!(modes & MODE_ALT_SCREEN)) {
-                reflowPrimaryAndScrollback(newRows, newCols);
-            } else {
-                mPrimaryGrid.resize(static_cast<size_t>(newRows), Row(newCols));
-                for (auto& r : mPrimaryGrid) r.resize(newCols);
-                for (auto& r : mScrollback) r.resize(newCols);
-            }
-
-            mAltGrid.resize(static_cast<size_t>(newRows), Row(newCols));
-            for (auto& r : mAltGrid) r.resize(newCols);
-
-            mRows = newRows;
-            mCols = newCols;
-            mScrollTop = 0;
-            mScrollBottom = mRows - 1;
-            mCursorRow = std::clamp(mCursorRow, 0, mRows - 1);
-            mCursorCol = std::clamp(mCursorCol, 0, mCols - 1);
-            mPendingWrap = false;
-            markAllDirtyLocked();
-        }
+        mtermux_rs_vt_resize(mVt, newRows, newCols, mCellWidthPx, mCellHeightPx);
         int fd = mPtyFd;
         int pid = mShellPid;
         int cw = mCellWidthPx;
@@ -967,563 +324,41 @@ public:
         }
     }
 
-    void pushScrollbackRow(const Row& row) noexcept {
-        if (mModes.load(std::memory_order_relaxed) & MODE_ALT_SCREEN) return;
-        int idx = (mScrollbackHead + mScrollbackCount) % mMaxScrollback;
-        if (mScrollbackCount < mMaxScrollback) {
-            if (static_cast<int>(mScrollback.size()) <= idx) {
-                mScrollback.push_back(row);
-            } else {
-                mScrollback[static_cast<size_t>(idx)] = row;
-            }
-            mScrollbackCount++;
-        } else {
-            mScrollback[static_cast<size_t>(mScrollbackHead)] = row;
-            mScrollbackHead = (mScrollbackHead + 1) % mMaxScrollback;
-        }
-    }
-
-    void scrollUp(int top, int bottom, int count) noexcept {
-        auto& grid = activeGrid();
-        top = std::clamp(top, 0, mRows - 1);
-        bottom = std::clamp(bottom, top, mRows - 1);
-        count = std::clamp(count, 1, bottom - top + 1);
-        int modes = mModes.load(std::memory_order_relaxed);
-
-        for (int n = 0; n < count; ++n) {
-            if (top == 0 && !(modes & MODE_ALT_SCREEN)) {
-                pushScrollbackRow(grid[0]);
-                if (mSelActive) {
-                    mSelY1--;
-                    mSelY2--;
-                    if (mSelY1 < -mScrollbackCount) {
-                        mSelActive = false;
-                        mDragHandle = 0;
-                    }
-                }
-            }
-            for (int r = top; r < bottom; ++r) {
-                grid[static_cast<size_t>(r)] = std::move(grid[static_cast<size_t>(r + 1)]);
-                grid[static_cast<size_t>(r)].dirty = true;
-            }
-            grid[static_cast<size_t>(bottom)] = Row(mCols);
-            grid[static_cast<size_t>(bottom)].clear(mCurFg, mCurBg, 0);
-        }
-    }
-
-    void scrollDown(int top, int bottom, int count) noexcept {
-        auto& grid = activeGrid();
-        top = std::clamp(top, 0, mRows - 1);
-        bottom = std::clamp(bottom, top, mRows - 1);
-        count = std::clamp(count, 1, bottom - top + 1);
-
-        for (int n = 0; n < count; ++n) {
-            for (int r = bottom; r > top; --r) {
-                grid[static_cast<size_t>(r)] = std::move(grid[static_cast<size_t>(r - 1)]);
-                grid[static_cast<size_t>(r)].dirty = true;
-            }
-            grid[static_cast<size_t>(top)] = Row(mCols);
-            grid[static_cast<size_t>(top)].clear(mCurFg, mCurBg, 0);
-        }
-    }
-
-    void lineFeed() noexcept {
-        mPendingWrap = false;
-        if (mCursorRow == mScrollBottom) {
-            scrollUp(mScrollTop, mScrollBottom, 1);
-        } else if (mCursorRow < mRows - 1) {
-            mCursorRow++;
-        }
-        activeGrid()[static_cast<size_t>(mCursorRow)].dirty = true;
-    }
-
-    void reverseIndex() noexcept {
-        mPendingWrap = false;
-        if (mCursorRow == mScrollTop) {
-            scrollDown(mScrollTop, mScrollBottom, 1);
-        } else if (mCursorRow > 0) {
-            mCursorRow--;
-        }
-        activeGrid()[static_cast<size_t>(mCursorRow)].dirty = true;
-    }
-
-    static void clearWidePairIfSplit(Row& row, int col) noexcept {
-        int nCols = static_cast<int>(row.cells.size());
-        if (col < 0 || col >= nCols) return;
-        uint16_t fl = row.cells[static_cast<size_t>(col)].flags;
-        if ((fl & FLAG_WIDE_TRAIL) && col > 0) {
-            row.cells[static_cast<size_t>(col - 1)].reset();
-        } else if ((fl & FLAG_WIDE_LEAD) && col + 1 < nCols) {
-            row.cells[static_cast<size_t>(col + 1)].reset();
-        }
-    }
-
-    void emitCodepoint(uint32_t cp) noexcept {
-        int w = unicodeCharWidth(cp);
-        if (w <= 0) return;
-
-        auto& grid = activeGrid();
-        int modes = mModes.load(std::memory_order_relaxed);
-        if (mPendingWrap && (modes & MODE_AUTOWRAP)) {
-            grid[static_cast<size_t>(mCursorRow)].wrapped = true;
-            mCursorCol = 0;
-            lineFeed();
-        }
-
-        if (w == 2 && mCursorCol == mCols - 1) {
-            clearWidePairIfSplit(grid[static_cast<size_t>(mCursorRow)], mCursorCol);
-            grid[static_cast<size_t>(mCursorRow)].cells[static_cast<size_t>(mCursorCol)].reset(mCurFg, mCurBg, mCurFlags);
-            grid[static_cast<size_t>(mCursorRow)].dirty = true;
-            if (modes & MODE_AUTOWRAP) {
-                grid[static_cast<size_t>(mCursorRow)].wrapped = true;
-                mCursorCol = 0;
-                lineFeed();
-            }
-        }
-
-        Row& row = grid[static_cast<size_t>(mCursorRow)];
-        row.dirty = true;
-
-        clearWidePairIfSplit(row, mCursorCol);
-        if (w == 2 && mCursorCol + 1 < mCols) {
-            clearWidePairIfSplit(row, mCursorCol + 1);
-        }
-
-        Cell& target = row.cells[static_cast<size_t>(mCursorCol)];
-        target.codepoint = cp;
-        target.fg = mCurFg;
-        target.bg = mCurBg;
-        target.flags = mCurFlags | (w == 2 ? FLAG_WIDE_LEAD : 0);
-
-        if (w == 2 && mCursorCol + 1 < mCols) {
-            Cell& trail = row.cells[static_cast<size_t>(mCursorCol + 1)];
-            trail.codepoint = ' ';
-            trail.fg = mCurFg;
-            trail.bg = mCurBg;
-            trail.flags = mCurFlags | FLAG_WIDE_TRAIL;
-            if (mCursorCol + 2 < mCols) {
-                mCursorCol += 2;
-            } else {
-                mCursorCol = mCols - 1;
-                mPendingWrap = true;
-            }
-        } else {
-            if (mCursorCol + 1 < mCols) {
-                mCursorCol++;
-            } else {
-                mPendingWrap = true;
-            }
-        }
-    }
-
-    void handleControlChar(uint8_t b) noexcept {
-        switch (b) {
-            case 0x07: mModes.fetch_or(MODE_BELL_TRIGGERED, std::memory_order_relaxed); break;
-            case 0x08: mPendingWrap = false; if (mCursorCol > 0) mCursorCol--; break;
-            case 0x09: mPendingWrap = false; mCursorCol = std::min(mCols - 1, (mCursorCol & ~7) + 8); break;
-            case 0x0A:
-            case 0x0B:
-            case 0x0C: lineFeed(); break;
-            case 0x0D: mPendingWrap = false; mCursorCol = 0; break;
-            case 0x1B: mState = State::ESC; break;
-            default: break;
-        }
-    }
-
-    void handleSgr() noexcept {
-        std::vector<uint8_t> colons(mCsiColonSubparam.size(), 0);
-        for (size_t k = 0; k < mCsiColonSubparam.size(); ++k) {
-            colons[k] = mCsiColonSubparam[k] ? 1 : 0;
-        }
-        mtermux_rs_apply_sgr(
-            mCsiParams.empty() ? nullptr : mCsiParams.data(),
-            mCsiParams.size(),
-            colons.empty() ? nullptr : colons.data(),
-            colons.size(),
-            mPalette,
-            DEFAULT_FG,
-            DEFAULT_BG,
-            &mCurFg,
-            &mCurBg,
-            &mCurFlags
-        );
-    }
-
-    void setDecPrivateMode(int mode, bool enabled) noexcept {
-        auto setBit = [&](int bit) {
-            if (enabled) mModes.fetch_or(bit, std::memory_order_relaxed);
-            else mModes.fetch_and(~bit, std::memory_order_relaxed);
-        };
-        switch (mode) {
-            case 1: setBit(MODE_APP_CURSOR_KEYS); break;
-            case 7: setBit(MODE_AUTOWRAP); break;
-            case 25: mCursorVisible = enabled; break;
-            case 47:
-            case 1047:
-            case 1049: {
-                bool currentlyAlt = (mModes.load(std::memory_order_relaxed) & MODE_ALT_SCREEN) != 0;
-                if (enabled && !currentlyAlt) {
-                    mSavedRowPrimary = mCursorRow;
-                    mSavedColPrimary = mCursorCol;
-                    mModes.fetch_or(MODE_ALT_SCREEN, std::memory_order_relaxed);
-                    for (auto& r : mAltGrid) r.clear(DEFAULT_FG, DEFAULT_BG, 0);
-                    mCursorRow = 0; mCursorCol = 0; mPendingWrap = false;
-                    markAllDirtyLocked();
-                } else if (!enabled && currentlyAlt) {
-                    mModes.fetch_and(~MODE_ALT_SCREEN, std::memory_order_relaxed);
-                    mCursorRow = std::clamp(mSavedRowPrimary, 0, mRows - 1);
-                    mCursorCol = std::clamp(mSavedColPrimary, 0, mCols - 1);
-                    mPendingWrap = false;
-                    markAllDirtyLocked();
-                }
-                break;
-            }
-            case 1000:
-            case 1002:
-            case 1003: setBit(MODE_MOUSE_TRACKING); break;
-            case 1004: setBit(MODE_FOCUS_EVENTS); break;
-            case 1006:
-            case 1016: setBit(MODE_MOUSE_SGR); break;
-            case 2004: setBit(MODE_BRACKETED_PASTE); break;
-            case 2026:
-                if (enabled) {
-                    mModes.fetch_or(MODE_SYNC_OUTPUT, std::memory_order_relaxed);
-                } else {
-                    mModes.fetch_and(~MODE_SYNC_OUTPUT, std::memory_order_relaxed);
-                    mFrameDirty.store(true, std::memory_order_release);
-                }
-                break;
-            default: break;
-        }
-    }
-
-    void dispatchCsi(char finalByte, std::string& reply) {
-        if (mCurParam >= 0 || !mCsiParams.empty()) {
-            mCsiParams.push_back(mCurParam < 0 ? 0 : mCurParam);
-            mCsiColonSubparam.push_back(mNextParamIsSub);
-        }
-        auto param = [&](size_t idx, int defVal) -> int {
-            if (idx >= mCsiParams.size() || mCsiParams[idx] <= 0) return defVal;
-            return mCsiParams[idx];
-        };
-        auto& grid = activeGrid();
-
-        if (mCsiIntermediate == ' ' && finalByte == 'q') {
-            int style = param(0, 1);
-            if (style <= 2) mCursorShape = gDefaultCursorShape;
-            else if (style <= 4) mCursorShape = 1;
-            else if (style <= 6) mCursorShape = 2;
-            return;
-        }
-
-        if (mCsiPrefix == '>' && finalByte == 'q') {
-            reply += "\x1bP>|Termuxx-C++26(4.0)\x1b\\";
-            return;
-        }
-
-        if (mCsiPrefix == '?') {
-            if (finalByte == 'h' || finalByte == 'l') {
-                bool en = (finalByte == 'h');
-                for (int p : mCsiParams) setDecPrivateMode(p, en);
-            }
-            return;
-        }
-
-        switch (finalByte) {
-            case 'A': mPendingWrap = false; mCursorRow = std::max(mScrollTop, mCursorRow - param(0, 1)); break;
-            case 'B': mPendingWrap = false; mCursorRow = std::min(mScrollBottom, mCursorRow + param(0, 1)); break;
-            case 'C': mPendingWrap = false; mCursorCol = std::min(mCols - 1, mCursorCol + param(0, 1)); break;
-            case 'D': mPendingWrap = false; mCursorCol = std::max(0, mCursorCol - param(0, 1)); break;
-            case 'E': mPendingWrap = false; mCursorCol = 0; mCursorRow = std::min(mScrollBottom, mCursorRow + param(0, 1)); break;
-            case 'F': mPendingWrap = false; mCursorCol = 0; mCursorRow = std::max(mScrollTop, mCursorRow - param(0, 1)); break;
-            case 'G':
-            case '`': mPendingWrap = false; mCursorCol = std::clamp(param(0, 1) - 1, 0, mCols - 1); break;
-            case 'H':
-            case 'f':
-                mPendingWrap = false;
-                mCursorRow = std::clamp(param(0, 1) - 1, 0, mRows - 1);
-                mCursorCol = std::clamp(param(1, 1) - 1, 0, mCols - 1);
-                break;
-            case 'd': mPendingWrap = false; mCursorRow = std::clamp(param(0, 1) - 1, 0, mRows - 1); break;
-            case 'J': {
-                int mode = mCsiParams.empty() ? 0 : mCsiParams[0];
-                if (mode == 0) {
-                    Row& cur = grid[static_cast<size_t>(mCursorRow)];
-                    clearWidePairIfSplit(cur, mCursorCol);
-                    for (int c = mCursorCol; c < mCols; ++c) cur.cells[static_cast<size_t>(c)].reset(mCurFg, mCurBg, 0);
-                    cur.dirty = true;
-                    for (int r = mCursorRow + 1; r < mRows; ++r) grid[static_cast<size_t>(r)].clear(mCurFg, mCurBg, 0);
-                } else if (mode == 1) {
-                    for (int r = 0; r < mCursorRow; ++r) grid[static_cast<size_t>(r)].clear(mCurFg, mCurBg, 0);
-                    Row& cur = grid[static_cast<size_t>(mCursorRow)];
-                    clearWidePairIfSplit(cur, mCursorCol);
-                    for (int c = 0; c <= mCursorCol && c < mCols; ++c) cur.cells[static_cast<size_t>(c)].reset(mCurFg, mCurBg, 0);
-                    cur.dirty = true;
-                } else if (mode == 2 || mode == 3) {
-                    for (int r = 0; r < mRows; ++r) grid[static_cast<size_t>(r)].clear(mCurFg, mCurBg, 0);
-                    if (mode == 3) { mScrollback.clear(); mScrollbackHead = 0; mScrollbackCount = 0; }
-                }
-                break;
-            }
-            case 'K': {
-                int mode = mCsiParams.empty() ? 0 : mCsiParams[0];
-                Row& cur = grid[static_cast<size_t>(mCursorRow)];
-                cur.dirty = true;
-                if (mode == 0) {
-                    clearWidePairIfSplit(cur, mCursorCol);
-                    for (int c = mCursorCol; c < mCols; ++c) cur.cells[static_cast<size_t>(c)].reset(mCurFg, mCurBg, 0);
-                } else if (mode == 1) {
-                    clearWidePairIfSplit(cur, mCursorCol);
-                    for (int c = 0; c <= mCursorCol && c < mCols; ++c) cur.cells[static_cast<size_t>(c)].reset(mCurFg, mCurBg, 0);
-                } else if (mode == 2) {
-                    cur.clear(mCurFg, mCurBg, 0);
-                }
-                break;
-            }
-            case 'L': if (mCursorRow >= mScrollTop && mCursorRow <= mScrollBottom) scrollDown(mCursorRow, mScrollBottom, param(0, 1)); break;
-            case 'M': if (mCursorRow >= mScrollTop && mCursorRow <= mScrollBottom) scrollUp(mCursorRow, mScrollBottom, param(0, 1)); break;
-            case '@': {
-                int count = std::min(param(0, 1), mCols - mCursorCol);
-                Row& cur = grid[static_cast<size_t>(mCursorRow)];
-                cur.dirty = true;
-                clearWidePairIfSplit(cur, mCursorCol);
-                for (int c = mCols - 1; c >= mCursorCol + count; --c) cur.cells[static_cast<size_t>(c)] = cur.cells[static_cast<size_t>(c - count)];
-                for (int c = mCursorCol; c < mCursorCol + count; ++c) cur.cells[static_cast<size_t>(c)].reset(mCurFg, mCurBg, 0);
-                break;
-            }
-            case 'P': {
-                int count = std::min(param(0, 1), mCols - mCursorCol);
-                Row& cur = grid[static_cast<size_t>(mCursorRow)];
-                cur.dirty = true;
-                clearWidePairIfSplit(cur, mCursorCol);
-                if (mCursorCol + count < mCols) clearWidePairIfSplit(cur, mCursorCol + count);
-                for (int c = mCursorCol; c < mCols - count; ++c) cur.cells[static_cast<size_t>(c)] = cur.cells[static_cast<size_t>(c + count)];
-                for (int c = mCols - count; c < mCols; ++c) cur.cells[static_cast<size_t>(c)].reset(mCurFg, mCurBg, 0);
-                break;
-            }
-            case 'X': {
-                int count = std::min(param(0, 1), mCols - mCursorCol);
-                Row& cur = grid[static_cast<size_t>(mCursorRow)];
-                cur.dirty = true;
-                clearWidePairIfSplit(cur, mCursorCol);
-                if (mCursorCol + count - 1 < mCols) clearWidePairIfSplit(cur, mCursorCol + count - 1);
-                for (int c = mCursorCol; c < mCursorCol + count; ++c) cur.cells[static_cast<size_t>(c)].reset(mCurFg, mCurBg, 0);
-                break;
-            }
-            case 'S': scrollUp(mScrollTop, mScrollBottom, param(0, 1)); break;
-            case 'T': scrollDown(mScrollTop, mScrollBottom, param(0, 1)); break;
-            case 'r': {
-                int top = std::clamp(param(0, 1) - 1, 0, mRows - 1);
-                int bottom = std::clamp(param(1, mRows) - 1, 0, mRows - 1);
-                if (top < bottom) { mScrollTop = top; mScrollBottom = bottom; mCursorRow = 0; mCursorCol = 0; mPendingWrap = false; }
-                break;
-            }
-            case 'm': handleSgr(); break;
-            case 's':
-                if (mModes.load(std::memory_order_relaxed) & MODE_ALT_SCREEN) {
-                    mSavedRowAlt = mCursorRow; mSavedColAlt = mCursorCol;
-                } else {
-                    mSavedRowPrimary = mCursorRow; mSavedColPrimary = mCursorCol;
-                }
-                break;
-            case 'u':
-                if (mModes.load(std::memory_order_relaxed) & MODE_ALT_SCREEN) {
-                    mCursorRow = std::clamp(mSavedRowAlt, 0, mRows - 1);
-                    mCursorCol = std::clamp(mSavedColAlt, 0, mCols - 1);
-                } else {
-                    mCursorRow = std::clamp(mSavedRowPrimary, 0, mRows - 1);
-                    mCursorCol = std::clamp(mSavedColPrimary, 0, mCols - 1);
-                }
-                mPendingWrap = false;
-                break;
-            case 'n': {
-                int p = param(0, 0);
-                if (p == 5) reply += "\x1b[0n";
-                else if (p == 6) {
-                    char buf[32];
-                    snprintf(buf, sizeof(buf), "\x1b[%d;%dR", mCursorRow + 1, mCursorCol + 1);
-                    reply += buf;
-                }
-                break;
-            }
-            case 't': {
-                int op = param(0, 0);
-                char buf[64];
-                if (op == 14) {
-                    snprintf(buf, sizeof(buf), "\x1b[4;%d;%dt", mRows * mCellHeightPx, mCols * mCellWidthPx);
-                    reply += buf;
-                } else if (op == 16) {
-                    snprintf(buf, sizeof(buf), "\x1b[6;%d;%dt", mCellHeightPx, mCellWidthPx);
-                    reply += buf;
-                } else if (op == 18) {
-                    snprintf(buf, sizeof(buf), "\x1b[8;%d;%dt", mRows, mCols);
-                    reply += buf;
-                }
-                break;
-            }
-            case 'c':
-                if (mCsiPrefix == 0) reply += "\x1b[?62;22c";
-                else if (mCsiPrefix == '>') reply += "\x1b[>41;350;0c";
-                break;
-            default: break;
-        }
-    }
-
-    void handleOscComplete() noexcept {
-        int32_t kind = 0;
-        char* payload = mtermux_rs_parse_osc_sequence(mOscBuffer.data(), mOscBuffer.size(), &kind);
-        if (payload) {
-            if (kind == 1) {
-                mWindowTitle.assign(payload);
-                mTitleChanged = true;
-            } else if (kind == 2 && payload[0] != '\0') {
-                mOsc52Clipboard.assign(payload);
-                mOsc52Changed = true;
-            }
-            mtermux_rs_free_string(payload);
-        }
-    }
-
-    void processStream(const uint8_t* data, size_t len, std::string& reply) {
-        mPreDeleteCount = 0;
-        size_t i = 0;
-        while (i < len) {
-            if (mState == State::NORMAL && mUtf8BytesNeeded == 0) {
-#if defined(__aarch64__)
-                while (i + 16 <= len && !mPendingWrap && (mCursorCol + 16 < mCols)) {
-                    uint8x16_t chunk = vld1q_u8(data + i);
-                    uint8x16_t ge20 = vcgeq_u8(chunk, vdupq_n_u8(0x20));
-                    uint8x16_t le7e = vcleq_u8(chunk, vdupq_n_u8(0x7E));
-                    uint8x16_t valid = vandq_u8(ge20, le7e);
-                    if (vminvq_u8(valid) != 0xFF) break;
-
-                    Row& row = activeGrid()[static_cast<size_t>(mCursorRow)];
-                    row.dirty = true;
-                    clearWidePairIfSplit(row, mCursorCol);
-                    clearWidePairIfSplit(row, mCursorCol + 15);
-                    for (int k = 0; k < 16; ++k) {
-                        Cell& c = row.cells[static_cast<size_t>(mCursorCol + k)];
-                        c.codepoint = data[i + k];
-                        c.fg = mCurFg;
-                        c.bg = mCurBg;
-                        c.flags = mCurFlags;
-                    }
-                    mCursorCol += 16;
-                    i += 16;
-                }
-                if (i >= len) break;
-#endif
-                uint8_t b = data[i];
-                if (b >= 0x20 && b <= 0x7E) {
-                    emitCodepoint(b);
-                    i++;
-                    continue;
-                } else if (b < 0x20 || b == 0x7F) {
-                    if (b != 0x7F) handleControlChar(b);
-                    i++;
-                    continue;
-                }
-            }
-
-            uint8_t b = data[i++];
-
-            if (mState == State::NORMAL) {
-                if ((b & 0x80) == 0) {
-                    mUtf8BytesNeeded = 0;
-                    if (b < 0x20) handleControlChar(b);
-                    else if (b < 0x7F) emitCodepoint(b);
-                } else if ((b & 0xC0) == 0x80) {
-                    if (mUtf8BytesNeeded > 0) {
-                        mUtf8Codepoint = (mUtf8Codepoint << 6) | (b & 0x3F);
-                        if (--mUtf8BytesNeeded == 0) emitCodepoint(mUtf8Codepoint);
-                    }
-                } else if ((b & 0xE0) == 0xC0) {
-                    mUtf8Codepoint = b & 0x1F; mUtf8BytesNeeded = 1;
-                } else if ((b & 0xF0) == 0xE0) {
-                    mUtf8Codepoint = b & 0x0F; mUtf8BytesNeeded = 2;
-                } else if ((b & 0xF8) == 0xF0) {
-                    mUtf8Codepoint = b & 0x07; mUtf8BytesNeeded = 3;
-                } else {
-                    mUtf8BytesNeeded = 0;
-                }
-                continue;
-            }
-
-            switch (mState) {
-                case State::ESC:
-                    if (b == '[') {
-                        mState = State::CSI;
-                        mCsiPrefix = 0;
-                        mCsiIntermediate = 0;
-                        mCsiParams.clear();
-                        mCsiColonSubparam.clear();
-                        mNextParamIsSub = false;
-                        mCurParam = -1;
-                    } else if (b == ']') {
-                        mState = State::OSC; mOscBuffer.clear();
-                    } else if (b == '(' || b == ')' || b == '*' || b == '+') {
-                        mState = State::CHARSET;
-                    } else {
-                        if (b == '7') {
-                            if (mModes.load(std::memory_order_relaxed) & MODE_ALT_SCREEN) {
-                                mSavedRowAlt = mCursorRow; mSavedColAlt = mCursorCol;
-                            } else {
-                                mSavedRowPrimary = mCursorRow; mSavedColPrimary = mCursorCol;
-                            }
-                            mSavedFg = mCurFg; mSavedBg = mCurBg; mSavedFlags = mCurFlags;
-                        } else if (b == '8') {
-                            if (mModes.load(std::memory_order_relaxed) & MODE_ALT_SCREEN) {
-                                mCursorRow = std::clamp(mSavedRowAlt, 0, mRows - 1);
-                                mCursorCol = std::clamp(mSavedColAlt, 0, mCols - 1);
-                            } else {
-                                mCursorRow = std::clamp(mSavedRowPrimary, 0, mRows - 1);
-                                mCursorCol = std::clamp(mSavedColPrimary, 0, mCols - 1);
-                            }
-                            mCurFg = mSavedFg; mCurBg = mSavedBg; mCurFlags = mSavedFlags; mPendingWrap = false;
-                        } else if (b == 'D') lineFeed();
-                        else if (b == 'E') { mCursorCol = 0; lineFeed(); }
-                        else if (b == 'M') reverseIndex();
-                        else if (b == 'c') resetLocked();
-                        mState = State::NORMAL;
-                    }
-                    break;
-                case State::CHARSET: mState = State::NORMAL; break;
-                case State::CSI:
-                    if (b == 0x1B) mState = State::ESC;
-                    else if (b >= '0' && b <= '9') {
-                        int cur = (mCurParam < 0) ? 0 : mCurParam;
-                        if (cur < 65535) {
-                            cur = cur * 10 + (b - '0');
-                            if (cur > 65535) cur = 65535;
+    [[nodiscard]] bool isCurrentlyRootOrSu() const noexcept {
+        if (mIsRoot) return true;
+        int fd = mPtyFd;
+        int shellPid = mShellPid;
+        if (fd >= 0 && shellPid > 0) {
+            pid_t fgPgrp = tcgetpgrp(fd);
+            if (fgPgrp > 0 && fgPgrp != shellPid) {
+                if (kill(fgPgrp, 0) < 0 && errno == EPERM) return true;
+                char pathBuf[64];
+                snprintf(pathBuf, sizeof(pathBuf), "/proc/%d", static_cast<int>(fgPgrp));
+                struct stat st{};
+                if (stat(pathBuf, &st) == 0 && st.st_uid == 0) return true;
+                snprintf(pathBuf, sizeof(pathBuf), "/proc/%d/comm", static_cast<int>(fgPgrp));
+                int cfd = open(pathBuf, O_RDONLY | O_CLOEXEC);
+                if (cfd >= 0) {
+                    char comm[32] = {0};
+                    ssize_t n = read(cfd, comm, sizeof(comm) - 1);
+                    close(cfd);
+                    if (n > 0) {
+                        for (ssize_t i = 0; i < n; ++i) {
+                            if (comm[i] == '\n' || comm[i] == '\r') { comm[i] = '\0'; break; }
                         }
-                        mCurParam = cur;
-                    } else if (b == ';' || b == ':') {
-                        if (mCsiParams.size() < 32) {
-                            mCsiParams.push_back(mCurParam < 0 ? 0 : mCurParam);
-                            mCsiColonSubparam.push_back(mNextParamIsSub);
+                        if (strcmp(comm, "su") == 0 || strcmp(comm, "sudo") == 0 ||
+                            strcmp(comm, "tsu") == 0 || strcmp(comm, "ksud") == 0 ||
+                            strcmp(comm, "magisk") == 0) {
+                            return true;
                         }
-                        mNextParamIsSub = (b == ':');
-                        mCurParam = -1;
-                    } else if (b >= '<' && b <= '?') mCsiPrefix = static_cast<char>(b);
-                    else if (b >= 0x20 && b <= 0x2F) mCsiIntermediate = static_cast<char>(b);
-                    else if (b >= 0x40 && b <= 0x7E) { dispatchCsi(static_cast<char>(b), reply); mState = State::NORMAL; }
-                    else if (b < 0x20) handleControlChar(b);
-                    break;
-                case State::OSC:
-                    if (b == 0x07) { handleOscComplete(); mState = State::NORMAL; }
-                    else if (b == 0x1B) mState = State::OSC_ESC;
-                    else if (mOscBuffer.size() < 8192) mOscBuffer.push_back(static_cast<char>(b));
-                    break;
-                case State::OSC_ESC:
-                    if (b == '\\') handleOscComplete();
-                    mState = State::NORMAL;
-                    break;
-                default: mState = State::NORMAL; break;
+                    }
+                }
             }
         }
-        if (!(mModes.load(std::memory_order_relaxed) & MODE_SYNC_OUTPUT)) {
-            mFrameDirty.store(true, std::memory_order_release);
-        }
+        lock();
+        bool rootPrompt = mtermux_rs_vt_has_root_prompt(mVt);
+        unlock();
+        return rootPrompt;
     }
 
     static void* readerThreadEntry(void* arg) {
@@ -1556,7 +391,7 @@ public:
                 pfds[1].events = POLLIN;
                 nfds = 2;
             }
-            bool syncOut = (mModes.load(std::memory_order_relaxed) & MODE_SYNC_OUTPUT) != 0;
+            lock(); bool syncOut = (modesLocked() & MODE_SYNC_OUTPUT) != 0; unlock();
             bool inBg = mtermux_rs_power_is_background();
             MtermuxPowerDecision idleDec{};
             mtermux_rs_power_decide(inBg, syncOut, false, &idleDec);
@@ -1570,10 +405,11 @@ public:
                 break;
             }
             if (prc == 0) {
-                if (mModes.load(std::memory_order_relaxed) & MODE_SYNC_OUTPUT) {
-                    mFrameDirty.store(true, std::memory_order_release);
-                    notifySurfaceFromNative();
-                }
+                lock();
+                bool needNotify = (modesLocked() & MODE_SYNC_OUTPUT) != 0;
+                if (needNotify) markAllDirtyLocked();
+                unlock();
+                if (needNotify) notifySurfaceFromNative();
                 continue;
             }
 
@@ -1591,7 +427,7 @@ public:
                 }
                 bool isBurst = (n >= 8192);
                 inBg = mtermux_rs_power_is_background();
-                syncOut = (mModes.load(std::memory_order_relaxed) & MODE_SYNC_OUTPUT) != 0;
+                lock(); syncOut = (modesLocked() & MODE_SYNC_OUTPUT) != 0; unlock();
                 MtermuxPowerDecision dec{};
                 mtermux_rs_power_decide(inBg, syncOut, isBurst, &dec);
                 if (inBg) {
@@ -1600,16 +436,16 @@ public:
                 }
                 reply.clear();
                 lock();
-                processStream(buf, static_cast<size_t>(n), reply);
+                feedStreamLocked(buf, static_cast<size_t>(n), reply);
                 // Batch-drain additional immediately available kernel PTY chunks under the same lock
                 for (int b = 0; b < dec.max_drain_batches; ++b) {
                     struct pollfd bpfd{fd, POLLIN, 0};
                     if (poll(&bpfd, 1, 0) <= 0 || !(bpfd.revents & POLLIN)) break;
                     ssize_t bn = read(fd, buf, sizeof(buf));
                     if (bn <= 0) break;
-                    processStream(buf, static_cast<size_t>(bn), reply);
+                    feedStreamLocked(buf, static_cast<size_t>(bn), reply);
                 }
-                bool shouldWake = (dec.notify_ui != 0) && !(mModes.load(std::memory_order_relaxed) & MODE_SYNC_OUTPUT);
+                bool shouldWake = (dec.notify_ui != 0) && !(modesLocked() & MODE_SYNC_OUTPUT);
                 unlock();
                 if (!reply.empty()) writeAllFd(fd, reply.data(), reply.size());
                 if (shouldWake) notifySurfaceFromNative();
@@ -1637,8 +473,8 @@ public:
                  mExitCode.load(std::memory_order_relaxed));
         std::string dummy;
         lock();
-        mModes.fetch_and(~MODE_SYNC_OUTPUT, std::memory_order_relaxed);
-        processStream(reinterpret_cast<const uint8_t*>(exitMsg), strlen(exitMsg), dummy);
+        mtermux_rs_vt_clear_sync_output(mVt);
+        feedStreamLocked(reinterpret_cast<const uint8_t*>(exitMsg), strlen(exitMsg), dummy);
         unlock();
         notifySurfaceFromNative();
 
@@ -1898,8 +734,8 @@ static void restartEngineIfExited(TerminalEngine* engine, const char* nativeLibD
     if (!engine || engine->mRunning.load(std::memory_order_acquire)) return;
     engine->stopSession();
     engine->lock();
-    int r = engine->mRows;
-    int c = engine->mCols;
+    int r = engine->rowsLocked();
+    int c = engine->colsLocked();
     int cw = engine->mCellWidthPx;
     int ch = engine->mCellHeightPx;
     engine->mStarted = false;
@@ -1931,7 +767,7 @@ static std::shared_ptr<TerminalEngine> getActiveEngineSafe() noexcept {
 
 static bool sendKeyCodeInternal(TerminalEngine* engine, int keyCode, int metaState) noexcept {
     if (!engine) return false;
-    bool appCursor = (engine->mModes.load(std::memory_order_relaxed) & MODE_APP_CURSOR_KEYS) != 0;
+    engine->lock(); bool appCursor = (engine->modesLocked() & MODE_APP_CURSOR_KEYS) != 0; engine->unlock();
     uint8_t buf[32];
     size_t n = mtermux_rs_encode_key_event(keyCode, metaState, appCursor, buf, sizeof(buf));
     if (n > 0) {
@@ -2137,7 +973,10 @@ Java_com_mtermux_app_TermuxActivity_nativeResizeActive(
 JNIEXPORT jboolean JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeConsumeFrameDirty(JNIEnv* /*env*/, jclass /*clazz*/) {
     auto eng = getActiveEngineSafe();
-    bool d = eng && eng->mFrameDirty.exchange(false, std::memory_order_acq_rel);
+    if (!eng) return JNI_FALSE;
+    eng->lock();
+    bool d = mtermux_rs_vt_consume_frame_dirty(eng->mVt);
+    eng->unlock();
     return d ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -2146,14 +985,12 @@ Java_com_mtermux_app_TermuxActivity_nativeConsumeOsc52Clipboard(JNIEnv* env, jcl
     auto eng = getActiveEngineSafe();
     if (!eng) return nullptr;
     eng->lock();
-    if (!eng->mOsc52Changed) {
-        eng->unlock();
-        return nullptr;
-    }
-    eng->mOsc52Changed = false;
-    std::string clip = eng->mOsc52Clipboard;
+    char* clip = mtermux_rs_vt_consume_osc52(eng->mVt);
     eng->unlock();
-    return toJStringSafe(env, clip);
+    if (!clip) return nullptr;
+    std::string out(clip);
+    mtermux_rs_free_string(clip);
+    return toJStringSafe(env, out);
 }
 
 // ============================================================================
@@ -2164,29 +1001,23 @@ Java_com_mtermux_app_TermuxActivity_nativeStartTextSelection(
     JNIEnv* /*env*/, jclass /*clazz*/, jint scrollOffset, jint screenCol, jint screenRow) {
     auto eng = getActiveEngineSafe();
     if (eng) {
-        eng->startSelectionAt(scrollOffset, screenCol, screenRow);
+        eng->lock();
+        mtermux_rs_vt_start_selection(eng->mVt, scrollOffset, screenCol, screenRow);
+        eng->unlock();
     }
 }
 
 
 JNIEXPORT jint JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeOnSelectionTouchPx(
-    JNIEnv* /*env*/,
-    jclass /*clazz*/,
-    jint action,
-    jint scrollOffset,
-    jfloat touchX,
-    jfloat touchY,
-    jfloat cellW,
-    jfloat cellH,
-    jfloat viewW,
-    jfloat viewH,
-    jfloat radiusPx) {
+    JNIEnv* /*env*/, jclass /*clazz*/, jint action, jint scrollOffset,
+    jfloat touchX, jfloat touchY, jfloat cellW, jfloat cellH, jfloat viewW, jfloat viewH, jfloat radiusPx) {
     auto eng = getActiveEngineSafe();
     int res = 0;
     if (eng) {
         eng->lock();
-        res = eng->onSelectionTouchLocked(action, scrollOffset, touchX, touchY, cellW, cellH, viewW, viewH, radiusPx);
+        res = mtermux_rs_vt_on_selection_touch(
+            eng->mVt, action, scrollOffset, touchX, touchY, cellW, cellH, viewW, viewH, radiusPx);
         eng->unlock();
     }
     return res;
@@ -2194,21 +1025,14 @@ Java_com_mtermux_app_TermuxActivity_nativeOnSelectionTouchPx(
 
 JNIEXPORT jboolean JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeGetSelectionGeometryPx(
-    JNIEnv* env,
-    jclass /*clazz*/,
-    jint scrollOffset,
-    jfloat cellW,
-    jfloat cellH,
-    jfloat viewW,
-    jfloat viewH,
-    jfloat radiusPx,
-    jfloatArray outGeom) {
+    JNIEnv* env, jclass /*clazz*/, jint scrollOffset,
+    jfloat cellW, jfloat cellH, jfloat viewW, jfloat viewH, jfloat radiusPx, jfloatArray outGeom) {
     auto eng = getActiveEngineSafe();
-    float geom[14] = {0};
+    float geom[14]{};
     bool ok = false;
     if (eng) {
         eng->lock();
-        ok = eng->computeSelectionGeometryLocked(scrollOffset, cellW, cellH, viewW, viewH, radiusPx, geom);
+        ok = mtermux_rs_vt_compute_selection_geometry(eng->mVt, scrollOffset, cellW, cellH, viewW, viewH, radiusPx, geom);
         eng->unlock();
     }
     if (ok && outGeom && env->GetArrayLength(outGeom) >= 14) {
@@ -2220,7 +1044,10 @@ Java_com_mtermux_app_TermuxActivity_nativeGetSelectionGeometryPx(
 JNIEXPORT jboolean JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeStopTextSelection(JNIEnv* /*env*/, jclass /*clazz*/) {
     auto eng = getActiveEngineSafe();
-    bool stopped = eng && eng->stopSelection();
+    if (!eng) return JNI_FALSE;
+    eng->lock();
+    bool stopped = mtermux_rs_vt_stop_selection(eng->mVt);
+    eng->unlock();
     return stopped ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -2229,7 +1056,7 @@ Java_com_mtermux_app_TermuxActivity_nativeIsSelectingText(JNIEnv* /*env*/, jclas
     auto eng = getActiveEngineSafe();
     if (!eng) return JNI_FALSE;
     eng->lock();
-    bool active = eng->mSelActive;
+    bool active = mtermux_rs_vt_is_selection_active(eng->mVt);
     eng->unlock();
     return active ? JNI_TRUE : JNI_FALSE;
 }
@@ -2239,14 +1066,7 @@ Java_com_mtermux_app_TermuxActivity_nativeSelectAll(JNIEnv* /*env*/, jclass /*cl
     auto eng = getActiveEngineSafe();
     if (eng) {
         eng->lock();
-        int modes = eng->mModes.load(std::memory_order_relaxed);
-        int clampedOffset = (modes & MODE_ALT_SCREEN) ? 0 : std::clamp<int>(scrollOffset, 0, eng->mScrollbackCount);
-        eng->mSelActive = true;
-        eng->mSelY1 = -clampedOffset;
-        eng->mSelX1 = 0;
-        eng->mSelY2 = eng->mRows - 1 - clampedOffset;
-        eng->mSelX2 = eng->mCols - 1;
-        eng->markAllDirtyLocked();
+        mtermux_rs_vt_select_visible_page(eng->mVt, scrollOffset);
         eng->unlock();
     }
 }
@@ -2254,12 +1074,13 @@ Java_com_mtermux_app_TermuxActivity_nativeSelectAll(JNIEnv* /*env*/, jclass /*cl
 
 JNIEXPORT jstring JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeGetSelectedText(JNIEnv* env, jclass /*clazz*/) {
-    auto engine = getActiveEngineSafe();
-    if (!engine) return toJStringSafe(env, std::string(""));
-
-    engine->lock();
-    std::string out = engine->extractSelectedTextLocked();
-    engine->unlock();
+    auto eng = getActiveEngineSafe();
+    if (!eng) return toJStringSafe(env, std::string(""));
+    eng->lock();
+    char* text = mtermux_rs_vt_extract_selected_text(eng->mVt);
+    eng->unlock();
+    std::string out = text ? std::string(text) : std::string();
+    mtermux_rs_free_string(text);
     return toJStringSafe(env, out);
 }
 
@@ -2308,7 +1129,7 @@ Java_com_mtermux_app_TermuxActivity_nativeDispatchCustomKey(JNIEnv* env, jclass 
             restartEngineIfExited(eng.get(), libDir.c_str());
             return mask;
         }
-        bool appCursor = (eng->mModes.load(std::memory_order_relaxed) & MODE_APP_CURSOR_KEYS) != 0;
+        eng->lock(); bool appCursor = (eng->modesLocked() & MODE_APP_CURSOR_KEYS) != 0; eng->unlock();
         uint8_t kbuf[256];
         size_t n = mtermux_rs_encode_custom_key(label.c_str(), ctrl, alt, appCursor, kbuf, sizeof(kbuf));
         if (n > 0) {
@@ -2371,7 +1192,7 @@ Java_com_mtermux_app_TermuxActivity_nativeSendText(
     }
 
     if (isPaste) {
-        if ((engine->mModes.load(std::memory_order_relaxed) & MODE_BRACKETED_PASTE) != 0) {
+        engine->lock(); bool bp = (engine->modesLocked() & MODE_BRACKETED_PASTE) != 0; engine->unlock(); if (bp) {
             std::string wrapped = "\x1b[200~" + sanitized + "\x1b[201~";
             engine->writeToPty(wrapped.data(), wrapped.size());
         } else {
@@ -2423,13 +1244,13 @@ Java_com_mtermux_app_TermuxActivity_nativeSendMouse(
     JNIEnv* /*env*/, jclass /*clazz*/, jint button, jint col, jint row, jboolean pressed) {
     auto engine = getActiveEngineSafe();
     if (!engine) return;
-    int modes = engine->mModes.load(std::memory_order_relaxed);
+    engine->lock();
+    int modes = engine->modesLocked();
+    int maxC = engine->colsLocked();
+    int maxR = engine->rowsLocked();
+    engine->unlock();
     if ((modes & MODE_MOUSE_TRACKING) == 0) return;
     if ((modes & MODE_MOUSE_SGR) != 0) {
-        engine->lock();
-        int maxC = engine->mCols;
-        int maxR = engine->mRows;
-        engine->unlock();
         uint8_t buf[48];
         size_t n = mtermux_rs_encode_sgr_mouse(
             static_cast<int32_t>(button),
@@ -2451,7 +1272,7 @@ Java_com_mtermux_app_TermuxActivity_nativeGetActiveScrollback(JNIEnv* /*env*/, j
     auto eng = getActiveEngineSafe();
     if (!eng) return 0;
     eng->lock();
-    int sb = (eng->mModes.load(std::memory_order_relaxed) & MODE_ALT_SCREEN) ? 0 : eng->mScrollbackCount;
+    int sb = mtermux_rs_vt_get_scrollback(eng->mVt);
     eng->unlock();
     return sb;
 }
@@ -2459,14 +1280,10 @@ Java_com_mtermux_app_TermuxActivity_nativeGetActiveScrollback(JNIEnv* /*env*/, j
 JNIEXPORT jboolean JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeIsRowDirty(JNIEnv* /*env*/, jclass /*clazz*/, jint screenRow) {
     auto eng = getActiveEngineSafe();
-    bool dirty = false;
-    if (eng) {
-        eng->lock();
-        if (screenRow >= 0 && screenRow < eng->mRows) {
-            dirty = eng->activeGrid()[static_cast<size_t>(screenRow)].dirty;
-        }
-        eng->unlock();
-    }
+    if (!eng) return JNI_FALSE;
+    eng->lock();
+    bool dirty = mtermux_rs_vt_is_row_dirty(eng->mVt, screenRow);
+    eng->unlock();
     return dirty ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -2475,13 +1292,9 @@ Java_com_mtermux_app_TermuxActivity_nativeClearDirtyFlags(JNIEnv* /*env*/, jclas
     auto eng = getActiveEngineSafe();
     if (eng) {
         eng->lock();
-        for (auto& r : eng->activeGrid()) r.dirty = false;
+        mtermux_rs_vt_clear_dirty_flags(eng->mVt);
         eng->unlock();
     }
-}
-
-static int findPromptEndColOnRow(const Row& row, int cursorCol) noexcept {
-    return static_cast<int>(mtermux_rs_find_prompt_end_col(row.cells.data(), row.cells.size(), cursorCol));
 }
 
 static jint packEngineRowRenderViaRust(
@@ -2492,55 +1305,25 @@ static jint packEngineRowRenderViaRust(
     jintArray outBgRuns,
     jintArray outGlyphs) noexcept {
     if (!engine) return 0;
-    int maxBgRuns = static_cast<int>(env->GetArrayLength(outBgRuns)) / 3;
-    int maxGlyphs = static_cast<int>(env->GetArrayLength(outGlyphs)) / 4;
-    if (maxBgRuns <= 0 || maxGlyphs <= 0) return 0;
+    jsize bgLen = env->GetArrayLength(outBgRuns);
+    jsize glLen = env->GetArrayLength(outGlyphs);
+    if (bgLen < 3 || glLen < 4) return 0;
 
     engine->lock();
-    int modes = engine->mModes.load(std::memory_order_relaxed);
-    int clampedOffset = (modes & MODE_ALT_SCREEN) ? 0 : std::clamp<int>(scrollOffset, 0, engine->mScrollbackCount);
-    int logicalY = screenRow - clampedOffset;
-    if ((modes & MODE_ALT_SCREEN) ? (logicalY < 0 || logicalY >= engine->mRows)
-                                  : (logicalY < -engine->mScrollbackCount || logicalY >= engine->mRows)) {
-        engine->unlock();
-        return 0;
-    }
-    const Row& row = engine->getRowByLogicalY(logicalY);
-    int cols = std::min<int>(engine->mCols, static_cast<int>(row.cells.size()));
-
-    // Compute selected column range [selStart, selEnd] on this logicalY row
-    int selStart = -1;
-    int selEnd = -1;
-    if (engine->mSelActive) {
-        for (int c = 0; c < cols; ++c) {
-            if (engine->isLogicalCellSelected(logicalY, c)) {
-                if (selStart < 0) selStart = c;
-                selEnd = c;
-            }
-        }
-    }
-
     auto* bgPtr = static_cast<jint*>(env->GetPrimitiveArrayCritical(outBgRuns, nullptr));
     auto* glPtr = static_cast<jint*>(env->GetPrimitiveArrayCritical(outGlyphs, nullptr));
-
     jint packed = 0;
     if (bgPtr && glPtr) {
-        static_assert(sizeof(Cell) == 16 && alignof(Cell) == 16, "Cell ABI mismatch with Rust VtCell");
-        packed = static_cast<jint>(mtermux_rs_pack_row_render(
-            row.cells.data(),
-            static_cast<size_t>(cols),
-            static_cast<int32_t>(selStart),
-            static_cast<int32_t>(selEnd),
-            (logicalY == engine->mCursorRow),
-            static_cast<int32_t>(engine->mCursorCol),
-            static_cast<int32_t>(engine->mPreDeleteCount),
+        packed = static_cast<jint>(mtermux_rs_vt_pack_row_render(
+            engine->mVt,
+            static_cast<int32_t>(screenRow),
+            static_cast<int32_t>(scrollOffset),
             reinterpret_cast<int32_t*>(bgPtr),
-            static_cast<int32_t>(maxBgRuns),
+            static_cast<size_t>(bgLen),
             reinterpret_cast<int32_t*>(glPtr),
-            static_cast<int32_t>(maxGlyphs)
+            static_cast<size_t>(glLen)
         ));
     }
-
     if (glPtr) env->ReleasePrimitiveArrayCritical(outGlyphs, glPtr, 0);
     if (bgPtr) env->ReleasePrimitiveArrayCritical(outBgRuns, bgPtr, 0);
     engine->unlock();
@@ -2559,8 +1342,9 @@ Java_com_mtermux_app_TermuxActivity_nativeSetDefaultCursorShape(JNIEnv* /*env*/,
     gDefaultCursorShape = std::clamp<int>(shape, 0, 2);
     for (auto& eng : gSessions) {
         if (eng) {
-            eng->mCursorShape = gDefaultCursorShape;
-            eng->markAllDirty();
+            eng->lock();
+            mtermux_rs_vt_set_default_cursor_shape(eng->mVt, gDefaultCursorShape);
+            eng->unlock();
         }
     }
     pthread_mutex_unlock(&gGlobalMutex);
@@ -2571,43 +1355,20 @@ Java_com_mtermux_app_TermuxActivity_nativeSetPreDeleteCount(JNIEnv* /*env*/, jcl
     auto eng = getActiveEngineSafe();
     if (!eng) return;
     eng->lock();
-    int maxDeletable = 0;
-    if (eng->mCursorRow >= 0 && eng->mCursorRow < eng->mRows) {
-        const Row& row = eng->activeGrid()[static_cast<size_t>(eng->mCursorRow)];
-        int startC = findPromptEndColOnRow(row, eng->mCursorCol);
-        maxDeletable = std::max(0, eng->mCursorCol - startC);
-    }
-    int clamped = std::clamp(static_cast<int>(count), 0, maxDeletable);
-    if (eng->mPreDeleteCount != clamped) {
-        eng->mPreDeleteCount = clamped;
-        if (eng->mCursorRow >= 0 && eng->mCursorRow < eng->mRows) {
-            eng->activeGrid()[static_cast<size_t>(eng->mCursorRow)].dirty = true;
-        }
-        eng->mFrameDirty.store(true, std::memory_order_release);
-    }
+    mtermux_rs_vt_set_pre_delete_count(eng->mVt, count);
     eng->unlock();
-    notifySurfaceFromNative();
 }
 
 JNIEXPORT jstring JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeGetInputLineBeforeCursor(JNIEnv* env, jclass /*clazz*/) {
     auto eng = getActiveEngineSafe();
     if (!eng) return toJStringSafe(env, std::string(""));
-    std::string line;
     eng->lock();
-    if (eng->mCursorRow >= 0 && eng->mCursorRow < eng->mRows) {
-        const Row& row = eng->activeGrid()[static_cast<size_t>(eng->mCursorRow)];
-        int maxC = std::min(eng->mCursorCol, static_cast<int>(row.cells.size()));
-        int startC = findPromptEndColOnRow(row, eng->mCursorCol);
-        for (int c = startC; c < maxC; ++c) {
-            const Cell& cell = row.cells[static_cast<size_t>(c)];
-            if (cell.flags & FLAG_WIDE_TRAIL) continue;
-            uint32_t cp = (cell.codepoint == 0) ? ' ' : cell.codepoint;
-            appendUtf8(line, cp);
-        }
-    }
+    char* line = mtermux_rs_vt_get_input_line_before_cursor(eng->mVt);
     eng->unlock();
-    return toJStringSafe(env, line);
+    std::string out = line ? std::string(line) : std::string();
+    mtermux_rs_free_string(line);
+    return toJStringSafe(env, out);
 }
 
 static std::string jstringToStdString(JNIEnv* env, jstring jStr) {
@@ -2895,53 +1656,32 @@ Java_com_mtermux_app_TermuxActivity_nativeGetInstalledPackages(JNIEnv* env, jcla
 JNIEXPORT jint JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeGetCursorState(JNIEnv* /*env*/, jclass /*clazz*/) {
     auto eng = getActiveEngineSafe();
-    int state = -1;
-    if (eng) {
-        eng->lock();
-        if (eng->mCursorVisible) {
-            state = ((eng->mCursorShape & 3) << 29) |
-                    ((eng->mCursorRow & 0x1FFF) << 16) |
-                    (eng->mCursorCol & 0xFFFF);
-        }
-        eng->unlock();
-    }
+    if (!eng) return -1;
+    eng->lock();
+    int state = mtermux_rs_vt_get_cursor_state(eng->mVt);
+    eng->unlock();
     return state;
 }
 
 JNIEXPORT jint JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeGetModesMask(JNIEnv* /*env*/, jclass /*clazz*/) {
     auto eng = getActiveEngineSafe();
-    return eng ? eng->mModes.load(std::memory_order_relaxed) : 0;
+    if (!eng) return 0;
+    eng->lock();
+    int m = eng->modesLocked();
+    eng->unlock();
+    return m;
 }
 
 JNIEXPORT jstring JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeGetTranscriptText(JNIEnv* env, jclass /*clazz*/) {
-    auto engine = getActiveEngineSafe();
-    if (!engine) return toJStringSafe(env, std::string(""));
-
-    std::string out;
-    out.reserve(16384);
-
-    engine->lock();
-    int sbCount = (engine->mModes.load(std::memory_order_relaxed) & MODE_ALT_SCREEN) ? 0 : engine->mScrollbackCount;
-    for (int i = -sbCount; i < engine->mRows; ++i) {
-        const Row& row = engine->getRowByLogicalY(i);
-        int lastNonSpace = -1;
-        for (int c = static_cast<int>(row.cells.size()) - 1; c >= 0; --c) {
-            if (row.cells[static_cast<size_t>(c)].codepoint != ' ' &&
-                !(row.cells[static_cast<size_t>(c)].flags & FLAG_WIDE_TRAIL)) {
-                lastNonSpace = c;
-                break;
-            }
-        }
-        for (int c = 0; c <= lastNonSpace; ++c) {
-            const Cell& cell = row.cells[static_cast<size_t>(c)];
-            if (cell.flags & FLAG_WIDE_TRAIL) continue;
-            appendUtf8(out, cell.codepoint);
-        }
-        if (!row.wrapped && i < engine->mRows - 1) out.push_back('\n');
-    }
-    engine->unlock();
+    auto eng = getActiveEngineSafe();
+    if (!eng) return toJStringSafe(env, std::string(""));
+    eng->lock();
+    char* text = mtermux_rs_vt_get_transcript_text(eng->mVt);
+    eng->unlock();
+    std::string out = text ? std::string(text) : std::string();
+    mtermux_rs_free_string(text);
     return toJStringSafe(env, out);
 }
 
@@ -3008,25 +1748,7 @@ Java_com_mtermux_app_TermuxActivity_nativeSetMaxScrollback(JNIEnv* /*env*/, jcla
     for (auto& eng : gSessions) {
         if (eng) {
             eng->lock();
-            if (eng->mScrollbackCount > 0 && !eng->mScrollback.empty()) {
-                int oldCap = static_cast<int>(eng->mScrollback.size());
-                int keep = std::min(eng->mScrollbackCount, clamped);
-                int drop = eng->mScrollbackCount - keep;
-                std::vector<Row> linearized;
-                linearized.reserve(static_cast<size_t>(keep));
-                for (int i = 0; i < keep; ++i) {
-                    int idx = (eng->mScrollbackHead + drop + i) % oldCap;
-                    linearized.push_back(std::move(eng->mScrollback[static_cast<size_t>(idx)]));
-                }
-                eng->mScrollback = std::move(linearized);
-                eng->mScrollbackHead = 0;
-                eng->mScrollbackCount = keep;
-            } else {
-                eng->mScrollback.clear();
-                eng->mScrollbackHead = 0;
-                eng->mScrollbackCount = 0;
-            }
-            eng->mMaxScrollback = clamped;
+            mtermux_rs_vt_set_max_scrollback(eng->mVt, clamped);
             eng->unlock();
         }
     }
@@ -3183,33 +1905,22 @@ Java_com_mtermux_app_TermuxActivity_nativeResizeSessionAt(
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_mtermux_app_TermuxActivity_nativeConsumeSessionFrameDirty(
-    JNIEnv* /*env*/,
-    jclass /*clazz*/,
-    jint index
-) {
+Java_com_mtermux_app_TermuxActivity_nativeConsumeSessionFrameDirty(JNIEnv* /*env*/, jclass /*clazz*/, jint index) {
     auto eng = getEngineAtIndexSafe(static_cast<int>(index));
-    bool d = eng && eng->mFrameDirty.exchange(false, std::memory_order_acq_rel);
+    if (!eng) return JNI_FALSE;
+    eng->lock();
+    bool d = mtermux_rs_vt_consume_frame_dirty(eng->mVt);
+    eng->unlock();
     return d ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jint JNICALL
-Java_com_mtermux_app_TermuxActivity_nativeGetSessionCursorState(
-    JNIEnv* /*env*/,
-    jclass /*clazz*/,
-    jint index
-) {
+Java_com_mtermux_app_TermuxActivity_nativeGetSessionCursorState(JNIEnv* /*env*/, jclass /*clazz*/, jint index) {
     auto eng = getEngineAtIndexSafe(static_cast<int>(index));
-    int state = -1;
-    if (eng) {
-        eng->lock();
-        if (eng->mCursorVisible) {
-            state = ((eng->mCursorShape & 3) << 29) |
-                    ((eng->mCursorRow & 0x1FFF) << 16) |
-                    (eng->mCursorCol & 0xFFFF);
-        }
-        eng->unlock();
-    }
+    if (!eng) return -1;
+    eng->lock();
+    int state = mtermux_rs_vt_get_cursor_state(eng->mVt);
+    eng->unlock();
     return state;
 }
 
