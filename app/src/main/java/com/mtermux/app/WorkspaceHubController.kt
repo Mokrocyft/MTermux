@@ -583,7 +583,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         clipToPadding = false
     }
 
-    val sessionsOuterPillView: View? = if (::tabOuterContainer.isInitialized) tabOuterContainer else (tabStrip.parent as? View)
+    val sessionsOuterPillView: View? = if (isTabOuterContainerReady) tabOuterContainer else (tabStrip.parent as? View)
     val startSessionsPillWidth = (sessionsOuterPillView?.width ?: 0).takeIf { it > 0 } ?: dp(68)
     val pillInnerH = dp(31) // Exact same 31dp inner height (+ 4dp*2 outer padding = 39dp total) as Sessions!
     val pillOuterR = pillInnerH * 0.5f

@@ -350,7 +350,7 @@ internal fun TermuxActivity.rebuildTabs(
     closedTabWasRoot: Boolean = false,
     closedTabText: String = ""
 ) {
-    if (!::tabSlidingIndicator.isInitialized) return
+    if (!isTabSlidingIndicatorReady) return
     (tabStrip.tag as? ValueAnimator)?.cancel()
     tabSlidingIndicator.visibility = View.GONE
 
@@ -422,8 +422,8 @@ internal fun TermuxActivity.rebuildTabs(
             val baseW = inactiveTabW + (activeTabW - inactiveTabW) * selF
             val wPx = (baseW + deltaW[i]).roundToInt().coerceAtLeast(dp(32))
 
-            val scrollX = if (::tabScroll.isInitialized) tabScroll.scrollX else 0
-            val viewportW = if (::tabScroll.isInitialized && tabScroll.width > 0) tabScroll.width else 99999
+            val scrollX = if (isTabScrollReady) tabScroll.scrollX else 0
+            val viewportW = if (isTabScrollReady && tabScroll.width > 0) tabScroll.width else 99999
             val tvCur = tabViews[i]
             val isLeftmostVisible = (i == 0 && (ghostClosingTab == null || closedTabIndex > 0 || ghostClosingProg < 0.1f)) ||
                 (count > 4 && tvCur.width > 0 && tvCur.left <= scrollX + dp(6) && tvCur.right > scrollX + dp(4))
@@ -700,7 +700,7 @@ internal fun TermuxActivity.rebuildTabs(
     }
 
     // Enforce 4-session maximum width on the outer capsule frame!
-    if (::tabOuterContainer.isInitialized && ::tabScroll.isInitialized) {
+    if (isTabOuterContainerReady && isTabScrollReady) {
         tabOuterContainer.background = tonalBg(uiSurfaceLow, dp(22))
         val fourSessionsInnerW = (3f * (inactiveTabW + dpF(2f)) + (activeTabW + dpF(2f))).roundToInt()
         val scrollLp = tabScroll.layoutParams as FrameLayout.LayoutParams
@@ -735,13 +735,13 @@ internal fun TermuxActivity.rebuildTabs(
 
     tabStrip.post {
         val targetView = tabViews.getOrNull(active) ?: return@post
-        if (::tabScroll.isInitialized && count > 4) {
+        if (isTabScrollReady && count > 4) {
             val startIdx = (active - 2).coerceIn(0, max(0, count - 4))
             val snapTarget = tabViews.getOrNull(startIdx)
             val targetScrollX = ((snapTarget?.left ?: targetView.left) - dp(1)).coerceAtLeast(0)
             tabScroll.smoothScrollTo(targetScrollX, 0)
             tabScroll.postDelayed({ updateSessionTabsBentoGeometry() }, 60L)
-        } else if (::tabScroll.isInitialized) {
+        } else if (isTabScrollReady) {
             tabScroll.scrollTo(0, 0)
             updateSessionTabsBentoGeometry()
         }

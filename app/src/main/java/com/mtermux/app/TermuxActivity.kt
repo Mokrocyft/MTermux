@@ -196,6 +196,9 @@ class TermuxActivity : Activity() {
     internal lateinit var tabScroll: HorizontalScrollView
     internal lateinit var tabStrip: LinearLayout
     internal lateinit var tabSlidingIndicator: View
+    internal val isTabSlidingIndicatorReady: Boolean get() = ::tabSlidingIndicator.isInitialized
+    internal val isTabScrollReady: Boolean get() = ::tabScroll.isInitialized
+    internal val isTabOuterContainerReady: Boolean get() = ::tabOuterContainer.isInitialized
     internal var prevActiveSessionIdx: Int = 0
     internal val prevSessionRootStates = HashMap<Int, Boolean>()
     internal lateinit var topVignetteView: View
