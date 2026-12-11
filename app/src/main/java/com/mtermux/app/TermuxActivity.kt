@@ -206,7 +206,7 @@ class TermuxActivity : Activity() {
     internal lateinit var extraKeysRoot: LinearLayout
     internal var isImeCurrentlyOpen: Boolean = false
     internal var isImeTransitionActive: Boolean = false
-    internal var isExtraKeysScrollHidden: Boolean = false
+    private var isExtraKeysScrollHidden: Boolean = false
     internal var autoHideExtraKeysOnScroll: Boolean = true
     internal var currentExtraKeysImeLiftPx: Float = 0f
     internal var currentExtraKeysScrollHidePx: Float = 0f
