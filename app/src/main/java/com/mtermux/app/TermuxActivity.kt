@@ -6,18 +6,10 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
-import android.app.Service
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
-import android.content.pm.ServiceInfo
 import android.graphics.Canvas
 import android.graphics.Outline
 import android.graphics.Paint
@@ -35,7 +27,6 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
 import android.view.animation.LinearInterpolator
-import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
 import android.os.VibrationEffect
@@ -64,7 +55,6 @@ import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowInsetsAnimation
-import android.text.TextUtils
 import android.view.WindowManager
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.CorrectionInfo
@@ -75,7 +65,6 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.SurroundingText
 import android.view.inputmethod.TextAttribute
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.OverScroller
@@ -84,15 +73,11 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import android.window.BackEvent
-import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import com.mtermux.R
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
-import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -264,10 +249,6 @@ class TermuxActivity : Activity() {
 
     internal fun activeLangCode(): String = MTermuxI18n.resolveLangCode(appLangPref)
 
-    internal fun isEnglish(): Boolean {
-        val code = activeLangCode()
-        return code != "ru" && code != "uk"
-    }
 
     internal fun tr(ru: String, en: String, uk: String? = null): String =
         MTermuxI18n.translate(activeLangCode(), ru, en, uk)
@@ -1088,7 +1069,6 @@ class TermuxActivity : Activity() {
         return (a shl 24) or (r shl 16) or (g shl 8) or b
     }
 
-    internal fun blendColors(c1: Int, c2: Int, ratio: Float): Int = blendColor(c1, c2, ratio)
 
     internal fun safeClamp(value: Float, minVal: Float, maxVal: Float): Float {
         val hi = max(minVal, maxVal)

@@ -1,14 +1,10 @@
 package com.mtermux.app
 
 import android.app.Dialog
-import android.content.Context
-import android.widget.Toast
 import com.mtermux.app.TermuxActivity.Companion.nativeBuildSshCommand
 import com.mtermux.app.TermuxActivity.Companion.nativeExecRemoteSftp
 import com.mtermux.app.TermuxActivity.Companion.nativeGetInstalledPackages
 import com.mtermux.app.TermuxActivity.Companion.nativeSendText
-import org.json.JSONArray
-import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale

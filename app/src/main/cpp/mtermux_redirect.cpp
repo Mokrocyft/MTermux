@@ -224,10 +224,6 @@ static void patchInstalledFileIfNeeded(const char* path) noexcept {
     patchInstalledFileIfNeededAt(AT_FDCWD, path);
 }
 
-static bool isProotOrChrootExec(const char* targetPath) noexcept {
-    return targetPath && mtermux_rs_is_proot_or_chroot_exec(targetPath);
-}
-
 // Delegated to pure Rust (`rust/mtermux-core-rs/src/redirect.rs`)
 static std::vector<std::string> buildSanitizedEnvStrings(char* const envp[], const char* targetPath = nullptr) {
     std::vector<std::string> out;

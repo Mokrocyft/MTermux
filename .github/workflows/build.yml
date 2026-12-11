@@ -29,11 +29,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@main
 
-      - name: Node.js
-        uses: actions/setup-node@main
-        with:
-          node-version: 'latest'
-
       - name: Java
         uses: actions/setup-java@main
         with:
@@ -41,31 +36,52 @@ jobs:
           java-version: |
             27
             25
-          check-latest: true
+          check-latest: false
 
-      - name: Cache Rust Cargo & Target
-        uses: actions/cache@main
+      - name: Restore Rustup Toolchain Cache
+        id: cache-rustup
+        uses: actions/cache/restore@main
         with:
           path: |
+            ~/.rustup
             ~/.cargo/bin
-            ~/.cargo/registry
-            rust/target
-          key: mtermux-rust-v2-${{ runner.os }}-${{ hashFiles('rust/Cargo.toml', 'rust/**/Cargo.toml', 'rust/**/*.rs') }}
-          restore-keys: |
-            mtermux-rust-v2-${{ runner.os }}-
+          key: mtermux-rustup-stable-aarch64-v1-${{ runner.os }}
 
       - name: Setup Rust Toolchain (stable + aarch64-linux-android)
         run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           if ! command -v rustup >/dev/null 2>&1; then
             curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
           fi
-          export PATH="$HOME/.cargo/bin:$PATH"
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
-          rustup target add aarch64-linux-android
+          if ! rustup target list --installed | grep -qx 'aarch64-linux-android'; then
+            rustup toolchain install stable --profile minimal --no-self-update
+            rustup default stable
+            rustup target add aarch64-linux-android
+          fi
           rustc --version
           cargo --version
+
+      - name: Save Rustup Toolchain Cache
+        if: steps.cache-rustup.outputs.cache-hit != 'true'
+        uses: actions/cache/save@main
+        with:
+          path: |
+            ~/.rustup
+            ~/.cargo/bin
+          key: mtermux-rustup-stable-aarch64-v1-${{ runner.os }}
+
+      - name: Restore Rust Cargo & Target Cache
+        id: cache-rust-target
+        uses: actions/cache/restore@main
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: mtermux-rust-v3-${{ runner.os }}-${{ hashFiles('rust/Cargo.toml', 'rust/**/Cargo.toml', 'rust/**/*.rs') }}
+          restore-keys: |
+            mtermux-rust-v3-${{ runner.os }}-
 
       - name: Run Rust Unit Tests & Static Checks
         run: |
@@ -77,8 +93,9 @@ jobs:
           key: mtermux-ccache
           max-size: 2G
 
-      - name: Cache Bootstrap
-        uses: actions/cache@main
+      - name: Restore Bootstrap Cache
+        id: cache-bootstrap
+        uses: actions/cache/restore@main
         with:
           path: |
             app/src/main/cpp/bootstrap-aarch64.zip
@@ -93,20 +110,19 @@ jobs:
           chmod +x ./gradlew
           RUSTFLAGS="-D warnings" cargo run --manifest-path rust/Cargo.toml --release -p mtermux-bootstrap
 
-      - name: Cache Gradle
-        uses: actions/cache@main
+      - name: Save Bootstrap Cache
+        if: steps.cache-bootstrap.outputs.cache-hit != 'true'
+        uses: actions/cache/save@main
         with:
           path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-            app/.cxx
-          key: mtermux-gradle-cxx-v8-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml', 'app/src/main/cpp/CMakeLists.txt', 'rust/Cargo.toml', 'rust/**/Cargo.toml') }}
-          restore-keys: |
-            mtermux-gradle-cxx-v8-${{ runner.os }}-
+            app/src/main/cpp/bootstrap-aarch64.zip
+            app/src/main/cpp/.bootstrap_patched_mtermux_v6.stamp
+            app/src/main/assets/fonts/JetBrainsMono.ttf
+          key: mtermux-bootstrap-v7-${{ hashFiles('rust/mtermux-bootstrap/src/main.rs', 'gradle.properties') }}
 
-      - name: Cache CMake 4.5.1
+      - name: Restore CMake 4.5.1 Cache
         id: cache-cmake
-        uses: actions/cache@main
+        uses: actions/cache/restore@main
         with:
           path: ${{ env.ANDROID_HOME }}/cmake/4.5.1
           key: mtermux-cmake-v3-4.5.1-${{ runner.os }}
@@ -133,17 +149,32 @@ jobs:
           echo "cmake.dir=${CMAKE_DIR}" >> local.properties.tmp
           mv local.properties.tmp local.properties
 
-      - name: Cache NDK 31.0.16996043
-        uses: actions/cache@main
+      - name: Save CMake 4.5.1 Cache
+        if: steps.cache-cmake.outputs.cache-hit != 'true'
+        uses: actions/cache/save@main
         with:
-          path: ${{ env.ANDROID_HOME }}/ndk/31.0.16996043
-          key: mtermux-ndk-31.0.16996043-${{ runner.os }}
+          path: ${{ env.ANDROID_HOME }}/cmake/4.5.1
+          key: mtermux-cmake-v3-4.5.1-${{ runner.os }}
+
+      - name: Restore NDK 31.0.16996043 & Build-Tools 37.0.0 Cache
+        id: cache-ndk
+        uses: actions/cache/restore@main
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/ndk/31.0.16996043
+            ${{ env.ANDROID_HOME }}/build-tools/37.0.0
+            ${{ env.ANDROID_HOME }}/licenses
+          key: mtermux-android-ndk31-bt37-v1-${{ runner.os }}
 
       - name: SDK Licenses & NDK/Build-Tools
         run: |
           SDKM="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
-          JAVA_HOME="${JAVA_HOME_25_X64:-$JAVA_HOME}" yes 2>/dev/null | "$SDKM" --channel=1 --licenses >/dev/null 2>&1 || true
-          JAVA_HOME="${JAVA_HOME_25_X64:-$JAVA_HOME}" "$SDKM" --install "build-tools;37.0.0"
+          if [ ! -d "${ANDROID_HOME}/licenses" ]; then
+            JAVA_HOME="${JAVA_HOME_25_X64:-$JAVA_HOME}" yes 2>/dev/null | "$SDKM" --channel=1 --licenses >/dev/null 2>&1 || true
+          fi
+          if [ ! -d "${ANDROID_HOME}/build-tools/37.0.0" ]; then
+            JAVA_HOME="${JAVA_HOME_25_X64:-$JAVA_HOME}" "$SDKM" --install "build-tools;37.0.0"
+          fi
           if [ ! -d "${ANDROID_HOME}/ndk/31.0.16996043" ]; then
             JAVA_HOME="${JAVA_HOME_25_X64:-$JAVA_HOME}" "$SDKM" --channel=1 --install "ndk;31.0.16996043" || true
           fi
@@ -159,8 +190,18 @@ jobs:
             mv /tmp/ndk_extract/android-ndk-r31-beta1 "${ANDROID_HOME}/ndk/31.0.16996043"
             rmdir /tmp/ndk_extract || true
           fi
-          ls -la "${ANDROID_HOME}/ndk"
           test -d "${ANDROID_HOME}/ndk/31.0.16996043"
+          test -d "${ANDROID_HOME}/build-tools/37.0.0"
+
+      - name: Save NDK 31.0.16996043 & Build-Tools 37.0.0 Cache
+        if: steps.cache-ndk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@main
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/ndk/31.0.16996043
+            ${{ env.ANDROID_HOME }}/build-tools/37.0.0
+            ${{ env.ANDROID_HOME }}/licenses
+          key: mtermux-android-ndk31-bt37-v1-${{ runner.os }}
 
       - name: Build Rust Native Core & CLI Binaries (aarch64-linux-android)
         run: |
@@ -181,6 +222,28 @@ jobs:
           cp -f rust/target/aarch64-linux-android/release/mtermux-exec app/src/main/jniLibs/arm64-v8a/libmtermux-exec.so
           chmod 755 app/src/main/jniLibs/arm64-v8a/libmtermux-open.so app/src/main/jniLibs/arm64-v8a/libmtermux-clip.so app/src/main/jniLibs/arm64-v8a/libmtermux-exec.so
           ls -lh rust/target/aarch64-linux-android/release/libmtermux_core_rs.a app/src/main/jniLibs/arm64-v8a/
+
+      - name: Save Rust Cargo & Target Cache
+        if: always() && steps.cache-rust-target.outputs.cache-hit != 'true'
+        uses: actions/cache/save@main
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: mtermux-rust-v3-${{ runner.os }}-${{ hashFiles('rust/Cargo.toml', 'rust/**/Cargo.toml', 'rust/**/*.rs') }}
+
+      - name: Restore Gradle & Cxx Cache
+        id: cache-gradle
+        uses: actions/cache/restore@main
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            app/.cxx
+          key: mtermux-gradle-cxx-v9-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml', 'app/src/main/cpp/CMakeLists.txt', 'rust/Cargo.toml', 'rust/**/Cargo.toml') }}
+          restore-keys: |
+            mtermux-gradle-cxx-v9-${{ runner.os }}-
 
       - name: Build APK & Generate Build Telemetry
         env:
@@ -252,6 +315,16 @@ jobs:
           rust/target/release/mtermux-bootstrap --telemetry
           ls -lh dist/
 
+      - name: Save Gradle & Cxx Cache
+        if: always() && steps.cache-gradle.outputs.cache-hit != 'true'
+        uses: actions/cache/save@main
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            app/.cxx
+          key: mtermux-gradle-cxx-v9-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml', 'app/src/main/cpp/CMakeLists.txt', 'rust/Cargo.toml', 'rust/**/Cargo.toml') }}
+
       - name: Upload APK & Build Telemetry
         uses: actions/upload-artifact@main
         with:
@@ -259,5 +332,5 @@ jobs:
           path: |
             dist/MTermux-release.apk
             dist/MTermux-release.apk.idsig
-            dist/BUILD-INFO.md
-          if-no-files-found: error
+            dist/BUILD_TELEMETRY.json
+            dist/SHA256SUMS.txt

@@ -56,13 +56,6 @@ constexpr const char LIB_PATH[]        = "/data/data/com.mtermux/file/usr/lib";
 constexpr const char TMP_PATH[]        = "/data/data/com.mtermux/file/usr/tmp";
 constexpr const char HOME_PATH[]       = "/data/data/com.mtermux/file/home";
 
-constexpr const char OLD_FILES_16[] = "com.termux/files";
-constexpr const char LEG_FILES_16[] = "com.mtermux/file";
-constexpr const char NEW_FILES_16[] = "com.mtermux/file";
-constexpr const char OLD_CACHE_16[] = "com.termux/cache";
-constexpr const char LEG_CACHE_16[] = "com.mtermux/cach";
-constexpr const char NEW_CACHE_16[] = "com.mtermux/cach";
-constexpr size_t TOKEN_16_LEN = 16;
 
 // Cell style bit flags (bits 0=BOLD, 2=ITALIC, 4=BLINK are set in Rust vt_core.rs)
 constexpr uint16_t FLAG_UNDERLINE        = 1u << 3;
@@ -87,14 +80,6 @@ constexpr int MODE_FOCUS_EVENTS    = 1 << 8;
 // Pure Dark AMOLED Palette + ColorOS 17 Neutral Gray Selection Highlight (#52525A)
 constexpr uint32_t DEFAULT_FG   = 0xFFD0D6E0u;
 constexpr uint32_t DEFAULT_BG   = 0xFF000000u;
-
-static void applyOryonSmartAffinity(bool isBurst) noexcept {
-    cpu_set_t mask;
-    CPU_ZERO(&mask);
-    for (int c = 0; c < 8; ++c) CPU_SET(c, &mask);
-    sched_setaffinity(0, sizeof(mask), &mask);
-    setpriority(PRIO_PROCESS, 0, isBurst ? -12 : 0);
-}
 
 // Android KeyEvent constants (all keycode mapping lives in rust/mtermux-core-rs/src/vt_keys.rs)
 constexpr int AKEYCODE_ENTER        = 66;
@@ -303,26 +288,10 @@ static uint32_t decodeFirstUtf8Codepoint(const std::string& s, size_t& bytesCons
     return b0;
 }
 
-static std::string decodeBase64(const std::string& in) {
-    size_t outLen = 0;
-    char* dec = mtermux_rs_base64_decode(in.data(), in.size(), &outLen);
-    std::string out = dec ? std::string(dec, outLen) : std::string();
-    mtermux_rs_free_string(dec);
-    return out;
-}
-
 // ============================================================================
 // C++26 Procedural Box-Drawing (U+2500..U+257F) & Block Elements (U+2580..U+259F)
 // Encodes fractional 1/16th cell rectangles directly into outGlyphs (cp = -1)
 // ============================================================================
-static void patchBufferTokensInPlace(uint8_t* data, size_t len) noexcept {
-    if (!data || len < TOKEN_16_LEN) return;
-    mtermux_rs_replace_all_16(data, len, reinterpret_cast<const uint8_t*>(OLD_FILES_16), reinterpret_cast<const uint8_t*>(NEW_FILES_16));
-    mtermux_rs_replace_all_16(data, len, reinterpret_cast<const uint8_t*>(LEG_FILES_16), reinterpret_cast<const uint8_t*>(NEW_FILES_16));
-    mtermux_rs_replace_all_16(data, len, reinterpret_cast<const uint8_t*>(OLD_CACHE_16), reinterpret_cast<const uint8_t*>(NEW_CACHE_16));
-    mtermux_rs_replace_all_16(data, len, reinterpret_cast<const uint8_t*>(LEG_CACHE_16), reinterpret_cast<const uint8_t*>(NEW_CACHE_16));
-}
-
 static void writeAllFd(int fd, const void* buf, size_t len) noexcept {
     if (fd < 0 || !buf || len == 0) return;
     const auto* p = static_cast<const uint8_t*>(buf);
@@ -336,52 +305,6 @@ static void writeAllFd(int fd, const void* buf, size_t len) noexcept {
         p += n;
         left -= static_cast<size_t>(n);
     }
-}
-
-static void copyFileBinary(const char* srcPath, const char* dstPath, mode_t mode) noexcept {
-    int inFd = open(srcPath, O_RDONLY | O_CLOEXEC);
-    if (inFd < 0) return;
-    struct stat dstSt{};
-    if (lstat(dstPath, &dstSt) == 0 && S_ISLNK(dstSt.st_mode)) {
-        unlink(dstPath);
-    }
-    int outFd = open(dstPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0700);
-    if (outFd < 0) {
-        close(inFd);
-        return;
-    }
-    applyOryonSmartAffinity(false);
-        uint8_t buf[65536];
-    ssize_t n;
-    while ((n = read(inFd, buf, sizeof(buf))) > 0) {
-        writeAllFd(outFd, buf, static_cast<size_t>(n));
-    }
-    close(outFd);
-    close(inFd);
-    chmod(dstPath, mode);
-}
-
-static void mkdirsRecursive(const char* dirPath, mode_t mode = 0700) noexcept {
-    char tmp[1024];
-    snprintf(tmp, sizeof(tmp), "%s", dirPath);
-    size_t len = strlen(tmp);
-    if (len == 0) return;
-    if (tmp[len - 1] == '/') tmp[len - 1] = '\0';
-    for (char* p = tmp + 1; *p; ++p) {
-        if (*p == '/') {
-            *p = '\0';
-            mkdir(tmp, mode);
-            *p = '/';
-        }
-    }
-    mkdir(tmp, mode);
-}
-
-static void mkdirsForFile(const char* filePath, mode_t mode = 0700) noexcept {
-    const char* lastSlash = strrchr(filePath, '/');
-    if (!lastSlash || lastSlash == filePath) return;
-    std::string parent(filePath, static_cast<size_t>(lastSlash - filePath));
-    mkdirsRecursive(parent.c_str(), mode);
 }
 
 static void removeRecursiveNative(const char* path) noexcept {
@@ -405,17 +328,6 @@ static void removeRecursiveNative(const char* path) noexcept {
         }
         unlink(path);
     }
-}
-
-static inline uint16_t readLe16(const uint8_t* p) noexcept {
-    return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
-}
-
-static inline uint32_t readLe32(const uint8_t* p) noexcept {
-    return static_cast<uint32_t>(p[0]) |
-           (static_cast<uint32_t>(p[1]) << 8) |
-           (static_cast<uint32_t>(p[2]) << 16) |
-           (static_cast<uint32_t>(p[3]) << 24);
 }
 
 static bool zlibInflateRawCallback(
@@ -1708,7 +1620,6 @@ public:
                 if (inBg) {
                     setpriority(PRIO_PROCESS, 0, dec.nice_level);
                 } else {
-                    applyOryonSmartAffinity(isBurst);
                 }
                 reply.clear();
                 lock();
@@ -1954,7 +1865,6 @@ static bool startSessionProcess(
         close(ptm);
         setsid();
         umask(0022);
-        applyOryonSmartAffinity(true);
 
         int pts = open(devname, O_RDWR);
         if (pts < 0) _exit(127);
@@ -3129,7 +3039,6 @@ Java_com_mtermux_app_TermuxActivity_nativeGenerateColorSpec2026Palette(
 
 JNIEXPORT jstring JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeDiscoverCustomFonts(JNIEnv* env, jclass /*clazz*/) {
-    applyOryonSmartAffinity(true);
     char* discovered = mtermux_rs_discover_custom_fonts();
     std::string out = discovered ? std::string(discovered) : std::string();
     mtermux_rs_free_string(discovered);
@@ -3324,7 +3233,6 @@ Java_com_mtermux_app_TermuxActivity_nativeComputeLiquidPillStep(
 JNIEXPORT jlongArray JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeCalculateDirWeight(
     JNIEnv* env, jclass /*clazz*/, jstring jDirPath) {
-    applyOryonSmartAffinity(true);
     std::string dirPath = jstringToStdString(env, jDirPath);
     int64_t totalBytes = 0;
     int64_t fileCount = 0;
