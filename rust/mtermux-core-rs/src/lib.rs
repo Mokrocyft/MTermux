@@ -13,6 +13,7 @@ pub mod power;
 pub mod redirect;
 pub mod security;
 pub mod ssh;
+pub mod ssh_net;
 pub mod syntax;
 pub mod vt_graphics;
 pub mod vt_helpers;
@@ -602,6 +603,74 @@ pub unsafe extern "C" fn mtermux_rs_parse_local_stat_lines(
     into_c_string_ptr(fs_utils::parse_local_stat_lines(raw, dir, q))
 }
 
+
+/// Sets Android Power Saver mode in EcoCore v2.
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_power_set_power_save(power_save: bool) {
+    power::set_power_save_mode(power_save);
+}
+
+/// Records the latest monotonic timestamp (ms) of live PTY I/O activity for Smart EcoWake.
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_power_record_activity_ms(now_ms: i64) {
+    power::record_pty_activity_ms(now_ms);
+}
+
+/// Returns true when Smart EcoWake should automatically release a held Partial WakeLock.
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_power_should_auto_release_wakelock(
+    now_ms: i64,
+    active_sessions: i32,
+) -> bool {
+    power::should_auto_release_wakelock(now_ms, active_sessions)
+}
+
+/// Pure Rust secure SSH private key stager (`0600`, LF-normalized).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_stage_private_key_secure(
+    raw_input_ptr: *const c_char,
+) -> *mut c_char {
+    let raw = unsafe { c_str_or_empty(raw_input_ptr) };
+    into_c_string_ptr(ssh_net::stage_private_key_secure(raw))
+}
+
+/// Pure Rust TOCTOU-safe one-shot self-deleting AskPass environment prefix.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_create_one_shot_askpass_env(
+    auth_type: i32,
+    secret_ptr: *const c_char,
+) -> *mut c_char {
+    let secret = unsafe { c_str_or_empty(secret_ptr) };
+    into_c_string_ptr(ssh_net::create_one_shot_askpass_env(auth_type, secret))
+}
+
+/// Pure Rust direct-argv OpenSSH / SFTP remote command runner (zero `sh -c`).
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn mtermux_rs_run_remote_sftp_command(
+    host_ptr: *const c_char,
+    port: i32,
+    user_ptr: *const c_char,
+    auth_type: i32,
+    secret_ptr: *const c_char,
+    jump_host_ptr: *const c_char,
+    remote_sh_ptr: *const c_char,
+    out_ok: *mut bool,
+) -> *mut c_char {
+    let host = unsafe { c_str_or_empty(host_ptr) };
+    let user = unsafe { c_str_or_empty(user_ptr) };
+    let secret = unsafe { c_str_or_empty(secret_ptr) };
+    let jump_host = unsafe { c_str_or_empty(jump_host_ptr) };
+    let remote_sh = unsafe { c_str_or_empty(remote_sh_ptr) };
+    let (ok, output) = ssh_net::run_remote_sftp_command(
+        host, port, user, auth_type, secret, jump_host, remote_sh,
+    );
+    if !out_ok.is_null() {
+        unsafe { *out_ok = ok };
+    }
+    into_c_string_ptr(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -865,5 +934,52 @@ Description: Fast grep alternative
         assert_eq!(lines.len(), 2);
         assert!(lines[0].starts_with("bin\t/data/bin\t1\t"));
         assert!(lines[1].starts_with("a.txt\t/data/a.txt\t0\t"));
+    }
+
+    #[test]
+    fn ecocore_v2_power_saver_and_ecowake() {
+        power::set_power_save_mode(true);
+        let ultra = power::decide_power_policy(true, true, true);
+        assert_eq!(ultra.nice_level, 15);
+        assert_eq!(ultra.max_drain_batches, 16);
+        assert_eq!(ultra.poll_timeout_ms, 120);
+        assert_eq!(ultra.notify_ui, 0);
+
+        let fg_saver = power::decide_power_policy(false, false, false);
+        assert_eq!(fg_saver.nice_level, 2);
+
+        // Smart EcoWake idle auto-release
+        power::set_background_mode(true);
+        power::record_pty_activity_ms(1_000);
+        assert!(power::should_auto_release_wakelock(2_000, 0)); // 0 sessions -> drop
+        assert!(!power::should_auto_release_wakelock(1_000 + 4 * 60 * 1000, 1)); // 4 min < 5 min
+        assert!(power::should_auto_release_wakelock(1_000 + 5 * 60 * 1000, 1)); // 5 min in Power Saver -> drop
+
+        power::set_power_save_mode(false);
+        assert!(!power::should_auto_release_wakelock(1_000 + 9 * 60 * 1000, 1)); // 9 min < 10 min
+        assert!(power::should_auto_release_wakelock(1_000 + 10 * 60 * 1000, 1)); // 10 min normal -> drop
+
+        power::set_background_mode(false);
+        assert!(!power::should_auto_release_wakelock(1_000 + 30 * 60 * 1000, 1)); // foreground -> keep
+    }
+
+    #[test]
+    fn ssh_net_guards_and_askpass_filters() {
+        assert_eq!(ssh_net::create_one_shot_askpass_env(1, "secret"), "");
+        assert_eq!(ssh_net::create_one_shot_askpass_env(0, ""), "");
+        assert_eq!(
+            ssh_net::create_one_shot_askpass_env(0, "-----BEGIN OPENSSH PRIVATE KEY-----"),
+            ""
+        );
+        let (ok, msg) = ssh_net::run_remote_sftp_command(
+            "example.com",
+            22,
+            "root",
+            0,
+            "",
+            "",
+            "pwd",
+        );
+        assert!(!ok && !msg.is_empty());
     }
 }

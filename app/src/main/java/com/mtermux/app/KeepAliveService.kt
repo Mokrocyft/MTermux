@@ -5,10 +5,14 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import com.mtermux.R
 
@@ -18,6 +22,48 @@ internal const val ACTION_REFRESH_STATUS = "com.mtermux.ACTION_REFRESH_STATUS"
 class KeepAliveService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var powerSaveReceiverRegistered = false
+    private val ecoWakeHandler = Handler(Looper.getMainLooper())
+
+    private val ecoWakeCheckRunnable = object : Runnable {
+        override fun run() {
+            if (!isWakeLockHeld()) return
+            val shouldDrop = try {
+                TermuxActivity.nativeShouldAutoReleaseWakeLock()
+            } catch (_: Throwable) {
+                false
+            }
+            if (shouldDrop) {
+                releaseSmartWakeLock()
+                updateNotificationSafely()
+            } else {
+                ecoWakeHandler.postDelayed(this, ECOWAKE_POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    private val powerSaveReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            syncPowerSaveModeToNative()
+            updateNotificationSafely()
+        }
+    }
+
+    private fun isSystemPowerSaveMode(): Boolean {
+        return try {
+            val pm = getSystemService(PowerManager::class.java)
+            pm?.isPowerSaveMode == true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun syncPowerSaveModeToNative() {
+        try {
+            TermuxActivity.nativeSetPowerSaveMode(isSystemPowerSaveMode())
+        } catch (_: Throwable) {
+        }
+    }
 
     private fun isWakeLockHeld(): Boolean {
         return try {
@@ -33,15 +79,18 @@ class KeepAliveService : Service() {
             val pm = getSystemService(PowerManager::class.java) ?: return
             val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MTermux::EcoWakeLock").apply {
                 setReferenceCounted(false)
-                // 4-hour safety cap so a WakeLock can never leak indefinitely
+                // 4-hour hard safety ceiling; Smart EcoWake auto-drops much earlier if PTY is idle
                 acquire(4L * 60L * 60L * 1000L)
             }
             wakeLock = wl
+            ecoWakeHandler.removeCallbacks(ecoWakeCheckRunnable)
+            ecoWakeHandler.postDelayed(ecoWakeCheckRunnable, ECOWAKE_POLL_INTERVAL_MS)
         } catch (_: Throwable) {
         }
     }
 
     private fun releaseSmartWakeLock() {
+        ecoWakeHandler.removeCallbacks(ecoWakeCheckRunnable)
         try {
             wakeLock?.let { wl ->
                 if (wl.isHeld) wl.release()
@@ -49,6 +98,14 @@ class KeepAliveService : Service() {
         } catch (_: Throwable) {
         }
         wakeLock = null
+    }
+
+    private fun updateNotificationSafely() {
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm?.notify(1, buildMinimalNotification())
+        } catch (_: Throwable) {
+        }
     }
 
     private fun buildMinimalNotification(): Notification {
@@ -100,20 +157,26 @@ class KeepAliveService : Service() {
             1
         }
         val wlHeld = isWakeLockHeld()
+        val powerSave = isSystemPowerSaveMode()
         val wakeLabel = if (wlHeld) {
-            MTermuxI18n.translate(langCode, "WakeLock: ВКЛ", "WakeLock: ON", "WakeLock: УВІМК")
+            MTermuxI18n.translate(langCode, "EcoWake: ВКЛ", "EcoWake: ON", "EcoWake: УВІМК")
         } else {
-            MTermuxI18n.translate(langCode, "WakeLock: ВЫКЛ", "WakeLock: OFF", "WakeLock: ВИМК")
+            MTermuxI18n.translate(langCode, "EcoWake: ВЫКЛ", "EcoWake: OFF", "EcoWake: ВИМК")
         }
-        val statusText = if (wlHeld) {
-            MTermuxI18n.translate(
+        val statusText = when {
+            wlHeld -> MTermuxI18n.translate(
                 langCode,
-                "Сессий: $sessions · CPU активен (WakeLock)",
-                "Sessions: $sessions · WakeLock active",
-                "Сесій: $sessions · WakeLock активний"
+                "Сессий: $sessions · EcoWake (автосброс в простое)",
+                "Sessions: $sessions · EcoWake (auto-release on idle)",
+                "Сесій: $sessions · EcoWake (автоскидання у простої)"
             )
-        } else {
-            MTermuxI18n.translate(
+            powerSave -> MTermuxI18n.translate(
+                langCode,
+                "Сессий: $sessions · Ultra-Eco (энергосбережение)",
+                "Sessions: $sessions · Ultra-Eco (Power Saver)",
+                "Сесій: $sessions · Ultra-Eco (енергозбереження)"
+            )
+            else -> MTermuxI18n.translate(
                 langCode,
                 "Сессий: $sessions · EcoCore (0 Гц в простое)",
                 "Sessions: $sessions · EcoCore (0 Hz idle)",
@@ -136,8 +199,18 @@ class KeepAliveService : Service() {
             .build()
     }
 
+    private fun unregisterPowerSaveReceiverSafely() {
+        if (!powerSaveReceiverRegistered) return
+        try {
+            unregisterReceiver(powerSaveReceiver)
+        } catch (_: Throwable) {
+        }
+        powerSaveReceiverRegistered = false
+    }
+
     private fun shutdownServiceAndNotification() {
         releaseSmartWakeLock()
+        unregisterPowerSaveReceiverSafely()
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } catch (_: Throwable) {
@@ -153,6 +226,16 @@ class KeepAliveService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        syncPowerSaveModeToNative()
+        try {
+            registerReceiver(
+                powerSaveReceiver,
+                IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+                Context.RECEIVER_NOT_EXPORTED
+            )
+            powerSaveReceiverRegistered = true
+        } catch (_: Throwable) {
+        }
         try {
             startForeground(1, buildMinimalNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } catch (_: Throwable) {
@@ -160,6 +243,7 @@ class KeepAliveService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        syncPowerSaveModeToNative()
         when (intent?.action) {
             ACTION_EXIT_APP -> {
                 shutdownServiceAndNotification()
@@ -195,11 +279,7 @@ class KeepAliveService : Service() {
         try {
             startForeground(1, buildMinimalNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } catch (_: Throwable) {
-            try {
-                val nm = getSystemService(NotificationManager::class.java)
-                nm?.notify(1, buildMinimalNotification())
-            } catch (_: Throwable) {
-            }
+            updateNotificationSafely()
         }
         // START_NOT_STICKY guarantees Android never resurrects a ghost service after exit
         return START_NOT_STICKY
@@ -219,6 +299,7 @@ class KeepAliveService : Service() {
 
     override fun onDestroy() {
         releaseSmartWakeLock()
+        unregisterPowerSaveReceiverSafely()
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } catch (_: Throwable) {
@@ -234,6 +315,8 @@ class KeepAliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        private const val ECOWAKE_POLL_INTERVAL_MS = 60_000L
+
         fun refreshStatus(context: Context) {
             try {
                 val intent = Intent(context, KeepAliveService::class.java).apply {

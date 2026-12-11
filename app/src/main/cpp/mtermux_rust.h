@@ -12,7 +12,7 @@ extern "C" {
 void mtermux_rs_free_string(char* ptr);
 void mtermux_rs_free_i32_array(int32_t* ptr, size_t len);
 
-// EcoCore Adaptive Power & Background Scheduling Governor
+// EcoCore v2 Adaptive Power, Power-Saver & Smart EcoWake Governor
 typedef struct MtermuxPowerDecision {
     int32_t poll_timeout_ms;
     int32_t nice_level;
@@ -22,6 +22,9 @@ typedef struct MtermuxPowerDecision {
 
 void mtermux_rs_power_set_background(bool in_background);
 bool mtermux_rs_power_is_background(void);
+void mtermux_rs_power_set_power_save(bool power_save);
+void mtermux_rs_power_record_activity_ms(int64_t now_ms);
+bool mtermux_rs_power_should_auto_release_wakelock(int64_t now_ms, int32_t active_sessions);
 void mtermux_rs_power_decide(
     bool in_background,
     bool sync_output,
@@ -73,6 +76,20 @@ char* mtermux_rs_parse_sftp_listing(
     size_t raw_out_len,
     const char* initial_remote_dir_ptr,
     const char* search_query_ptr
+);
+
+// Pure Rust SSH / SFTP Networking Stack (Zero-shell argv execution, AskPass, Key Staging)
+char* mtermux_rs_stage_private_key_secure(const char* raw_input_ptr);
+char* mtermux_rs_create_one_shot_askpass_env(int32_t auth_type, const char* secret_ptr);
+char* mtermux_rs_run_remote_sftp_command(
+    const char* host_ptr,
+    int32_t port,
+    const char* user_ptr,
+    int32_t auth_type,
+    const char* secret_ptr,
+    const char* jump_host_ptr,
+    const char* remote_sh_ptr,
+    bool* out_ok
 );
 
 // SSH Command Builder, Parser & FileZilla XML Parser

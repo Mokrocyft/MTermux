@@ -18279,6 +18279,8 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
         @JvmStatic var activeInstance: TermuxActivity? = null
         @JvmStatic external fun nativeSetDefaultCursorShape(shape: Int)
         @JvmStatic external fun nativeSetBackgroundMode(inBackground: Boolean)
+        @JvmStatic external fun nativeSetPowerSaveMode(powerSave: Boolean)
+        @JvmStatic external fun nativeShouldAutoReleaseWakeLock(): Boolean
         @JvmStatic external fun nativeSetMaxScrollback(maxLines: Int)
         @JvmStatic external fun nativeGetSelectedText(): String
         @JvmStatic external fun nativeGenerateColorSpec2026Palette(seedArgb: Int, styleIndex: Int): IntArray

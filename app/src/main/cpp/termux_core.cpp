@@ -13,7 +13,6 @@
 #include <math.h>
 #include <poll.h>
 #include <sys/eventfd.h>
-#include <netinet/ip.h>
 #include <thread>
 #include <pthread.h>
 #include <sched.h>
@@ -31,11 +30,6 @@
 #include <time.h>
 #include <unistd.h>
 #include <zlib.h>
-#include <sys/socket.h>
-#include <netdb.h>
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
 
 #include <algorithm>
 #include <atomic>
@@ -2585,6 +2579,12 @@ public:
                     if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
                     break;
                 }
+                struct timespec actTs{};
+                if (clock_gettime(CLOCK_MONOTONIC, &actTs) == 0) {
+                    int64_t nowMs = static_cast<int64_t>(actTs.tv_sec) * 1000LL +
+                                    static_cast<int64_t>(actTs.tv_nsec) / 1000000LL;
+                    mtermux_rs_power_record_activity_ms(nowMs);
+                }
                 bool isBurst = (n >= 8192);
                 inBg = mtermux_rs_power_is_background();
                 syncOut = (mModes.load(std::memory_order_relaxed) & MODE_SYNC_OUTPUT) != 0;
@@ -3683,114 +3683,19 @@ static std::string trimCpp(const std::string& s) {
     return s.substr(a, b - a);
 }
 
-// C++26 Secure SSH Key Stager: copies any key from /sdcard or custom path into ~/.ssh/ with strict 0600 permissions
+// Delegated to pure Rust (`ssh_net.rs`): 0600 atomic key staging & TOCTOU-safe one-shot AskPass
 [[nodiscard]] static std::string stagePrivateKeySecureCpp26(const std::string& rawInput) {
-    std::string trimmed = trimCpp(rawInput);
-    std::string sshDir = std::string(HOME_PATH) + "/.ssh";
-    mkdirsRecursive(sshDir.c_str(), 0700);
-    chmod(sshDir.c_str(), 0700);
-
-    auto readFileBytes = [](const std::string& path, std::string& out) -> bool {
-        int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
-        if (fd < 0) return false;
-        struct stat st{};
-        if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 32 || st.st_size > 128 * 1024) {
-            close(fd);
-            return false;
-        }
-        out.resize(static_cast<size_t>(st.st_size));
-        size_t total = 0;
-        while (total < out.size()) {
-            ssize_t r = read(fd, out.data() + total, out.size() - total);
-            if (r <= 0) break;
-            total += static_cast<size_t>(r);
-        }
-        close(fd);
-        out.resize(total);
-        return out.find("PRIVATE KEY") != std::string::npos;
-    };
-
-    std::string keyContent;
-    std::string tag = "default";
-
-    if (trimmed.find("-----BEGIN ") != std::string::npos && trimmed.find("PRIVATE KEY") != std::string::npos) {
-        keyContent = trimmed;
-        tag = "inline";
-    } else {
-        std::vector<std::string> candidates;
-        if (!trimmed.empty()) {
-            candidates.push_back(trimmed);
-            size_t slash = trimmed.find_last_of("/\\");
-            std::string base = (slash != std::string::npos) ? trimmed.substr(slash + 1) : trimmed;
-            if (!base.empty()) {
-                candidates.push_back(sshDir + "/" + base);
-                candidates.push_back("/sdcard/Download/" + base);
-                candidates.push_back("/sdcard/" + base);
-                candidates.push_back("/storage/emulated/0/Download/" + base);
-            }
-        }
-        candidates.push_back(sshDir + "/id_ed25519");
-        candidates.push_back(sshDir + "/id_rsa");
-        candidates.push_back("/sdcard/Download/id_ed25519");
-        candidates.push_back("/sdcard/id_ed25519");
-
-        for (const auto& cand : candidates) {
-            if (readFileBytes(cand, keyContent)) {
-                size_t slash = cand.find_last_of('/');
-                tag = (slash != std::string::npos) ? cand.substr(slash + 1) : "id_ed25519";
-                break;
-            }
-        }
-    }
-
-    if (keyContent.empty()) return "";
-
-    // Normalize CRLF -> LF and ensure trailing newline required by OpenSSH libcrypto parser
-    std::string normalized;
-    normalized.reserve(keyContent.size() + 2);
-    for (char c : keyContent) {
-        if (c != '\r') normalized.push_back(c);
-    }
-    if (normalized.empty() || normalized.back() != '\n') {
-        normalized.push_back('\n');
-    }
-
-    std::string safeTag;
-    for (char c : tag) {
-        if (isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-') safeTag.push_back(c);
-    }
-    if (safeTag.empty()) safeTag = "id_ed25519";
-
-    std::string stagedPath = sshDir + "/.staged_" + safeTag;
-    int fd = open(stagedPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-    if (fd < 0) return "";
-    writeAllFd(fd, normalized.data(), normalized.size());
-    close(fd);
-    chmod(stagedPath.c_str(), 0600);
-    return stagedPath;
+    char* staged = mtermux_rs_stage_private_key_secure(rawInput.c_str());
+    std::string out = staged ? std::string(staged) : std::string();
+    mtermux_rs_free_string(staged);
+    return out;
 }
 
 static std::string createOneShotAskPassEnvCpp(int authType, const std::string& secret) {
-    if (authType != 0 || secret.empty()) return "";
-    // If secret is actually a private key path or inline key, do not treat it as a password
-    if (secret.find("PRIVATE KEY") != std::string::npos || secret.find("/id_") != std::string::npos) {
-        return "";
-    }
-    mkdirsRecursive(TMP_PATH, 0700);
-    std::string tmpl = std::string(TMP_PATH) + "/.ssh_ap_XXXXXX";
-    std::vector<char> pathBuf(tmpl.begin(), tmpl.end());
-    pathBuf.push_back('\0');
-    int fd = mkstemp(pathBuf.data());
-    if (fd < 0) return "";
-    std::string askPath(pathBuf.data());
-    (void)fchmod(fd, 0700);
-    // Self-deleting one-shot askpass helper (0700, unique path per call)
-    std::string script = "#!/system/bin/sh\n"
-                         "rm -f -- \"$0\" 2>/dev/null || true\n"
-                         "printf '%s\\n' " + shellEscapeSingleCpp(secret) + "\n";
-    writeAllFd(fd, script.data(), script.size());
-    close(fd);
-    return "DISPLAY=:0 SSH_ASKPASS=" + shellEscapeSingleCpp(askPath) + " SSH_ASKPASS_REQUIRE=force ";
+    char* envPrefix = mtermux_rs_create_one_shot_askpass_env(authType, secret.c_str());
+    std::string out = envPrefix ? std::string(envPrefix) : std::string();
+    mtermux_rs_free_string(envPrefix);
+    return out;
 }
 
 JNIEXPORT jint JNICALL
@@ -4126,6 +4031,7 @@ Java_com_mtermux_app_TermuxActivity_nativeListLocalDir(
     return toJStringSafe(env, out);
 }
 
+// Delegated to pure Rust (`ssh_net.rs`): direct argv OpenSSH runner (zero sh -c, 14s watchdog)
 static bool runRemoteSftpCommandInternalCpp26(
     const std::string& host,
     int port,
@@ -4135,189 +4041,20 @@ static bool runRemoteSftpCommandInternalCpp26(
     const std::string& jumpHost,
     const std::string& remoteSh,
     std::string& outResult) noexcept {
-
-    std::string sshBin = std::string(BIN_PATH) + "/ssh";
-    if (access(sshBin.c_str(), R_OK) != 0) {
-        outResult = "Бинарный файл ssh ещё не готов. Подождите завершения распаковки окружения или выполните pkg install -y openssh";
-        return false;
-    }
-
-    std::string cleanUser = user.empty() ? "root" : user;
-    int p = (port > 0 && port <= 65535) ? port : 22;
-
-    mkdirsRecursive(TMP_PATH, 0700);
-    std::string sshDir = std::string(HOME_PATH) + "/.ssh";
-    mkdirsRecursive(sshDir.c_str(), 0700);
-    chmod(sshDir.c_str(), 0700);
-
-    std::string stagedKey = stagePrivateKeySecureCpp26(authType == 1 ? secret : "");
-    std::string askPassPrefix = createOneShotAskPassEnvCpp(authType, secret);
-    std::string muxPath = std::string(TMP_PATH) + "/.m_%C";
-
-    std::string knownHostsPath = sshDir + "/known_hosts";
-    std::string sshArgs = "-p " + std::to_string(p) +
-        " -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=" + shellEscapeSingleCpp(knownHostsPath) + " -o LogLevel=ERROR"
-        " -o ConnectTimeout=8 -o ControlMaster=auto -o ControlPath=" + shellEscapeSingleCpp(muxPath) +
-        " -o ControlPersist=900 -o IPQoS=lowdelay -o TCPKeepAlive=yes"
-        " -o ServerAliveInterval=15 -o ServerAliveCountMax=3";
-
-    if (authType != 0 || askPassPrefix.empty()) {
-        sshArgs += " -o BatchMode=yes";
-    } else {
-        sshArgs += " -o NumberOfPasswordPrompts=1";
-    }
-    if (authType == 2) sshArgs += " -A";
-    if (!stagedKey.empty()) {
-        sshArgs += " -i " + shellEscapeSingleCpp(stagedKey);
-    } else if (authType == 1 && !secret.empty()) {
-        sshArgs += " -i " + shellEscapeSingleCpp(trimCpp(secret));
-    }
-    if (!jumpHost.empty()) {
-        sshArgs += " -J " + shellEscapeSingleCpp(jumpHost);
-    }
-
-    std::string redirectSo = std::string(LIB_PATH) + "/libmtermux-redirect.so";
-    std::string fullShellLine =
-        "export PATH=\"" + std::string(BIN_PATH) + ":$PATH\"; "
-        "export LD_LIBRARY_PATH=\"" + std::string(LIB_PATH) + "\"; "
-        "export HOME=\"" + std::string(HOME_PATH) + "\"; ";
-    if (access(redirectSo.c_str(), R_OK) == 0) {
-        fullShellLine += "export LD_PRELOAD=\"" + redirectSo + "\"; ";
-    }
-    fullShellLine += askPassPrefix + shellEscapeSingleCpp(sshBin) + " " + sshArgs + " -- " +
-                     shellEscapeSingleCpp(cleanUser + "@" + host) + " " +
-                     shellEscapeSingleCpp(remoteSh);
-
-    int outPipe[2];
-    int errPipe[2];
-    if (pipe2(outPipe, O_CLOEXEC | O_NONBLOCK) != 0) {
-        outResult = "Не удалось создать канал pipe()";
-        return false;
-    }
-    if (pipe2(errPipe, O_CLOEXEC | O_NONBLOCK) != 0) {
-        close(outPipe[0]);
-        close(outPipe[1]);
-        outResult = "Не удалось создать канал stderr pipe()";
-        return false;
-    }
-
-    std::string shBin = std::string(BIN_PATH) + "/sh";
-    if (access(shBin.c_str(), R_OK) != 0) shBin = "/system/bin/sh";
-
-    pid_t pid = fork();
-    if (pid < 0) {
-        close(outPipe[0]); close(outPipe[1]);
-        close(errPipe[0]); close(errPipe[1]);
-        outResult = "Ошибка fork()";
-        return false;
-    }
-    if (pid == 0) {
-        setsid();
-        close(outPipe[0]);
-        close(errPipe[0]);
-        int devNull = open("/dev/null", O_RDONLY);
-        if (devNull >= 0) {
-            dup2(devNull, STDIN_FILENO);
-            if (devNull > 2) close(devNull);
-        }
-        int fOut = fcntl(outPipe[1], F_GETFL, 0);
-        if (fOut >= 0) fcntl(outPipe[1], F_SETFL, fOut & ~O_NONBLOCK);
-        int fErr = fcntl(errPipe[1], F_GETFL, 0);
-        if (fErr >= 0) fcntl(errPipe[1], F_SETFL, fErr & ~O_NONBLOCK);
-        dup2(outPipe[1], STDOUT_FILENO);
-        dup2(errPipe[1], STDERR_FILENO);
-        close(outPipe[1]);
-        close(errPipe[1]);
-
-        std::string pathEnv = std::string(BIN_PATH) + ":" + std::string(BIN_PATH) + "/applets:/system/bin:/system/xbin:/sbin";
-        setenv("HOME", HOME_PATH, 1);
-        setenv("PREFIX", PREFIX_PATH, 1);
-        setenv("TMPDIR", TMP_PATH, 1);
-        setenv("TMP", TMP_PATH, 1);
-        setenv("PATH", pathEnv.c_str(), 1);
-        setenv("LD_LIBRARY_PATH", LIB_PATH, 1);
-        if (access(redirectSo.c_str(), R_OK) == 0) {
-            setenv("LD_PRELOAD", redirectSo.c_str(), 1);
-        }
-
-        if (access(shBin.c_str(), R_OK) == 0) {
-            execl(shBin.c_str(), "sh", "-c", fullShellLine.c_str(), static_cast<char*>(nullptr));
-            execl("/system/bin/linker64", "/system/bin/linker64", shBin.c_str(), "-c", fullShellLine.c_str(), static_cast<char*>(nullptr));
-        }
-        execl("/system/bin/sh", "sh", "-c", fullShellLine.c_str(), static_cast<char*>(nullptr));
-        _exit(127);
-    }
-
-    close(outPipe[1]);
-    close(errPipe[1]);
-
-    std::string stdOutStr;
-    std::string stdErrStr;
-    stdOutStr.reserve(16384);
-    char buf[16384];
-
-    struct pollfd pfds[2] = {
-        {outPipe[0], POLLIN | POLLERR | POLLHUP, 0},
-        {errPipe[0], POLLIN | POLLERR | POLLHUP, 0}
-    };
-    bool outOpen = true;
-    bool errOpen = true;
-    int elapsedMs = 0;
-    constexpr int kMaxWaitMs = 14000;
-
-    while ((outOpen || errOpen) && elapsedMs < kMaxWaitMs) {
-        pfds[0].fd = outOpen ? outPipe[0] : -1;
-        pfds[1].fd = errOpen ? errPipe[0] : -1;
-        int pr = poll(pfds, 2, 200);
-        if (pr < 0) {
-            if (errno == EINTR) continue;
-            break;
-        }
-        if (pr == 0) {
-            elapsedMs += 200;
-            continue;
-        }
-        if (outOpen && (pfds[0].revents & (POLLIN | POLLERR | POLLHUP))) {
-            ssize_t n = read(outPipe[0], buf, sizeof(buf));
-            if (n > 0) {
-                stdOutStr.append(buf, static_cast<size_t>(n));
-                if (stdOutStr.size() > 2 * 1024 * 1024) outOpen = false;
-            } else if (n == 0 || (errno != EAGAIN && errno != EINTR)) {
-                outOpen = false;
-            }
-        }
-        if (errOpen && (pfds[1].revents & (POLLIN | POLLERR | POLLHUP))) {
-            ssize_t n = read(errPipe[0], buf, sizeof(buf));
-            if (n > 0) {
-                stdErrStr.append(buf, static_cast<size_t>(n));
-                if (stdErrStr.size() > 65536) errOpen = false;
-            } else if (n == 0 || (errno != EAGAIN && errno != EINTR)) {
-                errOpen = false;
-            }
-        }
-    }
-    close(outPipe[0]);
-    close(errPipe[0]);
-
-    int status = 0;
-    if (elapsedMs >= kMaxWaitMs) {
-        kill(-pid, SIGKILL);
-        kill(pid, SIGKILL);
-    }
-    while (waitpid(pid, &status, 0) < 0) {
-        if (errno != EINTR) break;
-    }
-    bool ok = WIFEXITED(status) && (WEXITSTATUS(status) == 0);
-    if (ok) {
-        outResult = std::move(stdOutStr);
-        return true;
-    } else {
-        std::string errMsg = trimCpp(stdErrStr);
-        if (errMsg.empty()) errMsg = trimCpp(stdOutStr);
-        if (errMsg.empty()) errMsg = "SSH exit code " + std::to_string(WIFEXITED(status) ? WEXITSTATUS(status) : -1);
-        outResult = std::move(errMsg);
-        return false;
-    }
+    bool ok = false;
+    char* res = mtermux_rs_run_remote_sftp_command(
+        host.c_str(),
+        port,
+        user.c_str(),
+        authType,
+        secret.c_str(),
+        jumpHost.c_str(),
+        remoteSh.c_str(),
+        &ok
+    );
+    outResult = res ? std::string(res) : std::string();
+    mtermux_rs_free_string(res);
+    return ok;
 }
 
 JNIEXPORT jstring JNICALL
@@ -4516,6 +4253,25 @@ Java_com_mtermux_app_TermuxActivity_nativeDiscoverCustomFonts(JNIEnv* env, jclas
 JNIEXPORT void JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeSetBackgroundMode(JNIEnv* /*env*/, jclass /*clazz*/, jboolean inBackground) {
     mtermux_rs_power_set_background(inBackground != JNI_FALSE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_mtermux_app_TermuxActivity_nativeSetPowerSaveMode(JNIEnv* /*env*/, jclass /*clazz*/, jboolean powerSave) {
+    mtermux_rs_power_set_power_save(powerSave != JNI_FALSE);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_mtermux_app_TermuxActivity_nativeShouldAutoReleaseWakeLock(JNIEnv* /*env*/, jclass /*clazz*/) {
+    pthread_mutex_lock(&gGlobalMutex);
+    int32_t sessions = static_cast<int32_t>(gSessions.size());
+    pthread_mutex_unlock(&gGlobalMutex);
+    struct timespec ts{};
+    int64_t nowMs = 0;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+        nowMs = static_cast<int64_t>(ts.tv_sec) * 1000LL +
+                static_cast<int64_t>(ts.tv_nsec) / 1000000LL;
+    }
+    return mtermux_rs_power_should_auto_release_wakelock(nowMs, sessions) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL

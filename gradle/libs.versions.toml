@@ -7,8 +7,8 @@ buildTools = "37.0.0"
 compileSdk = "37"
 minSdk = "37"
 targetSdk = "37"
-appVersionCode = "740"
-appVersionName = "7.4.0-beta1"
+appVersionCode = "750"
+appVersionName = "7.5.0-beta1"
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
