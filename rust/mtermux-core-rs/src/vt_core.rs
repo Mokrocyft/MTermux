@@ -3,16 +3,18 @@
 
 use crate::vt_helpers;
 
+// Must match cell style bit positions in app/src/main/cpp/termux_core.cpp
+// (bits 8 and 9 are reserved for FLAG_WIDE_LEAD and FLAG_WIDE_TRAIL).
 pub const FLAG_BOLD: u16 = 1 << 0;
 pub const FLAG_DIM: u16 = 1 << 1;
 pub const FLAG_ITALIC: u16 = 1 << 2;
 pub const FLAG_UNDERLINE: u16 = 1 << 3;
-pub const FLAG_INVERSE: u16 = 1 << 4;
-pub const FLAG_INVISIBLE: u16 = 1 << 5;
-pub const FLAG_STRIKETHROUGH: u16 = 1 << 6;
-pub const FLAG_BLINK: u16 = 1 << 7;
-pub const FLAG_UNDERCURL: u16 = 1 << 8;
-pub const FLAG_DOUBLE_UNDERLINE: u16 = 1 << 9;
+pub const FLAG_BLINK: u16 = 1 << 4;
+pub const FLAG_INVERSE: u16 = 1 << 5;
+pub const FLAG_INVISIBLE: u16 = 1 << 6;
+pub const FLAG_STRIKETHROUGH: u16 = 1 << 7;
+pub const FLAG_UNDERCURL: u16 = 1 << 10;
+pub const FLAG_DOUBLE_UNDERLINE: u16 = 1 << 11;
 
 /// Initializes the 256-color xterm palette (OneDark-inspired base16 + 6x6x6 cube + 24 grayscale).
 pub fn init_xterm_palette(palette: &mut [u32; 256]) {

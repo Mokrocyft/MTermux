@@ -1191,6 +1191,12 @@ Description: Fast grep alternative
         vt_core::apply_sgr(&params, &colons, &pal, 0xFFEB_EBF0, 0xFF0B_0E14, &mut fg, &mut bg, &mut flags);
         assert_ne!(flags & vt_core::FLAG_BOLD, 0);
         assert_ne!(flags & vt_core::FLAG_UNDERCURL, 0);
+        assert_eq!(vt_core::FLAG_BLINK, 1 << 4);
+        assert_eq!(vt_core::FLAG_INVERSE, 1 << 5);
+        assert_eq!(vt_core::FLAG_INVISIBLE, 1 << 6);
+        assert_eq!(vt_core::FLAG_STRIKETHROUGH, 1 << 7);
+        assert_eq!(vt_core::FLAG_UNDERCURL, 1 << 10);
+        assert_eq!(vt_core::FLAG_DOUBLE_UNDERLINE, 1 << 11);
         assert_eq!(fg, 0xFF0A_141E);
 
         // OSC 0 title, OSC 52 anti-spoof, OSC 777 URL

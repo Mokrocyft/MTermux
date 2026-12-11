@@ -50,17 +50,11 @@ extern const int32_t blob_size;
 
 namespace {
 
-constexpr const char APP_ROOT_PATH[]   = "/data/data/com.mtermux";
-constexpr const char FILES_REAL_PATH[] = "/data/data/com.mtermux/file";
-constexpr const char FILES_LINK_PATH[] = "/data/data/com.mtermux/files";
 constexpr const char PREFIX_PATH[]     = "/data/data/com.mtermux/file/usr";
-constexpr const char STAGING_PATH[]    = "/data/data/com.mtermux/file/usr-staging";
 constexpr const char BIN_PATH[]        = "/data/data/com.mtermux/file/usr/bin";
 constexpr const char LIB_PATH[]        = "/data/data/com.mtermux/file/usr/lib";
 constexpr const char TMP_PATH[]        = "/data/data/com.mtermux/file/usr/tmp";
 constexpr const char HOME_PATH[]       = "/data/data/com.mtermux/file/home";
-constexpr const char APT_ARCHIVES_PARTIAL[] = "/data/data/com.mtermux/cach/apt/archives/partial";
-constexpr const char SECOND_STAGE_MARKER[]  = "/data/data/com.mtermux/file/usr/etc/termux/.mtermux_stage2_done";
 
 constexpr const char OLD_FILES_16[] = "com.termux/files";
 constexpr const char LEG_FILES_16[] = "com.mtermux/file";
@@ -70,12 +64,9 @@ constexpr const char LEG_CACHE_16[] = "com.mtermux/cach";
 constexpr const char NEW_CACHE_16[] = "com.mtermux/cach";
 constexpr size_t TOKEN_16_LEN = 16;
 
-// Cell style bit flags
-constexpr uint16_t FLAG_BOLD             = 1u << 0;
+// Cell style bit flags (bits 0=BOLD, 2=ITALIC, 4=BLINK are set in Rust vt_core.rs)
 constexpr uint16_t FLAG_DIM              = 1u << 1;
-constexpr uint16_t FLAG_ITALIC           = 1u << 2;
 constexpr uint16_t FLAG_UNDERLINE        = 1u << 3;
-constexpr uint16_t FLAG_BLINK            = 1u << 4;
 constexpr uint16_t FLAG_INVERSE          = 1u << 5;
 constexpr uint16_t FLAG_INVISIBLE        = 1u << 6;
 constexpr uint16_t FLAG_STRIKETHROUGH    = 1u << 7;
