@@ -13,7 +13,6 @@ import kotlin.math.roundToInt
  * Lightweight standalone native SVG vector graphics parser & renderer for File Explorer previews.
  */
 object SvgRenderer {
-
     // Lightweight Native SVG Vector Graphics Renderer for File Explorer Preview
     fun parseSvgColor(raw: String?, fallback: Int): Int {
         val s = raw?.trim()?.lowercase().orEmpty()

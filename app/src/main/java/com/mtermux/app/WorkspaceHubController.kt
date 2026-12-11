@@ -91,7 +91,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             isStatusBarContrastEnforced = false
             isNavigationBarContrastEnforced = false
         }
-        setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        setLayout(MP, MP)
         attributes = attributes.apply {
             layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -102,9 +102,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
     var currentHubImeLiftPx = 0f
     var activeHubBottomBarUpdater: ((Float, Boolean) -> Unit)? = null
 
-    val root = FrameLayout(this).apply {
-        setBackgroundColor(COLOR_AMOLED_BG)
-    }
+    val root = FrameLayout(this).apply { setBackgroundColor(COLOR_AMOLED_BG) }
     root.setWindowInsetsAnimationCallback(
         object : WindowInsetsAnimation.Callback(WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
             override fun onProgress(
@@ -130,9 +128,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         }
     )
     root.setOnApplyWindowInsetsListener { v, insets ->
-        val sysBars = insets.getInsets(
-            WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
-        )
+        val sysBars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
         val fallbackStatusBarPx = try {
             val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
             if (resId > 0) resources.getDimensionPixelSize(resId) else dp(34)
@@ -151,25 +147,17 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
     root.post { root.requestApplyInsets() }
 
     // Layer 1: Main Hub view (Top Nav + Tab Content) — pitch-black AMOLED background
-    val mainCol = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
+    val mainCol = col {
         setBackgroundColor(COLOR_AMOLED_BG)
-        layoutParams = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        )
+        layoutParams = flp(MP, MP)
     }
     root.addView(mainCol)
 
     // Layer 2: Full-screen Sub-Page Layer (for SSH Server Settings, SSH Key Vault & Code Editor)
-    val subPageLayer = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
+    val subPageLayer = col {
         setBackgroundColor(COLOR_AMOLED_BG)
         visibility = View.GONE
-        layoutParams = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        )
+        layoutParams = flp(MP, MP)
     }
     root.addView(subPageLayer)
 
@@ -239,7 +227,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         outZipPath: String,
         onFinished: (Boolean, String) -> Unit
     ) {
-        Thread {
+        bg {
             if (srv == null) {
                 var okZip = false
                 try {
@@ -264,9 +252,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                             }
                             for (p in targetPaths) {
                                 val f = File(p)
-                                if (f.exists() && f.absolutePath != outFile.absolutePath) {
-                                    addFileToZip(f, "")
-                                }
+                                if (f.exists() && f.absolutePath != outFile.absolutePath) addFileToZip(f, "")
                             }
                         }
                         okZip = outFile.exists() && outFile.length() > 0L
@@ -281,19 +267,15 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     val res = nativeExecLocalRootCmd(zipCmd)
                     okZip = File(outZipPath).exists() || res.startsWith("OK")
                 }
-                safeRunOnUiThread {
-                    onFinished(okZip, outZipPath.substringAfterLast('/'))
-                }
+                safeRunOnUiThread { onFinished(okZip, outZipPath.substringAfterLast('/')) }
             } else {
                 val relNames = targetPaths.map { it.substringAfterLast('/') }.filter { it.isNotEmpty() }
                 val joinedArgs = relNames.joinToString(" ") { shellEscapeSingle(it) }
                 val zipCmd = "cd -- ${shellEscapeSingle(baseDirStr)} && (zip -rq ${shellEscapeSingle(outZipPath)} -- $joinedArgs || python3 -m zipfile -c ${shellEscapeSingle(outZipPath)} $joinedArgs)"
                 val (ok, _) = runRemoteSftpViaCpp26(srv, zipCmd)
-                safeRunOnUiThread {
-                    onFinished(ok, outZipPath.substringAfterLast('/'))
-                }
+                safeRunOnUiThread { onFinished(ok, outZipPath.substringAfterLast('/')) }
             }
-        }.start()
+        }
     }
 
     fun openHubSubPage(populateSubPage: (LinearLayout, () -> Unit) -> Unit) {
@@ -363,9 +345,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
     }
 
     // Exact same padding (dp(10), 0, dp(10), dp(4)) as headerBar on Terminal screen!
-    val topNavRow = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
+    val topNavRow = row(Gravity.CENTER_VERTICAL) {
         setBackgroundColor(0x00000000)
         setPadding(dp(10), 0, dp(10), dp(4))
         clipChildren = false
@@ -383,12 +363,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         setPadding(dp(4), dp(4), dp(4), dp(4))
         clipChildren = true
         clipToPadding = true
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply {
-            marginEnd = dp(8)
-        }
+        layoutParams = llp(WC, WC, e = dp(8))
     }
 
     // Capsule Capsule Tracker & Animator (shared by top tabs, source hotbar, hero icon hotbar, breadcrumbs & chmod):
@@ -441,7 +416,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         pillView.translationX = clampedLeft
 
         val lp = pillView.layoutParams as? FrameLayout.LayoutParams
-            ?: FrameLayout.LayoutParams(curW, liveTabH)
+            ?: flp(curW, liveTabH)
         if (lp.width != curW || lp.height != liveTabH) {
             lp.width = curW
             lp.height = liveTabH
@@ -537,26 +512,15 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         setPadding(dp(4), dp(4), dp(4), dp(4))
         clipChildren = true
         clipToPadding = true
-        layoutParams = LinearLayout.LayoutParams(
-            0,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            1f
-        )
+        layoutParams = llp(0, WC, 1f)
     }
     val hubSlidingPill = View(this).apply {
         background = makePillDrawable(activePillColor, pillOuterR.roundToInt())
-        layoutParams = FrameLayout.LayoutParams(0, pillInnerH)
+        layoutParams = flp(0, pillInnerH)
     }
     hubTabsOuter.addView(hubSlidingPill)
 
-    val hubTabsRow = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        layoutParams = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            pillInnerH
-        )
-    }
+    val hubTabsRow = row(Gravity.CENTER_VERTICAL) { layoutParams = flp(MP, pillInnerH) }
     hubTabsOuter.addView(hubTabsRow)
 
     val hubTabSpecs = listOf(
@@ -627,26 +591,13 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         val relRun = Runnable { animateHubTabPress(false) }
 
         val icView = MaterialIconView(this, tabIcon, uiOnAccentContainer, 15.5f, 2.0f).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                if (i == activeTab) dp(16) else 0,
-                dp(16)
-            ).apply {
-                marginEnd = if (i == activeTab) dp(5) else 0
-            }
+            layoutParams = llp(if (i == activeTab) dp(16) else 0, dp(16), e = if (i == activeTab) dp(5) else 0)
             alpha = if (i == activeTab) 1f else 0f
         }
-        val tv = TextView(this).apply {
-            text = tabTitle
-            gravity = Gravity.CENTER
-            setSingleLine(true)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
-        }
-        val tabBox = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+        val tv = tv(tabTitle, sp = 12.2f, bold = true, singleLine = true, gravity = Gravity.CENTER)
+        val tabBox = row(Gravity.CENTER) {
             setPadding(dp(4), 0, dp(4), 0)
-            layoutParams = LinearLayout.LayoutParams(0, pillInnerH, if (i == activeTab) 1.28f else 0.86f)
+            layoutParams = llp(0, pillInnerH, if (i == activeTab) 1.28f else 0.86f)
             addView(icView)
             addView(tv)
             setOnTouchListener { v, ev ->
@@ -660,11 +611,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         val held = SystemClock.uptimeMillis() - downMs
-                        if (held < 110L) {
-                            v.postDelayed(relRun, (110L - held).coerceIn(35L, 100L))
-                        } else {
-                            relRun.run()
-                        }
+                        if (held < 110L) v.postDelayed(relRun, (110L - held).coerceIn(35L, 100L)) else relRun.run()
                         false
                     }
                     else -> false
@@ -688,9 +635,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
     updateHubTabsBentoGeometry()
     hubTabsRow.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
         override fun onPreDraw(): Boolean {
-            if (hubTabsRow.viewTreeObserver.isAlive) {
-                hubTabsRow.viewTreeObserver.removeOnPreDrawListener(this)
-            }
+            if (hubTabsRow.viewTreeObserver.isAlive) hubTabsRow.viewTreeObserver.removeOnPreDrawListener(this)
             val activeView = hubTabContainers.getOrNull(activeTab) ?: return true
             animateLiquidSegmentedPill(hubSlidingPill, hubTabsOuter, activeView, animate = false)
             return true
@@ -747,9 +692,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
     var termExpandAnim: ValueAnimator? = null
 
     rebuildUniversalTermPill = rebuildPillLambda@ { animateMorph ->
-        if (activeTab != 1) {
-            termDrawerExpanded = false
-        }
+        if (activeTab != 1) termDrawerExpanded = false
         val isFileSelectionMode = (activeTab == 1 && selectedSftpPaths.isNotEmpty())
         val isPkgSelectionMode = (activeTab == 2 && selectedPackageNames.isNotEmpty())
         val targetMode = when {
@@ -792,40 +735,26 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             captureLabelRef: Boolean = false,
             onClick: () -> Unit
         ): LinearLayout {
-            return LinearLayout(this@showWorkspaceHubDialog).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
+            return this@showWorkspaceHubDialog.row(Gravity.CENTER) {
                 minimumWidth = minW
                 background = makeConnectedSegmentDrawable(fillCol, leftR, rightR)
                 val hPad = if (label.isNullOrEmpty()) dp(8) else dp(10)
                 setPadding(hPad, 0, hPad, 0)
-                layoutParams = LinearLayout.LayoutParams(
-                    if (weightVal > 0f) 0 else ViewGroup.LayoutParams.WRAP_CONTENT,
-                    pillInnerH,
-                    weightVal
-                ).apply {
+                layoutParams = llp(if (weightVal > 0f) 0 else WC, pillInnerH, weightVal).apply {
                     if (marginEndDp > 0) marginEnd = dp(marginEndDp)
                 }
                 if (icon != null) {
                     addView(
                         MaterialIconView(this@showWorkspaceHubDialog, icon, tintCol, 17.5f, 2.0f).apply {
-                            layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
+                            layoutParams = llp(dp(18), dp(18)).apply {
                                 if (!label.isNullOrEmpty()) marginEnd = dp(5)
                             }
                         }
                     )
                 }
                 if (!label.isNullOrEmpty()) {
-                    val tv = TextView(this@showWorkspaceHubDialog).apply {
-                        text = label
-                        setSingleLine(true)
-                        setTextColor(tintCol)
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    }
-                    if (captureLabelRef) {
-                        termPillCountTv = tv
-                    }
+                    val tv = this@showWorkspaceHubDialog.tv(label, sp = 12f, color = tintCol, bold = true, singleLine = true)
+                    if (captureLabelRef) termPillCountTv = tv
                     addView(tv)
                 }
                 attachSmoothPressAnimation(this, 0.93f)
@@ -854,7 +783,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                         listOfNotNull(fileClipSource)
                     }
                     val isMove = if (batchClipSources.isNotEmpty()) batchClipIsMove else fileClipIsMove
-                    Thread {
+                    bg {
                         for (srcFile in sources) {
                             val dst = File(localCurrentDir, srcFile.name)
                             var handledDirect = false
@@ -877,7 +806,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                             rebuildUniversalTermPill(true)
                             activeSftpRefreshCallback?.invoke(true, null)
                         }
-                    }.start()
+                    }
                 }
             } else {
                 val srcIcon = when (srcCodeNow) {
@@ -905,18 +834,12 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         }
 
         fun buildContentRow(mode: Int, fixedInnerW: Int = -1): LinearLayout {
-            val contentRow = LinearLayout(this@showWorkspaceHubDialog).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = FrameLayout.LayoutParams(
-                    when {
+            val contentRow = this@showWorkspaceHubDialog.row(Gravity.CENTER_VERTICAL) {
+                layoutParams = flp(when {
                         fixedInnerW > 0 -> fixedInnerW
-                        mode != 0 -> FrameLayout.LayoutParams.MATCH_PARENT
-                        else -> FrameLayout.LayoutParams.WRAP_CONTENT
-                    },
-                    pillInnerH,
-                    Gravity.START or Gravity.CENTER_VERTICAL
-                )
+                        mode != 0 -> MP
+                        else -> WC
+                    }, pillInnerH, Gravity.START or Gravity.CENTER_VERTICAL)
             }
 
             when (mode) {
@@ -978,7 +901,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                                 fileClipSource = null
                                 selectedSftpPaths.clear()
                                 triggerHaptic(0.9f)
-                                Toast.makeText(this@showWorkspaceHubDialog, tr("Скопировано в буфер", "Copied to clipboard"), Toast.LENGTH_SHORT).show()
+                                toast(tr("Скопировано в буфер", "Copied to clipboard"))
                                 rebuildUniversalTermPill(true)
                                 activeSftpPopulateRowsCallback?.invoke(null, lastRenderedEntries)
                             }
@@ -1000,15 +923,13 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                                 fileClipSource = null
                                 selectedSftpPaths.clear()
                                 triggerHaptic(0.9f)
-                                Toast.makeText(this@showWorkspaceHubDialog, tr("Вырезано в буфер", "Cut to clipboard"), Toast.LENGTH_SHORT).show()
+                                toast(tr("Вырезано в буфер", "Cut to clipboard"))
                                 rebuildUniversalTermPill(true)
                                 activeSftpPopulateRowsCallback?.invoke(null, lastRenderedEntries)
                             }
                         )
                     }
-                    val trashBtn = LinearLayout(this@showWorkspaceHubDialog).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER
+                    val trashBtn = this@showWorkspaceHubDialog.row(Gravity.CENTER) {
                         background = makeConnectedSegmentDrawable(
                             COLOR_ROOT_CONTAINER,
                             if (trashConfirmExpanded) pillOuterR else pillInnerR,
@@ -1016,28 +937,16 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                         )
                         val hPad = if (trashConfirmExpanded) dp(12) else dp(8)
                         setPadding(hPad, 0, hPad, 0)
-                        layoutParams = LinearLayout.LayoutParams(
-                            0,
-                            pillInnerH,
-                            if (trashConfirmExpanded) 2.2f else 0.85f
-                        ).apply {
-                            marginEnd = dp(2)
-                        }
+                        layoutParams = llp(0, pillInnerH, if (trashConfirmExpanded) 2.2f else 0.85f, e = dp(2))
                         addView(
                             MaterialIconView(this@showWorkspaceHubDialog, M3Icon.TRASH, COLOR_ROOT, 17.5f, 2.0f).apply {
-                                layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
+                                layoutParams = llp(dp(18), dp(18)).apply {
                                     if (trashConfirmExpanded) marginEnd = dp(5)
                                 }
                             }
                         )
                         if (trashConfirmExpanded) {
-                            addView(TextView(this@showWorkspaceHubDialog).apply {
-                                text = tr("Уверены?", "Sure?")
-                                setSingleLine(true)
-                                setTextColor(COLOR_ROOT)
-                                typeface = Typeface.DEFAULT_BOLD
-                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                            })
+                            addView(this@showWorkspaceHubDialog.tv(tr("Уверены?", "Sure?"), sp = 12f, color = COLOR_ROOT, bold = true, singleLine = true))
                         }
                         attachSmoothPressAnimation(this, 0.93f)
                         setOnClickListener {
@@ -1051,7 +960,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                                 selectedSftpPaths.clear()
                                 trashConfirmExpanded = false
                                 rebuildUniversalTermPill(true)
-                                Thread {
+                                bg {
                                     if (srv != null) {
                                         for (p in targets) {
                                             try {
@@ -1073,10 +982,8 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                                             }
                                         }
                                     }
-                                    safeRunOnUiThread {
-                                        activeSftpRefreshCallback?.invoke(true, null)
-                                    }
-                                }.start()
+                                    safeRunOnUiThread { activeSftpRefreshCallback?.invoke(true, null) }
+                                }
                             }
                         }
                     }
@@ -1137,36 +1044,20 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                             activePackagesPopulateCallback?.invoke()
                         }
                     )
-                    val pkgTrashBtn = LinearLayout(this@showWorkspaceHubDialog).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER
+                    val pkgTrashBtn = this@showWorkspaceHubDialog.row(Gravity.CENTER) {
                         background = makeConnectedSegmentDrawable(
                             COLOR_ROOT_CONTAINER,
                             if (trashConfirmExpanded) pillOuterR else pillInnerR,
                             if (trashConfirmExpanded) pillOuterR else pillInnerR
                         )
                         setPadding(dp(12), 0, dp(12), 0)
-                        layoutParams = LinearLayout.LayoutParams(
-                            0,
-                            pillInnerH,
-                            if (trashConfirmExpanded) 2.1f else 1.25f
-                        ).apply {
-                            marginEnd = dp(2)
-                        }
+                        layoutParams = llp(0, pillInnerH, if (trashConfirmExpanded) 2.1f else 1.25f, e = dp(2))
                         addView(
                             MaterialIconView(this@showWorkspaceHubDialog, M3Icon.TRASH, COLOR_ROOT, 17.5f, 2.0f).apply {
-                                layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
-                                    marginEnd = dp(5)
-                                }
+                                layoutParams = llp(dp(18), dp(18), e = dp(5))
                             }
                         )
-                        addView(TextView(this@showWorkspaceHubDialog).apply {
-                            text = if (trashConfirmExpanded) tr("Уверены?", "Sure?") else tr("Удалить", "Remove")
-                            setSingleLine(true)
-                            setTextColor(COLOR_ROOT)
-                            typeface = Typeface.DEFAULT_BOLD
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                        })
+                        addView(this@showWorkspaceHubDialog.tv(if (trashConfirmExpanded) tr("Уверены?", "Sure?") else tr("Удалить", "Remove"), sp = 12f, color = COLOR_ROOT, bold = true, singleLine = true))
                         attachSmoothPressAnimation(this, 0.93f)
                         setOnClickListener {
                             if (!trashConfirmExpanded) {
@@ -1181,9 +1072,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                                 selectedPackageNames.clear()
                                 trashConfirmExpanded = false
                                 dlg.dismiss()
-                                if (safePkgs.isNotEmpty()) {
-                                    nativeSendText("apt remove -y -- $safePkgs\n", false)
-                                }
+                                if (safePkgs.isNotEmpty()) nativeSendText("apt remove -y -- $safePkgs\n", false)
                             }
                         }
                     }
@@ -1209,21 +1098,14 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 }
                 3 -> {
                     // Left terminal icon chip positioned at exact same x=12dp & size=19dp as compact mode!
-                    val termDrawerChip = LinearLayout(this@showWorkspaceHubDialog).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
+                    val termDrawerChip = this@showWorkspaceHubDialog.row(Gravity.CENTER_VERTICAL) {
                         minimumWidth = dp(42)
                         background = makeConnectedSegmentDrawable(uiAccentContainer, pillOuterR, pillInnerR)
                         setPadding(dp(12), 0, dp(11), 0)
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            pillInnerH
-                        ).apply {
-                            marginEnd = dp(3)
-                        }
+                        layoutParams = llp(WC, pillInnerH, e = dp(3))
                         addView(
                             MaterialIconView(this@showWorkspaceHubDialog, M3Icon.TERMINAL, uiOnAccentContainer, 18f, 2.0f).apply {
-                                layoutParams = LinearLayout.LayoutParams(dp(19), dp(19))
+                                layoutParams = llp(dp(19), dp(19))
                             }
                         )
                         attachSmoothPressAnimation(this, 0.93f)
@@ -1238,23 +1120,16 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     val srcHotbarOuter = FrameLayout(this@showWorkspaceHubDialog).apply {
                         clipChildren = true
                         clipToPadding = true
-                        layoutParams = LinearLayout.LayoutParams(0, pillInnerH, 1f).apply {
-                            marginEnd = dp(3)
-                        }
+                        layoutParams = llp(0, pillInnerH, 1f, e = dp(3))
                     }
                     val srcSlidingPill = View(this@showWorkspaceHubDialog).apply {
                         background = makePillDrawable(activePillColor, pillOuterR.roundToInt())
-                        layoutParams = FrameLayout.LayoutParams(0, pillInnerH)
+                        layoutParams = flp(0, pillInnerH)
                     }
                     srcHotbarOuter.addView(srcSlidingPill)
 
-                    val srcHotbarRow = LinearLayout(this@showWorkspaceHubDialog).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        layoutParams = FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            pillInnerH
-                        )
+                    val srcHotbarRow = this@showWorkspaceHubDialog.row(Gravity.CENTER_VERTICAL) {
+                        layoutParams = flp(MP, pillInnerH)
                     }
                     srcHotbarOuter.addView(srcHotbarRow)
 
@@ -1320,27 +1195,15 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     for ((sCode, sIcon, sLbl) in sources) {
                         val isSel = (curSrc == sCode)
                         val ic = MaterialIconView(this@showWorkspaceHubDialog, sIcon, uiOnAccentContainer, 15f, 2.0f).apply {
-                            layoutParams = LinearLayout.LayoutParams(if (isSel) dp(15) else 0, dp(15)).apply {
-                                marginEnd = if (isSel) dp(4) else 0
-                            }
+                            layoutParams = llp(if (isSel) dp(15) else 0, dp(15), e = if (isSel) dp(4) else 0)
                             alpha = if (isSel) 1f else 0f
                         }
-                        val tv = TextView(this@showWorkspaceHubDialog).apply {
-                            text = sLbl
-                            setSingleLine(true)
+                        val tv = this@showWorkspaceHubDialog.tv(sLbl, sp = 11.8f, bold = true, singleLine = true) {
                             setTextColor(if (isSel) COLOR_TEXT_BRIGHT else COLOR_TEXT_DIM)
-                            typeface = Typeface.DEFAULT_BOLD
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
                         }
-                        val box = LinearLayout(this@showWorkspaceHubDialog).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = Gravity.CENTER
+                        val box = this@showWorkspaceHubDialog.row(Gravity.CENTER) {
                             setPadding(dp(4), 0, dp(4), 0)
-                            layoutParams = LinearLayout.LayoutParams(
-                                0,
-                                pillInnerH,
-                                if (isSel) 1.36f else 0.86f
-                            )
+                            layoutParams = llp(0, pillInnerH, if (isSel) 1.36f else 0.86f)
                             addView(ic)
                             addView(tv)
                             attachSmoothPressAnimation(this, 0.94f)
@@ -1390,7 +1253,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                                     3 -> {
                                         val saved = loadSshServers()
                                         if (saved.isEmpty()) {
-                                            Toast.makeText(this@showWorkspaceHubDialog, tr("Сначала добавьте SSH-сервер во вкладке SSH", "Add an SSH server in the SSH tab first"), Toast.LENGTH_SHORT).show()
+                                            toast(tr("Сначала добавьте SSH-сервер во вкладке SSH", "Add an SSH server in the SSH tab first"))
                                         } else if (saved.size == 1 && activeSftpServer == null) {
                                             val srv = saved[0]
                                             selectSourceAnimated(3, this) {
@@ -1467,28 +1330,15 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     val termBackChipBg = makeConnectedSegmentDrawable(uiAccentContainer, mainLeftR, mainRightR)
 
                     val termBackIcon = MaterialIconView(this@showWorkspaceHubDialog, M3Icon.TERMINAL, uiOnAccentContainer, 18f, 2.0f).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(19), dp(19)).apply {
-                            marginEnd = dp(5)
-                        }
+                        layoutParams = llp(dp(19), dp(19), e = dp(5))
                     }
-                    val termBackLabel = TextView(this@showWorkspaceHubDialog).apply {
-                        text = tr("Терминал", "Terminal")
-                        setSingleLine(true)
-                        setTextColor(uiOnAccentContainer)
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                    }
+                    val termBackLabel = this@showWorkspaceHubDialog.tv(tr("Терминал", "Terminal"), sp = 12.5f, color = uiOnAccentContainer, bold = true, singleLine = true)
                     var swipeStartX = 0f
                     var swipeTriggered = false
-                    val termBackChip = LinearLayout(this@showWorkspaceHubDialog).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER
+                    val termBackChip = this@showWorkspaceHubDialog.row(Gravity.CENTER) {
                         background = termBackChipBg
                         setPadding(dp(12), 0, dp(13), 0)
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            pillInnerH
-                        ).apply {
+                        layoutParams = llp(WC, pillInnerH).apply {
                             if (wantAccessory) marginEnd = dp(2)
                         }
                         addView(termBackIcon)
@@ -1524,9 +1374,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                             }
                         }
                         setOnClickListener {
-                            if (!swipeTriggered) {
-                                exitToTerminalAnimated()
-                            }
+                            if (!swipeTriggered) exitToTerminalAnimated()
                         }
                     }
                     contentRow.addView(termBackChip)
@@ -1572,11 +1420,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             val oldRow = termOuterFrame.getChildAt(0) as? LinearLayout
             if (oldRow != null) {
                 val lockedW = oldRow.width.takeIf { it > dp(160) } ?: expandedInnerW
-                oldRow.layoutParams = FrameLayout.LayoutParams(
-                    lockedW,
-                    pillInnerH,
-                    Gravity.START or Gravity.CENTER_VERTICAL
-                )
+                oldRow.layoutParams = flp(lockedW, pillInnerH, Gravity.START or Gravity.CENTER_VERTICAL)
             }
 
             val newRow = buildContentRow(0)
@@ -1585,16 +1429,10 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 View.MeasureSpec.makeMeasureSpec(pillInnerH, View.MeasureSpec.EXACTLY)
             )
             val compactInnerW = newRow.measuredWidth.coerceAtLeast(dp(100))
-            newRow.layoutParams = FrameLayout.LayoutParams(
-                compactInnerW,
-                pillInnerH,
-                Gravity.START or Gravity.CENTER_VERTICAL
-            )
+            newRow.layoutParams = flp(compactInnerW, pillInnerH, Gravity.START or Gravity.CENTER_VERTICAL)
             val exactCompactW = compactInnerW + termOuterFrame.paddingLeft + termOuterFrame.paddingRight
             newRow.alpha = 1f
-            if (newRow.childCount > 0) {
-                newRow.getChildAt(0).alpha = 0f
-            }
+            if (newRow.childCount > 0) newRow.getChildAt(0).alpha = 0f
             if (newRow.childCount > 1) {
                 val accCh = newRow.getChildAt(1)
                 accCh.alpha = 0f
@@ -1626,9 +1464,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     termOuterFrame.scaleY = liqScaleY
 
                     if (oldRow != null) {
-                        if (oldRow.childCount > 0) {
-                            oldRow.getChildAt(0).alpha = (1f - p * p).coerceIn(0f, 1f)
-                        }
+                        if (oldRow.childCount > 0) oldRow.getChildAt(0).alpha = (1f - p * p).coerceIn(0f, 1f)
                         for (cIdx in 1 until oldRow.childCount) {
                             val ch = oldRow.getChildAt(cIdx)
                             val fadeOut = safeClamp(1f - p * 1.35f, 0f, 1f)
@@ -1681,13 +1517,9 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                             ch.scaleX = 1f
                             ch.scaleY = 1f
                         }
-                        newRow.layoutParams = FrameLayout.LayoutParams(
-                            FrameLayout.LayoutParams.WRAP_CONTENT,
-                            pillInnerH,
-                            Gravity.START or Gravity.CENTER_VERTICAL
-                        )
+                        newRow.layoutParams = flp(WC, pillInnerH, Gravity.START or Gravity.CENTER_VERTICAL)
                         val finalLp = termOuterFrame.layoutParams as LinearLayout.LayoutParams
-                        finalLp.width = ViewGroup.LayoutParams.WRAP_CONTENT
+                        finalLp.width = WC
                         finalLp.weight = 0f
                         finalLp.marginEnd = dp(8)
                         termOuterFrame.layoutParams = finalLp
@@ -1709,11 +1541,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             }
             val oldRow = termOuterFrame.getChildAt(0) as? LinearLayout
             if (oldRow != null && oldRow.width > 0) {
-                oldRow.layoutParams = FrameLayout.LayoutParams(
-                    oldRow.width,
-                    pillInnerH,
-                    Gravity.START or Gravity.CENTER_VERTICAL
-                )
+                oldRow.layoutParams = flp(oldRow.width, pillInnerH, Gravity.START or Gravity.CENTER_VERTICAL)
             }
             val newRow = buildContentRow(targetMode, expandedInnerW)
             for (cIdx in 0 until newRow.childCount) {
@@ -1754,9 +1582,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                             accOld.scaleY = 1f - 0.15f * p
                         }
                     }
-                    if (newRow.childCount > 0) {
-                        newRow.getChildAt(0).alpha = safeClamp(0.35f + p * 1.25f, 0f, 1f)
-                    }
+                    if (newRow.childCount > 0) newRow.getChildAt(0).alpha = safeClamp(0.35f + p * 1.25f, 0f, 1f)
                     for (cIdx in 1 until newRow.childCount) {
                         val ch = newRow.getChildAt(cIdx)
                         val stagger = (cIdx - 1) * 0.06f
@@ -1790,11 +1616,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                             ch.scaleX = 1f
                             ch.scaleY = 1f
                         }
-                        newRow.layoutParams = FrameLayout.LayoutParams(
-                            FrameLayout.LayoutParams.MATCH_PARENT,
-                            pillInnerH,
-                            Gravity.START or Gravity.CENTER_VERTICAL
-                        )
+                        newRow.layoutParams = flp(MP, pillInnerH, Gravity.START or Gravity.CENTER_VERTICAL)
                         val finalLp = termOuterFrame.layoutParams as LinearLayout.LayoutParams
                         finalLp.width = 0
                         finalLp.weight = 1f
@@ -1850,7 +1672,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                         }
                         newRow.alpha = 1f
                         val finalLp = termOuterFrame.layoutParams as LinearLayout.LayoutParams
-                        finalLp.width = ViewGroup.LayoutParams.WRAP_CONTENT
+                        finalLp.width = WC
                         finalLp.weight = 0f
                         finalLp.marginEnd = dp(8)
                         termOuterFrame.layoutParams = finalLp
@@ -1862,11 +1684,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             termOuterFrame.removeAllViews()
             val newRow = buildContentRow(targetMode, if (targetMode != 0) expandedInnerW else -1)
             if (targetMode != 0) {
-                newRow.layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    pillInnerH,
-                    Gravity.START or Gravity.CENTER_VERTICAL
-                )
+                newRow.layoutParams = flp(MP, pillInnerH, Gravity.START or Gravity.CENTER_VERTICAL)
             }
             termOuterFrame.addView(newRow)
             val lp = termOuterFrame.layoutParams as LinearLayout.LayoutParams
@@ -1876,7 +1694,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 lp.marginEnd = 0
                 hubTabsOuter.visibility = View.GONE
             } else {
-                lp.width = ViewGroup.LayoutParams.WRAP_CONTENT
+                lp.width = WC
                 lp.weight = 0f
                 lp.marginEnd = dp(8)
                 hubTabsOuter.visibility = View.VISIBLE
@@ -1922,7 +1740,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     override fun onAnimationEnd(animation: android.animation.Animator) {
                         if (!termDrawerExpanded && selectedSftpPaths.isEmpty() && selectedPackageNames.isEmpty()) {
                             val lp = termOuterFrame.layoutParams as LinearLayout.LayoutParams
-                            lp.width = ViewGroup.LayoutParams.WRAP_CONTENT
+                            lp.width = WC
                             termOuterFrame.layoutParams = lp
                         }
                     }
@@ -2047,13 +1865,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             }
             return super.onTouchEvent(ev)
         }
-    }.apply {
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            0,
-            1f
-        )
-    }
+    }.apply { layoutParams = llp(MP, 0, 1f) }
     mainCol.addView(contentFrame)
 
     // Official Android 14–17 Material 3 Predictive Back on Workspace Hub & Sub-Pages
@@ -2174,17 +1986,11 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             var viewerFontScale = 1.0f
             var syntaxHighlightEnabled = true
 
-            val topBar = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(16), dp(8), dp(16), dp(6))
-            }
+            val topBar = row(Gravity.CENTER_VERTICAL) { setPadding(dp(16), dp(8), dp(16), dp(6)) }
             topBar.addView(
                 FrameLayout(this).apply {
                     background = tonalBg(uiSurfaceContainer, dp(20))
-                    layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
-                        marginEnd = dp(12)
-                    }
+                    layoutParams = llp(dp(40), dp(40), e = dp(12))
                     addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.ARROW_BACK, COLOR_TEXT_BRIGHT, 21f, 2.15f))
                     attachSmoothPressAnimation(this, 0.90f)
                     setOnClickListener {
@@ -2193,31 +1999,18 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     }
                 }
             )
-            val titleCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            val titleCol = col {
+                layoutParams = llp(0, WC, 1f)
             }
-            titleCol.addView(TextView(this).apply {
-                text = fileName
-                setSingleLine(true)
-                setTextColor(COLOR_TEXT_BRIGHT)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            })
-            titleCol.addView(TextView(this).apply {
-                text = fullPath
-                setSingleLine(true)
-                setTextColor(COLOR_TEXT_DIM)
-                typeface = Typeface.MONOSPACE
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            })
+            titleCol.addView(tv(fileName, sp = 16f, color = COLOR_TEXT_BRIGHT, bold = true, singleLine = true))
+            titleCol.addView(tv(fullPath, sp = 10.5f, color = COLOR_TEXT_DIM, mono = true, singleLine = true))
             topBar.addView(titleCol)
 
             val editorEt = EditText(this).apply {
                 setText(initialContent)
                 setTextColor(COLOR_TEXT_BRIGHT)
                 typeface = Typeface.MONOSPACE
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                sp(12.5f)
                 gravity = Gravity.TOP or Gravity.START
                 background = tonalBg(uiSurfaceLow, dp(20))
                 setPadding(dp(16), dp(14), dp(16), dp(14))
@@ -2273,22 +2066,16 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 }
             }
 
-            val zoomLabel = TextView(this).apply {
-                text = "100%"
-                setTextColor(uiAccent)
-                typeface = Typeface.MONOSPACE
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                setPadding(dp(6), 0, dp(6), 0)
-            }
+            val zoomLabel = tv("100%", sp = 11.5f, color = uiAccent, mono = true) { setPadding(dp(6), 0, dp(6), 0) }
             topBar.addView(makeChip("A-", false) {
                 viewerFontScale = (viewerFontScale - 0.1f).coerceIn(0.6f, 2.2f)
-                editorEt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * viewerFontScale)
+                editorEt.sp(12.5f * viewerFontScale)
                 zoomLabel.text = "${(viewerFontScale * 100).roundToInt()}%"
             })
             topBar.addView(zoomLabel)
             topBar.addView(makeChip("A+", false) {
                 viewerFontScale = (viewerFontScale + 0.1f).coerceIn(0.6f, 2.2f)
-                editorEt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * viewerFontScale)
+                editorEt.sp(12.5f * viewerFontScale)
                 zoomLabel.text = "${(viewerFontScale * 100).roundToInt()}%"
             })
             topBar.addView(makeChip(tr("Сохранить", "Save"), true) {
@@ -2298,19 +2085,12 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             pageCol.addView(topBar)
 
             // Sub-bar: native Syntax Language Badge + Line/Char Counter + Syntax Toggle Chip
-            val syntaxSubBar = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(16), dp(2), dp(16), dp(6))
-            }
-            val langBadgeTv = TextView(this).apply {
+            val syntaxSubBar = row(Gravity.CENTER_VERTICAL) { setPadding(dp(16), dp(2), dp(16), dp(6)) }
+            val langBadgeTv = tv(sp = 11.2f, color = uiAccent, mono = true) {
                 val langName = detectSyntaxLanguageBadge(fileName)
                 val lineCnt = max(1, initialContent.count { it == '\n' } + 1)
                 text = "$langName • $lineCnt ${tr("стр.", "lines")}"
-                setTextColor(uiAccent)
-                typeface = Typeface.MONOSPACE
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                layoutParams = llp(0, WC, 1f)
             }
             syntaxSubBar.addView(langBadgeTv)
 
@@ -2350,13 +2130,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
 
             val vScroll = ScrollView(this).apply {
                 isFillViewport = true
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    0,
-                    1f
-                ).apply {
-                    setMargins(dp(14), dp(2), dp(14), dp(12))
-                }
+                layoutParams = llp(MP, 0, 1f, l = dp(14), t = dp(2), r = dp(14), b = dp(12))
             }
             vScroll.addView(editorEt)
             pageCol.addView(vScroll)
@@ -2390,17 +2164,11 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             var rotationDeg = 0f
             var bgMode = 0 // 0 = Checkerboard grid, 1 = Pure AMOLED black, 2 = Light surface
 
-            val topBar = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(16), dp(8), dp(16), dp(8))
-            }
+            val topBar = row(Gravity.CENTER_VERTICAL) { setPadding(dp(16), dp(8), dp(16), dp(8)) }
             topBar.addView(
                 FrameLayout(this).apply {
                     background = tonalBg(uiSurfaceContainer, dp(20))
-                    layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
-                        marginEnd = dp(12)
-                    }
+                    layoutParams = llp(dp(40), dp(40), e = dp(12))
                     addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.ARROW_BACK, COLOR_TEXT_BRIGHT, 21f, 2.15f))
                     attachSmoothPressAnimation(this, 0.90f)
                     setOnClickListener {
@@ -2409,33 +2177,14 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     }
                 }
             )
-            val titleCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            val titleCol = col {
+                layoutParams = llp(0, WC, 1f)
             }
-            titleCol.addView(TextView(this).apply {
-                text = fileName
-                setSingleLine(true)
-                setTextColor(COLOR_TEXT_BRIGHT)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            })
-            titleCol.addView(TextView(this).apply {
-                text = fullPath
-                setSingleLine(true)
-                setTextColor(COLOR_TEXT_DIM)
-                typeface = Typeface.MONOSPACE
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            })
+            titleCol.addView(tv(fileName, sp = 16f, color = COLOR_TEXT_BRIGHT, bold = true, singleLine = true))
+            titleCol.addView(tv(fullPath, sp = 10.5f, color = COLOR_TEXT_DIM, mono = true, singleLine = true))
             topBar.addView(titleCol)
 
-            val zoomBadgeTv = TextView(this).apply {
-                text = "100%"
-                setTextColor(uiAccent)
-                typeface = Typeface.MONOSPACE
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setPadding(dp(8), 0, dp(8), 0)
-            }
+            val zoomBadgeTv = tv("100%", sp = 12f, color = uiAccent, mono = true) { setPadding(dp(8), 0, dp(8), 0) }
             topBar.addView(zoomBadgeTv)
 
             var canvasViewRef: View? = null
@@ -2453,12 +2202,8 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             pageCol.addView(topBar)
 
             // Secondary controls bar: Background Mode (Grid / AMOLED / Light) + Reset Zoom
-            val ctrlBar = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(16), dp(2), dp(16), dp(6))
-            }
-            val metaTv = TextView(this).apply {
+            val ctrlBar = row(Gravity.CENTER_VERTICAL) { setPadding(dp(16), dp(2), dp(16), dp(6)) }
+            val metaTv = tv(sp = 11.2f, color = COLOR_TEXT_DIM, mono = true) {
                 val wPx = decodedBitmap?.width ?: 0
                 val hPx = decodedBitmap?.height ?: 0
                 val ext = fileName.substringAfterLast('.', "IMG").uppercase()
@@ -2467,10 +2212,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 } else {
                     "$ext • ${formatSize(imageBytes.size.toLong())}"
                 }
-                setTextColor(COLOR_TEXT_DIM)
-                typeface = Typeface.MONOSPACE
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                layoutParams = llp(0, WC, 1f)
             }
             ctrlBar.addView(metaTv)
 
@@ -2636,15 +2378,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     canvas.drawRoundRect(clipRect, rad, rad, borderPaint)
                     canvas.restore()
                 }
-            }.apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    0,
-                    1f
-                ).apply {
-                    setMargins(dp(14), dp(4), dp(14), dp(14))
-                }
-            }
+            }.apply { layoutParams = llp(MP, 0, 1f, l = dp(14), t = dp(4), r = dp(14), b = dp(14)) }
             canvasViewRef = imgCanvas
             pageCol.addView(imgCanvas)
         }
@@ -2653,9 +2387,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
     // SSH Key Vault Helper & Full-Screen Sub-Page (Item 6)
     val sshVaultDir = File(appRootDir, "home/.ssh").apply {
         if (!exists()) mkdirs()
-        try {
-            Runtime.getRuntime().exec(arrayOf("/system/bin/chmod", "700", absolutePath)).waitFor()
-        } catch (_: Throwable) {}
+        runCatching { Runtime.getRuntime().exec(arrayOf("/system/bin/chmod", "700", absolutePath)).waitFor() }
     }
 
     fun listSshVaultPrivateKeys(): List<File> {
@@ -2695,7 +2427,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         }
         val targetPriv = File(sshVaultDir, cleanName)
         val targetPub = File(sshVaultDir, "$cleanName.pub")
-        Thread {
+        bg {
             try {
                 if (!sshVaultDir.exists()) sshVaultDir.mkdirs()
                 if (targetPriv.exists()) targetPriv.delete()
@@ -2737,34 +2469,24 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                             Runtime.getRuntime().exec(arrayOf("/system/bin/chmod", "644", targetPub.absolutePath)).waitFor()
                         }
                     } catch (_: Throwable) {}
-                    safeRunOnUiThread {
-                        onDone(true, targetPriv.absolutePath, targetPriv)
-                    }
+                    safeRunOnUiThread { onDone(true, targetPriv.absolutePath, targetPriv) }
                 } else {
                     safeRunOnUiThread {
                         onDone(false, (errOut + "\n" + stdOut).trim().ifEmpty { "ssh-keygen exit $code" }, null)
                     }
                 }
             } catch (e: Throwable) {
-                safeRunOnUiThread {
-                    onDone(false, e.message ?: "ssh-keygen error", null)
-                }
+                safeRunOnUiThread { onDone(false, e.message ?: "ssh-keygen error", null) }
             }
-        }.start()
+        }
     }
 
     openSshKeyVaultSubPage = { onVaultClosed ->
         openHubSubPage { pageCol, closeSubPage ->
-            val toolbar = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(16), dp(8), dp(16), dp(10))
-            }
+            val toolbar = row(Gravity.CENTER_VERTICAL) { setPadding(dp(16), dp(8), dp(16), dp(10)) }
             val backBtn = FrameLayout(this).apply {
                 background = tonalBg(uiSurfaceContainer, dp(20))
-                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
-                    marginEnd = dp(14)
-                }
+                layoutParams = llp(dp(40), dp(40), e = dp(14))
                 addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.ARROW_BACK, COLOR_TEXT_BRIGHT, 21f, 2.15f))
                 attachSmoothPressAnimation(this, 0.90f)
                 setOnClickListener {
@@ -2773,37 +2495,20 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     onVaultClosed()
                 }
             }
-            val titleCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            val titleCol = col {
+                layoutParams = llp(0, WC, 1f)
             }
-            titleCol.addView(TextView(this).apply {
-                text = tr("Хранилище ключей SSH", "SSH Key Vault")
-                setTextColor(COLOR_TEXT_BRIGHT)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 19.5f)
-                typeface = Typeface.DEFAULT_BOLD
-            })
-            titleCol.addView(TextView(this).apply {
-                text = sshVaultDir.absolutePath
-                setSingleLine(true)
-                setTextColor(uiAccent)
-                typeface = Typeface.MONOSPACE
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            })
+            titleCol.addView(tv(tr("Хранилище ключей SSH", "SSH Key Vault"), sp = 19.5f, color = COLOR_TEXT_BRIGHT, bold = true))
+            titleCol.addView(tv(sshVaultDir.absolutePath, sp = 10.5f, color = uiAccent, mono = true, singleLine = true))
             toolbar.addView(backBtn)
             toolbar.addView(titleCol)
             pageCol.addView(toolbar)
 
             val vaultScroll = ScrollView(this).apply {
                 isVerticalScrollBarEnabled = false
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    0,
-                    1f
-                )
+                layoutParams = llp(MP, 0, 1f)
             }
-            val vaultCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
+            val vaultCol = col {
                 setPadding(dp(16), dp(4), dp(16), dp(36))
             }
             vaultScroll.addView(vaultCol)
@@ -2817,89 +2522,52 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
 
                 val hero = FrameLayout(this).apply {
                     background = tonalBg(uiAccentContainer, dp(18))
-                    layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply {
-                        gravity = Gravity.CENTER_HORIZONTAL
-                        bottomMargin = dp(10)
-                    }
+                    layoutParams = llp(dp(54), dp(54), gravity = Gravity.CENTER_HORIZONTAL, b = dp(10))
                     addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.KEY, uiAccent, 26f, 2.15f))
                 }
                 gSheet.addView(hero)
-                gSheet.addView(TextView(this).apply {
-                    text = tr("Создать новый SSH-ключ", "Generate new SSH key")
-                    gravity = Gravity.CENTER
-                    setTextColor(COLOR_TEXT_BRIGHT)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f)
+                gSheet.addView(tv(tr("Создать новый SSH-ключ", "Generate new SSH key"), sp = 18.5f, color = COLOR_TEXT_BRIGHT, bold = true, gravity = Gravity.CENTER) {
                     setPadding(0, 0, 0, dp(12))
                 })
 
-                val algoRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
+                val algoRow = row(Gravity.CENTER_VERTICAL) {
                     background = tonalBg(uiSurfaceLow, dp(16))
                     setPadding(dp(4), dp(4), dp(4), dp(4))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        bottomMargin = dp(10)
-                    }
+                    layoutParams = llp(b = dp(10))
                 }
 
-                val nameBox = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
+                val nameBox = col {
                     background = tonalBg(uiSurfaceLow, dp(16))
                     setPadding(dp(14), dp(10), dp(14), dp(10))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        bottomMargin = dp(8)
-                    }
+                    layoutParams = llp(b = dp(8))
                 }
-                nameBox.addView(TextView(this).apply {
-                    text = tr("Имя файла ключа в ~/.ssh", "Key filename in ~/.ssh")
-                    setTextColor(uiAccent)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                })
+                nameBox.addView(tv(tr("Имя файла ключа в ~/.ssh", "Key filename in ~/.ssh"), sp = 11f, color = uiAccent, bold = true))
                 val nameEt = EditText(this).apply {
                     setText("id_ed25519")
                     hint = "id_ed25519"
                     setHintTextColor(COLOR_TEXT_DIM)
                     setTextColor(COLOR_TEXT_BRIGHT)
                     typeface = Typeface.MONOSPACE
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    sp(13.5f)
                     setSingleLine(true)
                     background = null
                     setPadding(0, dp(4), 0, 0)
                 }
                 nameBox.addView(nameEt)
 
-                val commentBox = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
+                val commentBox = col {
                     background = tonalBg(uiSurfaceLow, dp(16))
                     setPadding(dp(14), dp(10), dp(14), dp(10))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        bottomMargin = dp(14)
-                    }
+                    layoutParams = llp(b = dp(14))
                 }
-                commentBox.addView(TextView(this).apply {
-                    text = tr("Комментарий (-C)", "Comment (-C)")
-                    setTextColor(uiAccent)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                })
+                commentBox.addView(tv(tr("Комментарий (-C)", "Comment (-C)"), sp = 11f, color = uiAccent, bold = true))
                 val commentEt = EditText(this).apply {
                     setText("termux@android")
                     hint = "user@device"
                     setHintTextColor(COLOR_TEXT_DIM)
                     setTextColor(COLOR_TEXT_BRIGHT)
                     typeface = Typeface.MONOSPACE
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    sp(13f)
                     setSingleLine(true)
                     background = null
                     setPadding(0, dp(4), 0, 0)
@@ -2921,14 +2589,9 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     }
                 }
                 for ((idx, pair) in algos.withIndex()) {
-                    val tv = TextView(this).apply {
-                        text = pair.second
-                        gravity = Gravity.CENTER
-                        setSingleLine(true)
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    val tv = tv(pair.second, sp = 12f, bold = true, singleLine = true, gravity = Gravity.CENTER) {
                         setPadding(dp(10), dp(9), dp(10), dp(9))
-                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        layoutParams = llp(0, WC, 1f).apply {
                             if (idx == 0) marginEnd = dp(3)
                         }
                         attachSmoothPressAnimation(this, 0.95f)
@@ -2951,9 +2614,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 gSheet.addView(nameBox)
                 gSheet.addView(commentBox)
 
-                val btnRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.END
+                val btnRow = row(Gravity.END) {
                 }
                 btnRow.addView(makeChip(tr("Отмена", "Cancel"), false) { gDlg.dismiss() })
                 btnRow.addView(makeChip(tr("Создать ключ", "Generate key"), true) {
@@ -2962,13 +2623,13 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     }
                     val commentStr = commentEt.text.toString().trim()
                     gDlg.dismiss()
-                    Toast.makeText(this, tr("Генерация ключа $keyName…", "Generating $keyName…"), Toast.LENGTH_SHORT).show()
+                    toast(tr("Генерация ключа $keyName…", "Generating $keyName…"))
                     generateSshKeyPairInVault(keyName, selectedAlgo, commentStr) { ok, msg, _ ->
                         if (ok) {
-                            Toast.makeText(this, tr("Ключ создан: $keyName", "Created key: $keyName"), Toast.LENGTH_SHORT).show()
+                            toast(tr("Ключ создан: $keyName", "Created key: $keyName"))
                             rebuildVaultList()
                         } else {
-                            Toast.makeText(this, "Error: $msg", Toast.LENGTH_LONG).show()
+                            toast("Error: $msg", true)
                         }
                     }
                 })
@@ -2980,39 +2641,24 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 val (iDlg, iSheet) = createSheetDialog(430)
                 val hero = FrameLayout(this).apply {
                     background = tonalBg(uiAccentContainer, dp(18))
-                    layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply {
-                        gravity = Gravity.CENTER_HORIZONTAL
-                        bottomMargin = dp(10)
-                    }
+                    layoutParams = llp(dp(54), dp(54), gravity = Gravity.CENTER_HORIZONTAL, b = dp(10))
                     addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.UPLOAD, uiAccent, 26f, 2.15f))
                 }
                 iSheet.addView(hero)
-                iSheet.addView(TextView(this).apply {
-                    text = tr("Импорт SSH-ключа в хранилище", "Import SSH key into vault")
-                    gravity = Gravity.CENTER
-                    setTextColor(COLOR_TEXT_BRIGHT)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                iSheet.addView(tv(tr("Импорт SSH-ключа в хранилище", "Import SSH key into vault"), sp = 18f, color = COLOR_TEXT_BRIGHT, bold = true, gravity = Gravity.CENTER) {
                     setPadding(0, 0, 0, dp(12))
                 })
 
-                val pickFileCard = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
+                val pickFileCard = row(Gravity.CENTER_VERTICAL) {
                     setPadding(dp(14), dp(12), dp(14), dp(12))
                     background = tonalBg(uiAccentContainer, dp(18))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        bottomMargin = dp(10)
-                    }
+                    layoutParams = llp(b = dp(10))
                     attachSmoothPressAnimation(this, 0.97f)
                     setOnClickListener {
                         triggerHaptic(0.85f)
                         iDlg.dismiss()
                         launchSystemFilePickerForImport { uri ->
-                            Thread {
+                            bg {
                                 try {
                                     val rawName = queryUriDisplayName(uri).replace("[^a-zA-Z0-9._-]".toRegex(), "_").ifEmpty { "imported_key" }
                                     val content = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
@@ -3037,78 +2683,55 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                                             }
                                         } catch (_: Throwable) {}
                                         safeRunOnUiThread {
-                                            Toast.makeText(this@showWorkspaceHubDialog, tr("Импортирован ключ: ${dst.name}", "Imported key: ${dst.name}"), Toast.LENGTH_SHORT).show()
+                                            toast(tr("Импортирован ключ: ${dst.name}", "Imported key: ${dst.name}"))
                                             rebuildVaultList()
                                         }
                                     } else {
                                         val staged = nativeStageKeyOrParseFileZillaXml(content, false)
                                         safeRunOnUiThread {
                                             if (staged.isNotEmpty()) {
-                                                Toast.makeText(this@showWorkspaceHubDialog, tr("Ключ добавлен в хранилище", "Key staged in vault"), Toast.LENGTH_SHORT).show()
+                                                toast(tr("Ключ добавлен в хранилище", "Key staged in vault"))
                                                 rebuildVaultList()
                                             } else {
-                                                Toast.makeText(this@showWorkspaceHubDialog, tr("Файл не содержит приватного SSH-ключа", "File is not a private SSH key"), Toast.LENGTH_LONG).show()
+                                                toast(tr("Файл не содержит приватного SSH-ключа", "File is not a private SSH key"), true)
                                             }
                                         }
                                     }
                                 } catch (e: Throwable) {
                                     safeRunOnUiThread {
-                                        Toast.makeText(this@showWorkspaceHubDialog, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+                                        toast("Error: ${e.message}")
                                     }
                                 }
-                            }.start()
+                            }
                         }
                     }
                 }
                 pickFileCard.addView(
                     FrameLayout(this).apply {
                         background = tonalBg(blendColor(uiAccentContainer, uiAccent, 0.22f), dp(12))
-                        layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply {
-                            marginEnd = dp(12)
-                        }
+                        layoutParams = llp(dp(38), dp(38), e = dp(12))
                         addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.FOLDER_OPEN, uiOnAccentContainer, 20f, 2.0f))
                     }
                 )
-                val pfCol = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                val pfCol = col {
+                    layoutParams = llp(0, WC, 1f)
                 }
-                pfCol.addView(TextView(this).apply {
-                    text = tr("Выбрать файл ключа через проводник", "Select key file via Android picker")
-                    setTextColor(uiOnAccentContainer)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                })
-                pfCol.addView(TextView(this).apply {
-                    text = tr("Поддерживаются OpenSSH, PEM, id_ed25519, id_rsa", "Supports OpenSSH, PEM, id_ed25519, id_rsa")
-                    setTextColor(uiAccent)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                })
+                pfCol.addView(tv(tr("Выбрать файл ключа через проводник", "Select key file via Android picker"), sp = 13.5f, color = uiOnAccentContainer, bold = true))
+                pfCol.addView(tv(tr("Поддерживаются OpenSSH, PEM, id_ed25519, id_rsa", "Supports OpenSSH, PEM, id_ed25519, id_rsa"), sp = 11f, color = uiAccent))
                 pickFileCard.addView(pfCol)
                 iSheet.addView(pickFileCard)
 
-                val nameInputBox = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
+                val nameInputBox = col {
                     background = tonalBg(uiSurfaceLow, dp(16))
                     setPadding(dp(14), dp(10), dp(14), dp(10))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        bottomMargin = dp(8)
-                    }
+                    layoutParams = llp(b = dp(8))
                 }
-                nameInputBox.addView(TextView(this).apply {
-                    text = tr("Имя ключа в хранилище", "Key name in vault")
-                    setTextColor(uiAccent)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                })
+                nameInputBox.addView(tv(tr("Имя ключа в хранилище", "Key name in vault"), sp = 11f, color = uiAccent, bold = true))
                 val nameEt = EditText(this).apply {
                     setText("imported_ed25519")
                     setTextColor(COLOR_TEXT_BRIGHT)
                     typeface = Typeface.MONOSPACE
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    sp(13f)
                     setSingleLine(true)
                     background = null
                     setPadding(0, dp(3), 0, 0)
@@ -3116,29 +2739,18 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 nameInputBox.addView(nameEt)
                 iSheet.addView(nameInputBox)
 
-                val pemBox = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
+                val pemBox = col {
                     background = tonalBg(uiSurfaceLow, dp(16))
                     setPadding(dp(14), dp(10), dp(14), dp(10))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        bottomMargin = dp(12)
-                    }
+                    layoutParams = llp(b = dp(12))
                 }
-                pemBox.addView(TextView(this).apply {
-                    text = tr("Или вставьте приватный ключ (PEM / OpenSSH)", "Or paste private key text (PEM / OpenSSH)")
-                    setTextColor(uiAccent)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                })
+                pemBox.addView(tv(tr("Или вставьте приватный ключ (PEM / OpenSSH)", "Or paste private key text (PEM / OpenSSH)"), sp = 11f, color = uiAccent, bold = true))
                 val pemEt = EditText(this).apply {
                     hint = "-----BEGIN OPENSSH PRIVATE KEY-----\n..."
                     setHintTextColor(COLOR_TEXT_DIM)
                     setTextColor(COLOR_TEXT_BRIGHT)
                     typeface = Typeface.MONOSPACE
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    sp(11.5f)
                     minLines = 3
                     maxLines = 6
                     gravity = Gravity.TOP or Gravity.START
@@ -3148,25 +2760,21 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 pemBox.addView(pemEt)
                 iSheet.addView(pemBox)
 
-                val bRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.END
+                val bRow = row(Gravity.END) {
                 }
                 bRow.addView(makeChip(tr("Отмена", "Cancel"), false) { iDlg.dismiss() })
                 bRow.addView(makeChip(tr("Сохранить в хранилище", "Save to vault"), true) {
                     val pem = pemEt.text.toString().trim()
                     val kName = nameEt.text.toString().trim().replace("[^a-zA-Z0-9._-]".toRegex(), "_").ifEmpty { "imported_key" }
                     if (!pem.contains("PRIVATE KEY")) {
-                        Toast.makeText(this, tr("Вставьте корректный приватный ключ", "Paste a valid private key"), Toast.LENGTH_SHORT).show()
+                        toast(tr("Вставьте корректный приватный ключ", "Paste a valid private key"))
                         return@makeChip
                     }
                     val dst = File(sshVaultDir, kName)
                     dst.writeText(if (pem.endsWith("\n")) pem else "$pem\n")
-                    try {
-                        Runtime.getRuntime().exec(arrayOf("/system/bin/chmod", "600", dst.absolutePath)).waitFor()
-                    } catch (_: Throwable) {}
+                    runCatching { Runtime.getRuntime().exec(arrayOf("/system/bin/chmod", "600", dst.absolutePath)).waitFor() }
                     iDlg.dismiss()
-                    Toast.makeText(this, tr("Ключ сохранён: ${dst.name}", "Saved key: ${dst.name}"), Toast.LENGTH_SHORT).show()
+                    toast(tr("Ключ сохранён: ${dst.name}", "Saved key: ${dst.name}"))
                     rebuildVaultList()
                 })
                 iSheet.addView(bRow)
@@ -3177,27 +2785,16 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 vaultCol.removeAllViews()
 
                 // Connected Material 3 Top Action Capsule: [ + Создать ключ | Импорт ключа ]
-                val topActionsGroup = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
+                val topActionsGroup = row(Gravity.CENTER_VERTICAL) {
                     background = tonalBg(uiSurfaceLow, dp(22))
                     setPadding(dp(4), dp(4), dp(4), dp(4))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        bottomMargin = dp(14)
-                    }
+                    layoutParams = llp(b = dp(14))
                 }
 
-                val createKeyBtn = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER
+                val createKeyBtn = row(Gravity.CENTER) {
                     background = makeConnectedSegmentDrawable(uiAccentContainer, dpF(18f), dpF(5f))
                     setPadding(dp(14), dp(11), dp(14), dp(11))
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        marginEnd = dp(3)
-                    }
+                    layoutParams = llp(0, WC, 1f, e = dp(3))
                     attachSmoothPressAnimation(this, 0.95f)
                     setOnClickListener {
                         triggerHaptic(0.85f)
@@ -3206,25 +2803,15 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 }
                 createKeyBtn.addView(
                     MaterialIconView(this, M3Icon.ADD, uiAccent, 18.5f, 2.15f).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(19), dp(19)).apply {
-                            marginEnd = dp(6)
-                        }
+                        layoutParams = llp(dp(19), dp(19), e = dp(6))
                     }
                 )
-                createKeyBtn.addView(TextView(this).apply {
-                    text = tr("Создать ключ", "Generate key")
-                    setSingleLine(true)
-                    setTextColor(uiOnAccentContainer)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                })
+                createKeyBtn.addView(tv(tr("Создать ключ", "Generate key"), sp = 13f, color = uiOnAccentContainer, bold = true, singleLine = true))
 
-                val importKeyBtn = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER
+                val importKeyBtn = row(Gravity.CENTER) {
                     background = makeConnectedSegmentDrawable(uiSurfaceHigh, dpF(5f), dpF(18f))
                     setPadding(dp(14), dp(11), dp(14), dp(11))
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    layoutParams = llp(0, WC, 1f)
                     attachSmoothPressAnimation(this, 0.95f)
                     setOnClickListener {
                         triggerHaptic(0.85f)
@@ -3233,18 +2820,10 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 }
                 importKeyBtn.addView(
                     MaterialIconView(this, M3Icon.UPLOAD, uiAccent, 18f, 2.0f).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(19), dp(19)).apply {
-                            marginEnd = dp(6)
-                        }
+                        layoutParams = llp(dp(19), dp(19), e = dp(6))
                     }
                 )
-                importKeyBtn.addView(TextView(this).apply {
-                    text = tr("Импортировать", "Import key")
-                    setSingleLine(true)
-                    setTextColor(COLOR_TEXT_BRIGHT)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                })
+                importKeyBtn.addView(tv(tr("Импортировать", "Import key"), sp = 13f, color = COLOR_TEXT_BRIGHT, bold = true, singleLine = true))
 
                 topActionsGroup.addView(createKeyBtn)
                 topActionsGroup.addView(importKeyBtn)
@@ -3252,36 +2831,20 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
 
                 val keys = listSshVaultPrivateKeys()
                 if (keys.isEmpty()) {
-                    val emptyCard = LinearLayout(this).apply {
-                        orientation = LinearLayout.VERTICAL
-                        gravity = Gravity.CENTER
+                    val emptyCard = col(Gravity.CENTER) {
                         background = tonalBg(uiSurfaceLow, dp(24))
                         setPadding(dp(24), dp(36), dp(24), dp(36))
                     }
                     emptyCard.addView(
                         FrameLayout(this).apply {
                             background = tonalBg(uiAccentContainer, dp(16))
-                            layoutParams = LinearLayout.LayoutParams(dp(52), dp(52)).apply {
-                                bottomMargin = dp(12)
-                            }
+                            layoutParams = llp(dp(52), dp(52), b = dp(12))
                             addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.KEY, uiAccent, 25f, 2.1f))
                         }
                     )
-                    emptyCard.addView(TextView(this).apply {
-                        text = tr("Хранилище SSH-ключей пусто", "SSH Key Vault is empty")
-                        gravity = Gravity.CENTER
-                        setTextColor(COLOR_TEXT_BRIGHT)
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-                    })
-                    emptyCard.addView(TextView(this).apply {
-                        text = tr(
-                            "Создайте новый ключ Ed25519 / RSA 4096 или импортируйте готовый ключ. Все ключи из хранилища доступны при создании SSH-сервера.",
-                            "Generate a new Ed25519 / RSA 4096 key or import an existing private key. All vault keys are offered when creating an SSH server."
-                        )
-                        gravity = Gravity.CENTER
-                        setTextColor(COLOR_TEXT_DIM)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    emptyCard.addView(tv(tr("Хранилище SSH-ключей пусто", "SSH Key Vault is empty"), sp = 15.5f, color = COLOR_TEXT_BRIGHT, bold = true, gravity = Gravity.CENTER))
+                    emptyCard.addView(tv(tr("Создайте новый ключ Ed25519 / RSA 4096 или импортируйте готовый ключ. Все ключи из хранилища доступны при создании SSH-сервера.",
+                            "Generate a new Ed25519 / RSA 4096 key or import an existing private key. All vault keys are offered when creating an SSH server."), sp = 12f, color = COLOR_TEXT_DIM, gravity = Gravity.CENTER) {
                         setPadding(0, dp(6), 0, 0)
                     })
                     vaultCol.addView(emptyCard)
@@ -3292,94 +2855,52 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                         val pubTxt = try { if (pubFile.exists()) pubFile.readText().trim() else "" } catch (_: Throwable) { "" }
                         val algoBadge = detectSshKeyAlgorithmBadge(privFile)
 
-                        val card = LinearLayout(this).apply {
-                            orientation = LinearLayout.VERTICAL
+                        val card = col {
                             setPadding(dp(16), dp(14), dp(14), dp(14))
                             background = segmentedCardBg(kIdx, keys.size, uiSurfaceLow, 0, 22f, 5f)
-                            layoutParams = LinearLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT
-                            ).apply {
-                                bottomMargin = if (kIdx < keys.lastIndex) dp(3) else dp(12)
-                            }
+                            layoutParams = llp(b = if (kIdx < keys.lastIndex) dp(3) else dp(12))
                         }
 
-                        val topRow = LinearLayout(this).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = Gravity.CENTER_VERTICAL
+                        val topRow = row(Gravity.CENTER_VERTICAL) {
                         }
                         topRow.addView(
                             FrameLayout(this).apply {
                                 background = tonalBg(uiAccentContainer, dp(13))
-                                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
-                                    marginEnd = dp(12)
-                                }
+                                layoutParams = llp(dp(40), dp(40), e = dp(12))
                                 addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.KEY, uiAccent, 20f, 2.05f))
                             }
                         )
-                        val metaCol = LinearLayout(this).apply {
-                            orientation = LinearLayout.VERTICAL
-                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        val metaCol = col {
+                            layoutParams = llp(0, WC, 1f)
                         }
-                        metaCol.addView(TextView(this).apply {
-                            text = privFile.name
-                            setSingleLine(true)
-                            setTextColor(COLOR_TEXT_BRIGHT)
-                            typeface = Typeface.DEFAULT_BOLD
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                        })
-                        metaCol.addView(TextView(this).apply {
-                            text = privFile.absolutePath
-                            setSingleLine(true)
+                        metaCol.addView(tv(privFile.name, sp = 15f, color = COLOR_TEXT_BRIGHT, bold = true, singleLine = true))
+                        metaCol.addView(tv(privFile.absolutePath, sp = 10.5f, color = COLOR_TEXT_DIM, mono = true, singleLine = true) {
                             ellipsize = TextUtils.TruncateAt.START
-                            setTextColor(COLOR_TEXT_DIM)
-                            typeface = Typeface.MONOSPACE
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
                         })
                         topRow.addView(metaCol)
 
-                        topRow.addView(TextView(this).apply {
-                            text = algoBadge
-                            setTextColor(uiAccent)
-                            typeface = Typeface.MONOSPACE
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                        topRow.addView(tv(algoBadge, sp = 10.5f, color = uiAccent, mono = true) {
                             background = tonalBg(uiAccentContainer, dp(8))
                             setPadding(dp(9), dp(4), dp(9), dp(4))
                         })
                         card.addView(topRow)
 
                         if (pubTxt.isNotEmpty()) {
-                            card.addView(TextView(this).apply {
-                                text = pubTxt
+                            card.addView(tv(pubTxt, sp = 11f, color = uiAccent, mono = true) {
                                 maxLines = 2
                                 ellipsize = TextUtils.TruncateAt.MIDDLE
                                 setTextIsSelectable(true)
-                                setTextColor(uiAccent)
-                                typeface = Typeface.MONOSPACE
-                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                                 background = tonalBg(uiSurfaceContainer, dp(12))
                                 setPadding(dp(11), dp(8), dp(11), dp(8))
-                                layoutParams = LinearLayout.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.WRAP_CONTENT
-                                ).apply {
-                                    topMargin = dp(10)
-                                }
+                                layoutParams = llp(t = dp(10))
                             })
                         }
 
                         // Connected Material 3 segmented action bar so all labels fit cleanly without truncation!
-                        val actionsRow = LinearLayout(this).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = Gravity.CENTER_VERTICAL
+                        val actionsRow = row(Gravity.CENTER_VERTICAL) {
                             background = tonalBg(uiSurfaceContainer, dp(16))
                             setPadding(dp(3), dp(3), dp(3), dp(3))
-                            layoutParams = LinearLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT
-                            ).apply {
-                                topMargin = dp(10)
-                            }
+                            layoutParams = llp(t = dp(10))
                         }
                         fun makeVaultActionSeg(
                             icon: M3Icon,
@@ -3392,28 +2913,18 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                             weightVal: Float,
                             onClick: () -> Unit
                         ): LinearLayout {
-                            return LinearLayout(this).apply {
-                                orientation = LinearLayout.HORIZONTAL
-                                gravity = Gravity.CENTER
+                            return row(Gravity.CENTER) {
                                 background = makeConnectedSegmentDrawable(fillCol, leftR, rightR)
                                 setPadding(dp(10), dp(8), dp(10), dp(8))
-                                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weightVal).apply {
+                                layoutParams = llp(0, WC, weightVal).apply {
                                     if (marginEndDp > 0) marginEnd = dp(marginEndDp)
                                 }
                                 addView(
                                     MaterialIconView(this@showWorkspaceHubDialog, icon, txtCol, 15.5f, 2.0f).apply {
-                                        layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply {
-                                            marginEnd = dp(5)
-                                        }
+                                        layoutParams = llp(dp(16), dp(16), e = dp(5))
                                     }
                                 )
-                                addView(TextView(this@showWorkspaceHubDialog).apply {
-                                    text = textStr
-                                    setSingleLine(true)
-                                    setTextColor(txtCol)
-                                    typeface = Typeface.DEFAULT_BOLD
-                                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                                })
+                                addView(this@showWorkspaceHubDialog.tv(textStr, sp = 12f, color = txtCol, bold = true, singleLine = true))
                                 attachSmoothPressAnimation(this, 0.94f)
                                 setOnClickListener {
                                     triggerHaptic(0.8f)
@@ -3481,16 +2992,10 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
     // (Replaces floating dialog; default command is strictly `ssh root@ip`!)
     fun openSshServerSubPage(existing: SshServerProfile?, onSaved: () -> Unit) {
         openHubSubPage { pageCol, closeSubPage ->
-            val toolbar = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(16), dp(8), dp(16), dp(10))
-            }
+            val toolbar = row(Gravity.CENTER_VERTICAL) { setPadding(dp(16), dp(8), dp(16), dp(10)) }
             val backBtn = FrameLayout(this).apply {
                 background = tonalBg(uiSurfaceContainer, dp(20))
-                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
-                    marginEnd = dp(14)
-                }
+                layoutParams = llp(dp(40), dp(40), e = dp(14))
                 addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.ARROW_BACK, COLOR_TEXT_BRIGHT, 21f, 2.15f))
                 attachSmoothPressAnimation(this, 0.90f)
                 setOnClickListener {
@@ -3498,12 +3003,8 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     closeSubPage()
                 }
             }
-            val titleTv = TextView(this).apply {
-                text = if (existing == null) tr("Новый SSH-сервер", "New SSH server") else tr("Настройка SSH-сервера", "SSH server settings")
-                setTextColor(COLOR_TEXT_BRIGHT)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-                typeface = Typeface.DEFAULT_BOLD
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            val titleTv = tv(if (existing == null) tr("Новый SSH-сервер", "New SSH server") else tr("Настройка SSH-сервера", "SSH server settings"), sp = 20f, color = COLOR_TEXT_BRIGHT, bold = true) {
+                layoutParams = llp(0, WC, 1f)
             }
             toolbar.addView(backBtn)
             toolbar.addView(titleTv)
@@ -3517,14 +3018,9 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
 
             val scroll = ScrollView(this).apply {
                 isVerticalScrollBarEnabled = false
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    0,
-                    1f
-                )
+                layoutParams = llp(MP, 0, 1f)
             }
-            val form = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
+            val form = col {
                 setPadding(dp(16), dp(4), dp(16), dp(40))
             }
             scroll.addView(form)
@@ -3533,27 +3029,13 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             lateinit var updateLivePreview: () -> Unit
 
             // Live Command Preview Banner (Material 3 Accent Tonal Card)
-            val previewCard = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
+            val previewCard = col {
                 setPadding(dp(16), dp(14), dp(16), dp(14))
                 background = tonalBg(uiAccentContainer, dp(22))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = dp(8)
-                }
+                layoutParams = llp(b = dp(8))
             }
-            previewCard.addView(TextView(this).apply {
-                text = tr("Итоговая команда подключения", "Generated SSH command")
-                setTextColor(uiOnAccentContainer)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            })
-            val previewTv = TextView(this).apply {
-                setTextColor(uiAccent)
-                typeface = Typeface.MONOSPACE
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            previewCard.addView(tv(tr("Итоговая команда подключения", "Generated SSH command"), sp = 11.5f, color = uiOnAccentContainer, bold = true))
+            val previewTv = tv(sp = 13f, color = uiAccent, mono = true) {
                 setPadding(0, dp(4), 0, 0)
                 setTextIsSelectable(true)
             }
@@ -3571,44 +3053,29 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 isNumeric: Boolean = false,
                 isPassword: Boolean = false
             ): Pair<LinearLayout, EditText> {
-                val card = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
+                val card = row(Gravity.CENTER_VERTICAL) {
                     setPadding(dp(16), dp(12), dp(16), dp(12))
                     background = segmentedCardBg(index, total, uiSurfaceLow, 0, 20f, 5f)
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        bottomMargin = if (index < total - 1) dp(2) else dp(8)
-                    }
+                    layoutParams = llp(b = if (index < total - 1) dp(2) else dp(8))
                 }
                 card.addView(
                     FrameLayout(this).apply {
                         background = tonalBg(uiAccentContainer, dp(12))
-                        layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply {
-                            marginEnd = dp(14)
-                        }
+                        layoutParams = llp(dp(38), dp(38), e = dp(14))
                         addView(MaterialIconView(this@showWorkspaceHubDialog, icon, uiAccent, 20f, 2.0f))
                     }
                 )
-                val col = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                val col = col {
+                    layoutParams = llp(0, WC, 1f)
                 }
-                col.addView(TextView(this).apply {
-                    text = title
-                    setTextColor(COLOR_TEXT_DIM)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                })
+                col.addView(tv(title, sp = 11.5f, color = COLOR_TEXT_DIM, bold = true))
                 val et = EditText(this).apply {
                     setText(initial)
                     hint = hintStr
                     setHintTextColor(COLOR_TEXT_DIM)
                     setTextColor(COLOR_TEXT_BRIGHT)
                     typeface = Typeface.MONOSPACE
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    sp(13.5f)
                     setSingleLine(true)
                     background = null
                     setPadding(0, dp(3), 0, 0)
@@ -3632,28 +3099,21 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
 
             // Section 1: Quick Command Import
             form.addView(makeSectionLabel(tr("Быстрый импорт из команды", "Quick import from command")))
-            val importCard = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+            val importCard = row(Gravity.CENTER_VERTICAL) {
                 setPadding(dp(14), dp(10), dp(12), dp(10))
                 background = tonalBg(uiSurfaceLow, dp(20))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = dp(8)
-                }
+                layoutParams = llp(b = dp(8))
             }
             val rawCmdEt = EditText(this).apply {
                 hint = "ssh -p 55222 -L 54321:127.0.0.1:54321 root@1.2.3.4"
                 setHintTextColor(COLOR_TEXT_DIM)
                 setTextColor(COLOR_TEXT_BRIGHT)
                 typeface = Typeface.MONOSPACE
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                sp(12f)
                 setSingleLine(true)
                 background = null
                 setPadding(dp(4), dp(6), dp(8), dp(6))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                layoutParams = llp(0, WC, 1f)
             }
             importCard.addView(rawCmdEt)
 
@@ -3739,17 +3199,10 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                         val vaultKeys = listSshVaultPrivateKeys()
                         val curPath = secretEt.text.toString().trim()
                         val matchedKey = vaultKeys.firstOrNull { it.absolutePath == curPath }
-                        val vaultCard = LinearLayout(this).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = Gravity.CENTER_VERTICAL
+                        val vaultCard = row(Gravity.CENTER_VERTICAL) {
                             setPadding(dp(16), dp(12), dp(16), dp(12))
                             background = segmentedCardBg(5, 6, uiSurfaceLow, 0, 20f, 5f)
-                            layoutParams = LinearLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT
-                            ).apply {
-                                bottomMargin = dp(8)
-                            }
+                            layoutParams = llp(b = dp(8))
                             attachSmoothPressAnimation(this, 0.98f)
                             setOnClickListener {
                                 triggerHaptic(0.85f)
@@ -3774,9 +3227,9 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                                                     secretEt.setText(pathOrErr)
                                                     rebuildAuthCard()
                                                     updateLivePreview()
-                                                    Toast.makeText(this@showWorkspaceHubDialog, tr("Ключ id_ed25519 создан и выбран", "Key id_ed25519 generated & selected"), Toast.LENGTH_SHORT).show()
+                                                    toast(tr("Ключ id_ed25519 создан и выбран", "Key id_ed25519 generated & selected"))
                                                 } else {
-                                                    Toast.makeText(this@showWorkspaceHubDialog, "Error: $pathOrErr", Toast.LENGTH_LONG).show()
+                                                    toast("Error: $pathOrErr", true)
                                                 }
                                             }
                                         } else {
@@ -3815,38 +3268,27 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                         vaultCard.addView(
                             FrameLayout(this).apply {
                                 background = tonalBg(uiAccentContainer, dp(12))
-                                layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply {
-                                    marginEnd = dp(14)
-                                }
+                                layoutParams = llp(dp(38), dp(38), e = dp(14))
                                 addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.KEY, uiAccent, 20f, 2.0f))
                             }
                         )
-                        val vCol = LinearLayout(this).apply {
-                            orientation = LinearLayout.VERTICAL
-                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        val vCol = col {
+                            layoutParams = llp(0, WC, 1f)
                         }
-                        vCol.addView(TextView(this).apply {
-                            text = tr("SSH-ключ", "SSH key")
-                            setTextColor(COLOR_TEXT_DIM)
-                            typeface = Typeface.DEFAULT_BOLD
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                        })
-                        vCol.addView(TextView(this).apply {
+                        vCol.addView(tv(tr("SSH-ключ", "SSH key"), sp = 11.5f, color = COLOR_TEXT_DIM, bold = true))
+                        vCol.addView(tv(sp = 13.5f, color = COLOR_TEXT_BRIGHT, mono = true) {
                             text = when {
                                 matchedKey != null -> "${matchedKey.name} (${detectSshKeyAlgorithmBadge(matchedKey)})"
                                 curPath.isNotEmpty() -> curPath.substringAfterLast('/')
                                 vaultKeys.isNotEmpty() -> tr("Выбрать из хранилища (${vaultKeys.size})", "Choose from vault (${vaultKeys.size})")
                                 else -> tr("Создать или импортировать ключ…", "Generate or import key…")
                             }
-                            setTextColor(COLOR_TEXT_BRIGHT)
-                            typeface = Typeface.MONOSPACE
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                             setPadding(0, dp(3), 0, 0)
                         })
                         vaultCard.addView(vCol)
                         vaultCard.addView(
                             MaterialIconView(this, M3Icon.CHEVRON_RIGHT, uiAccent, 18f, 2.0f).apply {
-                                layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
+                                layoutParams = llp(dp(20), dp(20))
                             }
                         )
                         vaultKeySelectorHolder.addView(vaultCard)
@@ -3880,17 +3322,10 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             form.addView(makeSectionLabel(tr("Проброс портов и туннелирование", "Port forwarding & tunneling")))
 
             // Quick -L rule builder card
-            val lBuilderCard = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+            val lBuilderCard = row(Gravity.CENTER_VERTICAL) {
                 setPadding(dp(12), dp(10), dp(12), dp(10))
                 background = segmentedCardBg(0, 5, uiSurfaceLow, 0, 20f, 5f)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = dp(2)
-                }
+                layoutParams = llp(b = dp(2))
             }
             fun makeMiniPortField(hintTxt: String, weightVal: Float): EditText {
                 return EditText(this).apply {
@@ -3898,13 +3333,11 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     setHintTextColor(COLOR_TEXT_DIM)
                     setTextColor(COLOR_TEXT_BRIGHT)
                     typeface = Typeface.MONOSPACE
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    sp(12f)
                     setSingleLine(true)
                     background = tonalBg(uiSurfaceContainer, dp(10))
                     setPadding(dp(10), dp(7), dp(10), dp(7))
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weightVal).apply {
-                        marginEnd = dp(6)
-                    }
+                    layoutParams = llp(0, WC, weightVal, e = dp(6))
                 }
             }
             val lLocPortEt = makeMiniPortField(tr("Лок. порт", "Local"), 1f)
@@ -3955,8 +3388,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 tr("Каждые 60 сек", "Every 60s"),
                 tr("Каждые 120 сек", "Every 120s")
             )
-            val optionsContainer = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
+            val optionsContainer = col {
             }
             form.addView(optionsContainer)
 
@@ -4043,7 +3475,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
 
             importCard.addView(makeChip(tr("Файл / Ключ", "File / Key"), false) {
                 launchSystemFilePickerForImport { uri ->
-                    Thread {
+                    bg {
                         try {
                             val fileName = queryUriDisplayName(uri)
                             val text = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
@@ -4060,7 +3492,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                                         secretEt.setText(first[5])
                                         rebuildAuthCard()
                                         updateLivePreview()
-                                        Toast.makeText(this@showWorkspaceHubDialog, tr("Импортирован профиль из $fileName", "Imported profile from $fileName"), Toast.LENGTH_SHORT).show()
+                                        toast(tr("Импортирован профиль из $fileName", "Imported profile from $fileName"))
                                     }
                                 }
                             } else {
@@ -4071,20 +3503,20 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                                         secretEt.setText(stagedPath)
                                         rebuildAuthCard()
                                         updateLivePreview()
-                                        Toast.makeText(this@showWorkspaceHubDialog, tr("Ключ сохранён в хранилище: $stagedPath", "Key saved in vault: $stagedPath"), Toast.LENGTH_SHORT).show()
+                                        toast(tr("Ключ сохранён в хранилище: $stagedPath", "Key saved in vault: $stagedPath"))
                                     }
                                 } else {
                                     safeRunOnUiThread {
-                                        Toast.makeText(this@showWorkspaceHubDialog, tr("Не удалось распознать приватный ключ", "Unrecognized private key format"), Toast.LENGTH_SHORT).show()
+                                        toast(tr("Не удалось распознать приватный ключ", "Unrecognized private key format"))
                                     }
                                 }
                             }
                         } catch (e: Throwable) {
                             safeRunOnUiThread {
-                                Toast.makeText(this@showWorkspaceHubDialog, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+                                toast("Error: ${e.message}")
                             }
                         }
-                    }.start()
+                    }
                 }
             })
             importCard.addView(makeChip(tr("Разобрать", "Parse"), true) {
@@ -4155,7 +3587,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             saveProfileAction = {
                 val profile = buildDraftProfile()
                 if (profile.host.isEmpty()) {
-                    Toast.makeText(this, tr("Укажите адрес сервера (Host / IP)", "Specify server Host / IP"), Toast.LENGTH_SHORT).show()
+                    toast(tr("Укажите адрес сервера (Host / IP)", "Specify server Host / IP"))
                 } else {
                     val list = loadSshServers()
                     val idx = list.indexOfFirst { it.id == profile.id }
@@ -4172,7 +3604,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
     fun pingServerAsync(srv: SshServerProfile, badgeTv: TextView?) {
         badgeTv?.text = tr("Пинг…", "Ping…")
         badgeTv?.setTextColor(COLOR_TEXT_DIM)
-        Thread {
+        bg {
             val rtt = nativePingHostMs(srv.host, srv.port, 2200)
             serverPingCacheMs[srv.id] = rtt
             safeRunOnUiThread {
@@ -4191,7 +3623,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     }
                 }
             }
-        }.start()
+        }
     }
 
     fun renderServersTab() {
@@ -4203,13 +3635,9 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
 
         val scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
+            layoutParams = flp(MP, MP)
         }
-        val listCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        val listCol = col {
             setPadding(dp(16), dp(8), dp(16), dp(108))
         }
         scroll.addView(listCol)
@@ -4223,7 +3651,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     val badgeTv = pingBadgeViews[s.id]
                     badgeTv?.text = tr("Пинг…", "Ping…")
                     badgeTv?.setTextColor(COLOR_TEXT_DIM)
-                    Thread {
+                    bg {
                         val rtt = nativePingHostMs(s.host, s.port, 2200)
                         serverPingCacheMs[s.id] = rtt
                         safeRunOnUiThread {
@@ -4242,65 +3670,38 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                                 }
                             }
                             remaining--
-                            if (remaining <= 0) {
-                                finishPtr()
-                            }
+                            if (remaining <= 0) finishPtr()
                         }
-                    }.start()
+                    }
                 }
             }
         }
-        contentFrame.addView(
-            ptrLayout,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        )
+        contentFrame.addView(ptrLayout, flp(MP, MP))
 
         if (servers.isEmpty()) {
-            val emptyBox = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
+            val emptyBox = col(Gravity.CENTER) {
                 setPadding(dp(24), dp(38), dp(24), dp(38))
                 background = tonalBg(uiSurfaceLow, dp(24))
             }
             emptyBox.addView(
                 FrameLayout(this).apply {
                     background = tonalBg(uiAccentContainer, dp(16))
-                    layoutParams = LinearLayout.LayoutParams(dp(52), dp(52)).apply {
-                        bottomMargin = dp(12)
-                    }
+                    layoutParams = llp(dp(52), dp(52), b = dp(12))
                     addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.SERVER, uiAccent, 26f, 2.1f))
                 }
             )
-            emptyBox.addView(TextView(this).apply {
-                text = tr("Нет сохранённых SSH-серверов", "No saved SSH servers")
-                gravity = Gravity.CENTER
-                setTextColor(COLOR_TEXT_BRIGHT)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            })
-            emptyBox.addView(TextView(this).apply {
-                text = tr(
-                    "Используйте нижнюю панель, чтобы открыть хранилище «SSH-ключи» или добавить новый сервер.",
-                    "Use the bottom dock to open the 'SSH Keys' vault or add a new SSH server."
-                )
-                gravity = Gravity.CENTER
-                setTextColor(COLOR_TEXT_DIM)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            emptyBox.addView(tv(tr("Нет сохранённых SSH-серверов", "No saved SSH servers"), sp = 15f, color = COLOR_TEXT_BRIGHT, bold = true, gravity = Gravity.CENTER))
+            emptyBox.addView(tv(tr("Используйте нижнюю панель, чтобы открыть хранилище «SSH-ключи» или добавить новый сервер.",
+                    "Use the bottom dock to open the 'SSH Keys' vault or add a new SSH server."), sp = 12f, color = COLOR_TEXT_DIM, gravity = Gravity.CENTER) {
                 setPadding(0, dp(6), 0, 0)
             })
             listCol.addView(emptyBox)
         } else {
             for ((idx, srv) in servers.withIndex()) {
-                val card = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
+                val card = col {
                     setPadding(dp(16), dp(14), dp(14), dp(14))
                     background = segmentedCardBg(idx, servers.size, uiSurfaceLow, 0, 24f, 5f)
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        bottomMargin = if (idx < servers.size - 1) dp(3) else dp(12)
-                    }
+                    layoutParams = llp(b = if (idx < servers.size - 1) dp(3) else dp(12))
                     attachSmoothPressAnimation(this, 0.985f)
                     setOnClickListener {
                         triggerHaptic(0.9f)
@@ -4309,59 +3710,33 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 }
 
                 // Top Row: Server Icon + Full Unclipped Label & Host:Port + More Menu
-                val topRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    )
-                }
+                val topRow = row(Gravity.CENTER_VERTICAL) { layoutParams = llp() }
 
                 topRow.addView(
                     FrameLayout(this).apply {
                         background = tonalBg(uiAccentContainer, dp(14))
-                        layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply {
-                            marginEnd = dp(12)
-                        }
+                        layoutParams = llp(dp(42), dp(42), e = dp(12))
                         addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.SERVER, uiAccent, 21f, 2.0f))
                     }
                 )
 
-                val infoCol = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        marginEnd = dp(8)
-                    }
+                val infoCol = col {
+                    layoutParams = llp(0, WC, 1f, e = dp(8))
                 }
-                infoCol.addView(TextView(this).apply {
-                    text = srv.label
-                    setSingleLine(true)
+                infoCol.addView(tv(srv.label, sp = 15.5f, color = COLOR_TEXT_BRIGHT, bold = true, singleLine = true) {
                     ellipsize = TextUtils.TruncateAt.END
-                    setTextColor(COLOR_TEXT_BRIGHT)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
                 })
-                infoCol.addView(TextView(this).apply {
+                infoCol.addView(tv(sp = 11.8f, color = COLOR_TEXT_DIM, mono = true, singleLine = true) {
                     text = "${srv.username}@${srv.host}" + (if (srv.port != 22) ":${srv.port}" else "")
-                    setSingleLine(true)
                     ellipsize = TextUtils.TruncateAt.MIDDLE
-                    setTextColor(COLOR_TEXT_DIM)
-                    typeface = Typeface.MONOSPACE
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
                     setPadding(0, dp(2), 0, 0)
                 })
                 topRow.addView(infoCol)
 
                 val cachedPing = serverPingCacheMs[srv.id]
-                val pingTv = TextView(this).apply {
-                    setSingleLine(true)
+                val pingTv = tv(tr("Пинг", "Ping"), sp = 11f, color = COLOR_TEXT_BRIGHT, mono = true, singleLine = true) {
                     maxLines = 1
-                    typeface = Typeface.MONOSPACE
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                     if (cachedPing == null) {
-                        text = tr("Пинг", "Ping")
-                        setTextColor(COLOR_TEXT_BRIGHT)
                     } else if (cachedPing >= 0) {
                         text = "$cachedPing ${tr("мс", "ms")}"
                         setTextColor(if (cachedPing < 85) COLOR_PING_GOOD else if (cachedPing < 200) COLOR_PING_WARN else COLOR_ROOT)
@@ -4375,24 +3750,16 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 topRow.addView(
                     FrameLayout(this).apply {
                         background = tonalBg(uiSurfaceContainer, dp(12))
-                        layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+                        layoutParams = llp(dp(36), dp(36))
                         addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.MORE_VERT, COLOR_TEXT_BRIGHT, 19.5f))
                         attachSmoothPressAnimation(this, 0.90f)
                         setOnClickListener {
                             triggerHaptic(0.85f)
                             val (mDlg, mSheet) = createSheetDialog(390)
-                            mSheet.addView(TextView(this@showWorkspaceHubDialog).apply {
-                                text = srv.label
-                                setTextColor(COLOR_TEXT_BRIGHT)
-                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
-                                typeface = Typeface.DEFAULT_BOLD
+                            mSheet.addView(this@showWorkspaceHubDialog.tv(srv.label, sp = 16.5f, color = COLOR_TEXT_BRIGHT, bold = true) {
                                 setPadding(dp(4), 0, dp(4), dp(2))
                             })
-                            mSheet.addView(TextView(this@showWorkspaceHubDialog).apply {
-                                text = buildSshCommandViaCpp26(srv, withAskPass = false)
-                                setTextColor(uiAccent)
-                                typeface = Typeface.MONOSPACE
-                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                            mSheet.addView(this@showWorkspaceHubDialog.tv(buildSshCommandViaCpp26(srv, withAskPass = false), sp = 11.5f, color = uiAccent, mono = true) {
                                 setPadding(dp(4), 0, dp(4), dp(10))
                             })
                             val actions = listOf(
@@ -4424,17 +3791,10 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                             )
                             for ((aIdx, act) in actions.withIndex()) {
                                 val isDel = (act.first == M3Icon.TRASH)
-                                val row = LinearLayout(this@showWorkspaceHubDialog).apply {
-                                    orientation = LinearLayout.HORIZONTAL
-                                    gravity = Gravity.CENTER_VERTICAL
+                                val row = this@showWorkspaceHubDialog.row(Gravity.CENTER_VERTICAL) {
                                     setPadding(dp(12), dp(11), dp(12), dp(11))
                                     background = segmentedCardBg(aIdx, actions.size, uiSurfaceLow, 0, 16f, 4f)
-                                    layoutParams = LinearLayout.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.WRAP_CONTENT
-                                    ).apply {
-                                        bottomMargin = dp(2)
-                                    }
+                                    layoutParams = llp(b = dp(2))
                                     attachSmoothPressAnimation(this, 0.97f)
                                     setOnClickListener {
                                         triggerHaptic(0.8f)
@@ -4448,9 +3808,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                                             if (isDel) COLOR_ROOT_CONTAINER else uiAccentContainer,
                                             dp(10)
                                         )
-                                        layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
-                                            marginEnd = dp(12)
-                                        }
+                                        layoutParams = llp(dp(34), dp(34), e = dp(12))
                                         addView(
                                             MaterialIconView(
                                                 this@showWorkspaceHubDialog,
@@ -4462,11 +3820,9 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                                         )
                                     }
                                 )
-                                row.addView(TextView(this@showWorkspaceHubDialog).apply {
-                                    text = act.second
+                                row.addView(this@showWorkspaceHubDialog.tv(act.second, sp = 13f) {
                                     setTextColor(if (isDel) COLOR_ROOT else COLOR_TEXT_BRIGHT)
                                     typeface = if (isDel) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                                 })
                                 mSheet.addView(row)
                             }
@@ -4477,42 +3833,23 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 card.addView(topRow)
 
                 // Bottom Row: Auth & Port-Forward Badges on Left + Connected Ping & SFTP Buttons on Right
-                val bottomRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
+                val bottomRow = row(Gravity.CENTER_VERTICAL) {
                     setPadding(0, dp(10), 0, 0)
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    )
+                    layoutParams = llp()
                 }
 
                 val badgeScroll = HorizontalScrollView(this).apply {
                     isHorizontalScrollBarEnabled = false
                     overScrollMode = View.OVER_SCROLL_NEVER
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        marginEnd = dp(8)
-                    }
+                    layoutParams = llp(0, WC, 1f, e = dp(8))
                 }
-                val badgeRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
+                val badgeRow = row(Gravity.CENTER_VERTICAL) {
                 }
-                fun makeMiniBadge(txt: String) = TextView(this).apply {
-                    text = txt
-                    setSingleLine(true)
+                fun makeMiniBadge(txt: String) = tv(txt, sp = 10.5f, color = uiAccent, mono = true, singleLine = true) {
                     maxLines = 1
-                    setTextColor(uiAccent)
-                    typeface = Typeface.MONOSPACE
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
                     background = tonalBg(uiAccentContainer, dp(8))
                     setPadding(dp(9), dp(4), dp(9), dp(4))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        marginEnd = dp(5)
-                    }
+                    layoutParams = llp(WC, WC, e = dp(5))
                 }
                 badgeRow.addView(makeMiniBadge(when (srv.authType) {
                     0 -> tr("Пароль", "Pass")
@@ -4535,25 +3872,16 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 bottomRow.addView(badgeScroll)
 
                 // Connected Material 3 Action Group for [Ping | Файлы]
-                val actionsGroup = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
+                val actionsGroup = row(Gravity.CENTER_VERTICAL) {
                     background = tonalBg(uiSurfaceContainer, dp(16))
                     setPadding(dp(3), dp(3), dp(3), dp(3))
                 }
 
-                val pingPill = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER
+                val pingPill = row(Gravity.CENTER) {
                     minimumWidth = dp(76)
                     background = makeConnectedSegmentDrawable(uiSurfaceHigh, dpF(13f), dpF(4f))
                     setPadding(dp(10), dp(6), dp(10), dp(6))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        marginEnd = dp(2)
-                    }
+                    layoutParams = llp(WC, WC, e = dp(2))
                     attachSmoothPressAnimation(this, 0.93f)
                     setOnClickListener {
                         triggerHaptic(0.85f)
@@ -4562,17 +3890,13 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 }
                 pingPill.addView(
                     MaterialIconView(this, M3Icon.PING, uiAccent, 15f, 1.95f).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply {
-                            marginEnd = dp(5)
-                        }
+                        layoutParams = llp(dp(16), dp(16), e = dp(5))
                     }
                 )
                 pingPill.addView(pingTv)
                 actionsGroup.addView(pingPill)
 
-                val sftpPill = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER
+                val sftpPill = row(Gravity.CENTER) {
                     background = makeConnectedSegmentDrawable(uiAccentContainer, dpF(4f), dpF(13f))
                     setPadding(dp(12), dp(6), dp(13), dp(6))
                     attachSmoothPressAnimation(this, 0.93f)
@@ -4587,18 +3911,10 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 }
                 sftpPill.addView(
                     MaterialIconView(this, M3Icon.FOLDER, uiAccent, 14.5f, 2.0f).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply {
-                            marginEnd = dp(5)
-                        }
+                        layoutParams = llp(dp(15), dp(15), e = dp(5))
                     }
                 )
-                sftpPill.addView(TextView(this).apply {
-                    text = "SFTP"
-                    setSingleLine(true)
-                    setTextColor(uiOnAccentContainer)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                })
+                sftpPill.addView(tv("SFTP", sp = 11.5f, color = uiOnAccentContainer, bold = true, singleLine = true))
                 actionsGroup.addView(sftpPill)
 
                 bottomRow.addView(actionsGroup)
@@ -4610,21 +3926,13 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         // Item 6 & Item 7: Unified Material 3 Floating Bottom Dock
         // Eliminates the empty space at the top of the SSH tab and places
         // [ 📡 Пинг | 🔑 SSH-ключи | ＋ ] in a convenient centered floating capsule!
-        val sshBottomDockWrap = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+        val sshBottomDockWrap = row(Gravity.CENTER) {
             clipChildren = false
             clipToPadding = false
             setPadding(dp(24), dp(4), dp(24), dp(24))
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            )
+            layoutParams = flp(MP, WC, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         }
-        val sshFloatingDock = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val sshFloatingDock = row(Gravity.CENTER_VERTICAL) {
             background = makeM3FloatingSurfaceDrawable(dp(32), tintWithAccent = false)
             elevation = dpF(12f)
             setPadding(dp(6), dp(6), dp(6), dp(6))
@@ -4692,7 +4000,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         val dockSpecs = listOf(
             SshDockSpec(M3Icon.PING, null, COLOR_TEXT_BRIGHT) {
                 if (servers.isEmpty()) {
-                    Toast.makeText(this, tr("Нет серверов для пинга", "No servers to ping"), Toast.LENGTH_SHORT).show()
+                    toast(tr("Нет серверов для пинга", "No servers to ping"))
                 } else {
                     for (s in servers) {
                         pingServerAsync(s, pingBadgeViews[s.id])
@@ -4728,11 +4036,9 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             }
             val relTask = Runnable { animateDockHold(false) }
 
-            val btn = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
+            val btn = row(Gravity.CENTER) {
                 background = bg
-                layoutParams = LinearLayout.LayoutParams(dockBaseWidths[dIdx].roundToInt(), dockBtnH).apply {
+                layoutParams = llp(dockBaseWidths[dIdx].roundToInt(), dockBtnH).apply {
                     if (dIdx < 2) marginEnd = dp(3)
                 }
                 addView(
@@ -4743,19 +4049,13 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                         if (dIdx == 2) 23f else 20f,
                         2.15f
                     ).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(21), dp(21)).apply {
+                        layoutParams = llp(dp(21), dp(21)).apply {
                             if (!spec.label.isNullOrEmpty()) marginEnd = dp(7)
                         }
                     }
                 )
                 if (!spec.label.isNullOrEmpty()) {
-                    addView(TextView(this@showWorkspaceHubDialog).apply {
-                        text = spec.label
-                        setSingleLine(true)
-                        setTextColor(spec.tint)
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f)
-                    })
+                    addView(this@showWorkspaceHubDialog.tv(spec.label, sp = 12.8f, color = spec.tint, bold = true, singleLine = true))
                 }
                 setOnTouchListener { v, ev ->
                     when (ev.actionMasked) {
@@ -4778,9 +4078,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                         else -> false
                     }
                 }
-                setOnClickListener {
-                    spec.onClick()
-                }
+                setOnClickListener { spec.onClick() }
             }
             dockViews.add(btn)
             sshFloatingDock.addView(btn)
@@ -4792,11 +4090,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
 
     // TAB 1: High-Speed Asynchronous SFTP & File Explorer
     fun listLocalEntriesViaCpp26(dir: File, depth: Int = 0): List<SftpItemEntry> {
-        val raw = nativeListLocalDir(
-            dir.absolutePath,
-            sftpShowHidden,
-            ""
-        )
+        val raw = nativeListLocalDir(dir.absolutePath, sftpShowHidden, "")
         if (raw.isEmpty()) return emptyList()
         val out = ArrayList<SftpItemEntry>()
         for (line in raw.lineSequence()) {
@@ -4822,9 +4116,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                         isExpanded = isExp
                     )
                 )
-                if (isExp && depth < 5) {
-                    out.addAll(listLocalEntriesViaCpp26(File(fullPath), depth + 1))
-                }
+                if (isExp && depth < 5) out.addAll(listLocalEntriesViaCpp26(File(fullPath), depth + 1))
             }
         }
         return out
@@ -4883,12 +4175,8 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         contentFrame.removeAllViews()
         if (animateTab) animateAosp17PageTransition(contentFrame, forward = activeTab >= previousTab)
 
-        val mainSftpCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
+        val mainSftpCol = col {
+            layoutParams = flp(MP, MP)
         }
         contentFrame.addView(mainSftpCol)
 
@@ -4924,11 +4212,9 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         }
         val bcSlidingPill = View(this).apply {
             background = makePillDrawable(uiAccentContainer, dp(10))
-            layoutParams = FrameLayout.LayoutParams(0, 0)
+            layoutParams = flp(0, 0)
         }
-        val bcRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val bcRow = row(Gravity.CENTER_VERTICAL) {
             clipChildren = false
             clipToPadding = false
             setPadding(dp(1), dp(2), dp(1), dp(2))
@@ -4970,12 +4256,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 val isNewlyAddedSegment = animateChips && idx >= commonPrefixCount
 
                 if (idx > 0) {
-                    val sepTv = TextView(this).apply {
-                        text = "›"
-                        setTextColor(COLOR_TEXT_DIM)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                        setPadding(dp(4), 0, dp(4), 0)
-                    }
+                    val sepTv = tv("›", sp = 13.5f, color = COLOR_TEXT_DIM) { setPadding(dp(4), 0, dp(4), 0) }
                     if (isNewlyAddedSegment) {
                         val relIdx = (idx - commonPrefixCount).coerceAtLeast(0)
                         sepTv.alpha = 0f
@@ -4984,13 +4265,9 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     }
                     bcRow.addView(sepTv)
                 }
-                val segChip = TextView(this).apply {
-                    text = seg.first
-                    setSingleLine(true)
+                val segChip = tv(seg.first, sp = 12f, color = uiOnAccentContainer, bold = true, mono = true, singleLine = true) {
                     typeface = if (isLast) Typeface.DEFAULT_BOLD else Typeface.MONOSPACE
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     if (isLast) {
-                        setTextColor(uiOnAccentContainer)
                         background = null
                         setPadding(dp(12), dp(5), dp(12), dp(5))
                     } else {
@@ -5014,25 +4291,19 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                             pSheet.addView(TextView(this@showWorkspaceHubDialog).apply {
                                 text = tr("Перейти по пути (поддерживается root /)", "Go to path (supports root /)")
                                 setTextColor(COLOR_TEXT_BRIGHT)
-                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                                typeface = Typeface.DEFAULT_BOLD
+                                sp(16f)
                                 setPadding(0, 0, 0, dp(8))
                             })
                             val pathEt = EditText(this@showWorkspaceHubDialog).apply {
                                 setText(activePathStr)
                                 setTextColor(COLOR_TEXT_BRIGHT)
-                                typeface = Typeface.MONOSPACE
-                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                                sp(12.5f)
                                 setSingleLine(true)
                                 background = tonalBg(uiSurfaceLow, dp(12))
                                 setPadding(dp(12), dp(9), dp(12), dp(9))
                             }
                             pSheet.addView(pathEt)
-                            val bRow = LinearLayout(this@showWorkspaceHubDialog).apply {
-                                orientation = LinearLayout.HORIZONTAL
-                                gravity = Gravity.END
-                                setPadding(0, dp(12), 0, 0)
-                            }
+                            val bRow = this@showWorkspaceHubDialog.row(Gravity.END) { setPadding(0, dp(12), 0, 0) }
                             bRow.addView(makeChip(tr("Отмена", "Cancel"), false) { pDlg.dismiss() })
                             bRow.addView(makeChip(tr("Перейти", "Go"), true) {
                                 val target = pathEt.text.toString().trim()
@@ -5073,9 +4344,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
 
             bcRow.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
                 override fun onPreDraw(): Boolean {
-                    if (bcRow.viewTreeObserver.isAlive) {
-                        bcRow.viewTreeObserver.removeOnPreDrawListener(this)
-                    }
+                    if (bcRow.viewTreeObserver.isAlive) bcRow.viewTreeObserver.removeOnPreDrawListener(this)
                     val targetChip = lastChipView ?: return true
                     bcSlidingPill.translationY = (bcRow.top + targetChip.top).toFloat()
                     animateLiquidSegmentedPill(
@@ -5097,34 +4366,22 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
 
         // Item 8 & Item 9: Selection & clipboard tools are integrated into the right-expanding "Терминал" capsule!
         rebuildClipBanner = {
-            if (selectedSftpPaths.isEmpty()) {
-                trashConfirmExpanded = false
-            }
+            if (selectedSftpPaths.isEmpty()) trashConfirmExpanded = false
             rebuildUniversalTermPill(true)
         }
 
         val listScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
+            layoutParams = flp(MP, MP)
         }
-        val rowsCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        val rowsCol = col {
             setPadding(dp(14), dp(4), dp(14), dp(104))
         }
         listScroll.addView(rowsCol)
 
         val ptrSftp = PullToRefreshLayout(this, listScroll) { finishPtr ->
             refreshSftpListInPlace(true, finishPtr)
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-        }
+        }.apply { layoutParams = llp(MP, 0, 1f) }
         mainSftpCol.addView(ptrSftp)
 
         fun parseOctalFromPermissionsString(perms: String, isDir: Boolean): String =
@@ -5137,16 +4394,10 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             val srv = activeSftpServer
             val (pDlg, pSheet) = createSheetDialog(430)
 
-            val hdrRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(2), 0, dp(2), dp(12))
-            }
+            val hdrRow = row(Gravity.CENTER_VERTICAL) { setPadding(dp(2), 0, dp(2), dp(12)) }
             val hdrBadge = FrameLayout(this).apply {
                 background = tonalBg(if (item.isDirectory) uiAccentContainer else uiSurfaceLow, dp(14))
-                layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply {
-                    marginEnd = dp(12)
-                }
+                layoutParams = llp(dp(46), dp(46), e = dp(12))
                 addView(
                     MaterialIconView(
                         this@showWorkspaceHubDialog,
@@ -5158,60 +4409,32 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 )
             }
             hdrRow.addView(hdrBadge)
-            val hdrCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            val hdrCol = col {
+                layoutParams = llp(0, WC, 1f)
             }
-            hdrCol.addView(TextView(this).apply {
-                text = item.name
-                setSingleLine(true)
-                setTextColor(COLOR_TEXT_BRIGHT)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
-            })
-            val hdrSubtitleTv = TextView(this).apply {
+            hdrCol.addView(tv(item.name, sp = 16.5f, color = COLOR_TEXT_BRIGHT, bold = true, singleLine = true))
+            val hdrSubtitleTv = tv(sp = 11.8f, color = uiAccent, bold = true) {
                 text = if (item.isDirectory) {
                     tr("Папка • подсчёт веса…", "Folder • calculating size…")
                 } else {
                     "${tr("Файл", "File")} • ${formatSize(item.sizeBytes)}"
                 }
-                setTextColor(uiAccent)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
             }
             hdrCol.addView(hdrSubtitleTv)
             hdrRow.addView(hdrCol)
             pSheet.addView(hdrRow)
 
-            val infoCard = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
+            val infoCard = col {
                 background = tonalBg(uiSurfaceLow, dp(18))
                 setPadding(dp(14), dp(12), dp(14), dp(12))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = dp(12)
-                }
+                layoutParams = llp(b = dp(12))
             }
             fun addInfoRow(label: String, value: String): TextView {
-                val r = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
+                val r = col {
                     setPadding(0, dp(3), 0, dp(5))
                 }
-                r.addView(TextView(this).apply {
-                    text = label
-                    setTextColor(COLOR_TEXT_DIM)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-                })
-                val valTv = TextView(this).apply {
-                    text = value
-                    setTextColor(COLOR_TEXT_BRIGHT)
-                    typeface = Typeface.MONOSPACE
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
-                    setTextIsSelectable(true)
-                }
+                r.addView(tv(label, sp = 10.5f, color = COLOR_TEXT_DIM, bold = true))
+                val valTv = tv(value, sp = 12.2f, color = COLOR_TEXT_BRIGHT, mono = true) { setTextIsSelectable(true) }
                 r.addView(valTv)
                 infoCard.addView(r)
                 return valTv
@@ -5226,7 +4449,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 }
             )
             if (item.isDirectory) {
-                Thread {
+                bg {
                     var totalBytes = 0L
                     var countItems = 0L
                     if (srv == null) {
@@ -5245,12 +4468,10 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                         weightValueTv.text = fmtWeight
                         hdrSubtitleTv.text = "${tr("Папка", "Folder")} • ${formatSize(totalBytes)}"
                     }
-                }.start()
+                }
             }
             val modStr = formatTimestamp(item.modifiedEpochMs)
-            if (modStr.isNotEmpty()) {
-                addInfoRow(tr("Изменён", "Modified"), modStr)
-            }
+            if (modStr.isNotEmpty()) addInfoRow(tr("Изменён", "Modified"), modStr)
             pSheet.addView(infoCard)
 
             // Detailed Interactive Permissions (chmod) Editor
@@ -5279,35 +4500,18 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             }
             syncBitsFromOctal(curOctal)
 
-            val chmodCard = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
+            val chmodCard = col {
                 background = tonalBg(uiSurfaceLow, dp(20))
                 setPadding(dp(14), dp(12), dp(14), dp(12))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = dp(12)
-                }
+                layoutParams = llp(b = dp(12))
             }
 
-            val chmodHdrRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, 0, 0, dp(8))
-            }
-            chmodHdrRow.addView(TextView(this).apply {
-                text = tr("Права доступа (chmod)", "Permissions (chmod)")
-                setTextColor(COLOR_TEXT_BRIGHT)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            val chmodHdrRow = row(Gravity.CENTER_VERTICAL) { setPadding(0, 0, 0, dp(8)) }
+            chmodHdrRow.addView(tv(tr("Права доступа (chmod)", "Permissions (chmod)"), sp = 13.5f, color = COLOR_TEXT_BRIGHT, bold = true) {
+                layoutParams = llp(0, WC, 1f)
             })
-            val livePermBadge = TextView(this).apply {
+            val livePermBadge = tv(sp = 11.5f, color = uiOnAccentContainer, mono = true) {
                 text = "$curOctal • ${octalToSymbolicString(curOctal, item.isDirectory)}"
-                setTextColor(uiOnAccentContainer)
-                typeface = Typeface.MONOSPACE
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 background = tonalBg(uiAccentContainer, dp(9))
                 setPadding(dp(10), dp(4), dp(10), dp(4))
             }
@@ -5321,26 +4525,14 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 setPadding(dp(3), dp(3), dp(3), dp(3))
                 clipChildren = true
                 clipToPadding = true
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = dp(10)
-                }
+                layoutParams = llp(b = dp(10))
             }
             val presetSlidingPill = View(this).apply {
                 background = makePillDrawable(uiAccentContainer, dp(11))
-                layoutParams = FrameLayout.LayoutParams(0, 0)
+                layoutParams = flp(0, 0)
             }
             presetBarOuter.addView(presetSlidingPill)
-            val presetBarRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-            }
+            val presetBarRow = row(Gravity.CENTER_VERTICAL) { layoutParams = flp() }
             presetBarOuter.addView(presetBarRow)
             chmodCard.addView(presetBarOuter)
 
@@ -5383,14 +4575,9 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             }
 
             for (mode in presetModes) {
-                val tv = TextView(this).apply {
-                    text = mode
-                    gravity = Gravity.CENTER
-                    setSingleLine(true)
-                    typeface = Typeface.MONOSPACE
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                val tv = tv(mode, sp = 12f, mono = true, singleLine = true, gravity = Gravity.CENTER) {
                     setPadding(dp(6), dp(6), dp(6), dp(6))
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    layoutParams = llp(0, WC, 1f)
                     attachSmoothPressAnimation(this, 0.94f)
                     setOnClickListener {
                         triggerHaptic(0.8f)
@@ -5403,52 +4590,26 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             }
 
             // 3x3 Interactive R / W / X Matrix (Owner, Group, Others)
-            val roleNames = listOf(
-                tr("Владелец", "Owner"),
-                tr("Группа", "Group"),
-                tr("Остальные", "Others")
-            )
+            val roleNames = listOf(tr("Владелец", "Owner"), tr("Группа", "Group"), tr("Остальные", "Others"))
             val bitNames = listOf(
                 tr("Чтение (R)", "Read (R)"),
                 tr("Запись (W)", "Write (W)"),
                 tr("Запуск (X)", "Exec (X)")
             )
             for (gIdx in 0..2) {
-                val roleRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        bottomMargin = if (gIdx < 2) dp(5) else dp(10)
-                    }
+                val roleRow = row(Gravity.CENTER_VERTICAL) {
+                    layoutParams = llp(b = if (gIdx < 2) dp(5) else dp(10))
                 }
-                roleRow.addView(TextView(this).apply {
-                    text = roleNames[gIdx]
-                    setTextColor(COLOR_TEXT_DIM)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f)
-                    layoutParams = LinearLayout.LayoutParams(dp(76), ViewGroup.LayoutParams.WRAP_CONTENT)
-                })
-                val togglesWrap = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                }
+                roleRow.addView(tv(roleNames[gIdx], sp = 11.2f, color = COLOR_TEXT_DIM, bold = true) { layoutParams = llp(dp(76), WC) })
+                val togglesWrap = row(Gravity.CENTER_VERTICAL) { layoutParams = llp(0, WC, 1f) }
                 for (cIdx in 0..2) {
                     val bitIdx = gIdx * 3 + cIdx
                     val bg = makeConnectedSegmentDrawable(uiSurfaceContainer, dpF(10f), dpF(10f))
                     bitBgs.add(bg)
-                    val bTv = TextView(this).apply {
-                        text = bitNames[cIdx]
-                        gravity = Gravity.CENTER
-                        setSingleLine(true)
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f)
+                    val bTv = tv(bitNames[cIdx], sp = 10.8f, bold = true, singleLine = true, gravity = Gravity.CENTER) {
                         background = bg
                         setPadding(dp(6), dp(7), dp(6), dp(7))
-                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        layoutParams = llp(0, WC, 1f).apply {
                             if (cIdx < 2) marginEnd = dp(2)
                         }
                         attachSmoothPressAnimation(this, 0.94f)
@@ -5465,25 +4626,16 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 chmodCard.addView(roleRow)
             }
 
-            applyChmodBtn = TextView(this).apply {
-                text = tr("Применить права (chmod $curOctal)", "Apply permissions (chmod $curOctal)")
-                gravity = Gravity.CENTER
-                setSingleLine(true)
-                setTextColor(uiOnAccentContainer)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f)
+            applyChmodBtn = tv(tr("Применить права (chmod $curOctal)", "Apply permissions (chmod $curOctal)"), sp = 12.8f, color = uiOnAccentContainer, bold = true, singleLine = true, gravity = Gravity.CENTER) {
                 background = tonalBg(uiAccentContainer, dp(14))
                 setPadding(dp(14), dp(10), dp(14), dp(10))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
+                layoutParams = llp()
                 attachSmoothPressAnimation(this, 0.96f)
                 setOnClickListener {
                     triggerHaptic(0.9f)
                     val octal = curOctal
                     if (srv == null) {
-                        Thread {
+                        bg {
                             try {
                                 val p = Runtime.getRuntime().exec(arrayOf("/system/bin/chmod", octal, item.path))
                                 if (p.waitFor() != 0) {
@@ -5493,18 +4645,18 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                 nativeExecLocalRootCmd("chmod $octal -- ${shellEscapeSingle(item.path)}")
                             }
                             safeRunOnUiThread {
-                                Toast.makeText(this@showWorkspaceHubDialog, "chmod $octal: ${item.name}", Toast.LENGTH_SHORT).show()
+                                toast("chmod $octal: ${item.name}")
                                 refreshSftpListInPlace(false, null)
                             }
-                        }.start()
+                        }
                     } else {
-                        Thread {
+                        bg {
                             runRemoteSftpViaCpp26(srv, "chmod $octal -- ${shellEscapeSingle(item.path)}")
                             safeRunOnUiThread {
-                                Toast.makeText(this@showWorkspaceHubDialog, "chmod $octal: ${item.name}", Toast.LENGTH_SHORT).show()
+                                toast("chmod $octal: ${item.name}")
                                 refreshSftpListInPlace(true, null)
                             }
-                        }.start()
+                        }
                     }
                     pDlg.dismiss()
                 }
@@ -5527,14 +4679,8 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 }
             })
 
-            val quickToolsCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = dp(10)
-                }
+            val quickToolsCol = col {
+                layoutParams = llp(b = dp(10))
             }
             val propActions = ArrayList<Triple<M3Icon, String, () -> Unit>>()
             propActions.add(Triple(M3Icon.COPY, tr("Скопировать путь", "Copy path")) {
@@ -5568,21 +4714,21 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                             val srcFile = File(item.path)
                             if (srcFile.canRead()) {
                                 srcFile.copyTo(dst, overwrite = true)
-                                Toast.makeText(this@showWorkspaceHubDialog, tr("Сохранено: ${dst.absolutePath}", "Saved: ${dst.absolutePath}"), Toast.LENGTH_SHORT).show()
+                                toast(tr("Сохранено: ${dst.absolutePath}", "Saved: ${dst.absolutePath}"))
                             } else {
-                                Thread {
+                                bg {
                                     nativeExecLocalRootCmd("cp -f -- ${shellEscapeSingle(item.path)} ${shellEscapeSingle(dst.absolutePath)}")
                                     safeRunOnUiThread {
-                                        Toast.makeText(this@showWorkspaceHubDialog, tr("Сохранено: ${dst.absolutePath}", "Saved: ${dst.absolutePath}"), Toast.LENGTH_SHORT).show()
+                                        toast(tr("Сохранено: ${dst.absolutePath}", "Saved: ${dst.absolutePath}"))
                                     }
-                                }.start()
+                                }
                             }
                         } catch (e: Throwable) {
-                            Toast.makeText(this@showWorkspaceHubDialog, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+                            toast("Error: ${e.message}")
                         }
                     } else {
-                        Toast.makeText(this@showWorkspaceHubDialog, tr("Скачивание ${item.name}…", "Downloading ${item.name}…"), Toast.LENGTH_SHORT).show()
-                        Thread {
+                        toast(tr("Скачивание ${item.name}…", "Downloading ${item.name}…"))
+                        bg {
                             val (ok, out) = runRemoteSftpViaCpp26(srv, "base64 -- ${shellEscapeSingle(item.path)}")
                             safeRunOnUiThread {
                                 if (ok) {
@@ -5590,28 +4736,23 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                         val cleanB64 = out.replace("\\s".toRegex(), "")
                                         val bytes = android.util.Base64.decode(cleanB64, android.util.Base64.DEFAULT)
                                         dst.writeBytes(bytes)
-                                        Toast.makeText(this@showWorkspaceHubDialog, tr("Сохранено: ${dst.absolutePath}", "Saved: ${dst.absolutePath}"), Toast.LENGTH_LONG).show()
+                                        toast(tr("Сохранено: ${dst.absolutePath}", "Saved: ${dst.absolutePath}"), true)
                                     } catch (e: Throwable) {
-                                        Toast.makeText(this@showWorkspaceHubDialog, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+                                        toast("Error: ${e.message}")
                                     }
                                 } else {
-                                    Toast.makeText(this@showWorkspaceHubDialog, "SSH error: ${out.take(120)}", Toast.LENGTH_LONG).show()
+                                    toast("SSH error: ${out.take(120)}", true)
                                 }
                             }
-                        }.start()
+                        }
                     }
                 })
             }
             for ((pIdx, pa) in propActions.withIndex()) {
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
+                val row = row(Gravity.CENTER_VERTICAL) {
                     setPadding(dp(12), dp(10), dp(12), dp(10))
                     background = segmentedCardBg(pIdx, propActions.size, uiSurfaceLow, 0, 16f, 4f)
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
+                    layoutParams = llp().apply {
                         if (pIdx < propActions.lastIndex) bottomMargin = dp(2)
                     }
                     attachSmoothPressAnimation(this, 0.98f)
@@ -5623,33 +4764,19 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 row.addView(
                     FrameLayout(this).apply {
                         background = tonalBg(uiAccentContainer, dp(10))
-                        layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply {
-                            marginEnd = dp(12)
-                        }
+                        layoutParams = llp(dp(32), dp(32), e = dp(12))
                         addView(MaterialIconView(this@showWorkspaceHubDialog, pa.first, uiAccent, 17.5f, 2.0f))
                     }
                 )
-                row.addView(TextView(this).apply {
-                    text = pa.second
-                    setTextColor(COLOR_TEXT_BRIGHT)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f)
-                })
+                row.addView(tv(pa.second, sp = 12.8f, color = COLOR_TEXT_BRIGHT))
                 quickToolsCol.addView(row)
             }
             pSheet.addView(quickToolsCol)
 
-            val closeBtn = TextView(this).apply {
-                text = tr("Закрыть", "Close")
-                gravity = Gravity.CENTER
-                setTextColor(COLOR_TEXT_BRIGHT)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            val closeBtn = tv(tr("Закрыть", "Close"), sp = 13.5f, color = COLOR_TEXT_BRIGHT, bold = true, gravity = Gravity.CENTER) {
                 background = tonalBg(uiSurfaceLow, dp(16))
                 setPadding(dp(16), dp(11), dp(16), dp(11))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
+                layoutParams = llp()
                 attachSmoothPressAnimation(this, 0.97f)
                 setOnClickListener {
                     triggerHaptic(0.75f)
@@ -5663,19 +4790,10 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
         fun openEntryMenu(item: SftpItemEntry) {
             val srv = activeSftpServer
             val (mDlg, mSheet) = createSheetDialog(390)
-            val hdrRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(2), 0, dp(2), dp(10))
-            }
+            val hdrRow = row(Gravity.CENTER_VERTICAL) { setPadding(dp(2), 0, dp(2), dp(10)) }
             val hdrIconBadge = FrameLayout(this).apply {
-                background = tonalBg(
-                    if (item.isDirectory) uiAccentContainer else uiSurfaceLow,
-                    dp(12)
-                )
-                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
-                    marginEnd = dp(12)
-                }
+                background = tonalBg(if (item.isDirectory) uiAccentContainer else uiSurfaceLow, dp(12))
+                layoutParams = llp(dp(40), dp(40), e = dp(12))
                 addView(
                     MaterialIconView(
                         this@showWorkspaceHubDialog,
@@ -5689,24 +4807,11 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             hdrRow.addView(hdrIconBadge)
             hdrIconBadge.post { triggerFolderShakeAnimation(hdrIconBadge, 1) }
 
-            val hdrCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            val hdrCol = col {
+                layoutParams = llp(0, WC, 1f)
             }
-            hdrCol.addView(TextView(this).apply {
-                text = item.name
-                setSingleLine(true)
-                setTextColor(COLOR_TEXT_BRIGHT)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-            })
-            hdrCol.addView(TextView(this).apply {
-                text = item.path
-                setSingleLine(true)
-                setTextColor(COLOR_TEXT_DIM)
-                typeface = Typeface.MONOSPACE
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            })
+            hdrCol.addView(tv(item.name, sp = 15.5f, color = COLOR_TEXT_BRIGHT, bold = true, singleLine = true))
+            hdrCol.addView(tv(item.path, sp = 11f, color = COLOR_TEXT_DIM, mono = true, singleLine = true))
             hdrRow.addView(hdrCol)
             mSheet.addView(hdrRow)
 
@@ -5729,18 +4834,18 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                         val bytes = try { f.readBytes() } catch (_: Throwable) { ByteArray(0) }
                         openImageViewerSubPage(targetItem.name, targetItem.path, bytes, editTextFallback)
                     } else {
-                        Thread {
+                        bg {
                             val rawB64 = nativeExecLocalRootCmd("head -c 12582912 -- ${shellEscapeSingle(targetItem.path)} | base64")
                                 .removePrefix("OK\n").removePrefix("ERR\n").trim()
                             val bytes = try { android.util.Base64.decode(rawB64, android.util.Base64.DEFAULT) } catch (_: Throwable) { ByteArray(0) }
                             safeRunOnUiThread {
                                 openImageViewerSubPage(targetItem.name, targetItem.path, bytes, editTextFallback)
                             }
-                        }.start()
+                        }
                     }
                 } else {
-                    Toast.makeText(this@showWorkspaceHubDialog, tr("Загрузка изображения…", "Loading image…"), Toast.LENGTH_SHORT).show()
-                    Thread {
+                    toast(tr("Загрузка изображения…", "Loading image…"))
+                    bg {
                         val (ok, rawB64) = runRemoteSftpViaCpp26(srv, "head -c 12582912 -- ${shellEscapeSingle(targetItem.path)} | base64")
                         val bytes = if (ok) {
                             try { android.util.Base64.decode(rawB64.trim(), android.util.Base64.DEFAULT) } catch (_: Throwable) { ByteArray(0) }
@@ -5749,10 +4854,10 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                             if (ok && bytes.isNotEmpty()) {
                                 openImageViewerSubPage(targetItem.name, "${srv.label}:${targetItem.path}", bytes)
                             } else {
-                                Toast.makeText(this@showWorkspaceHubDialog, tr("Не удалось загрузить изображение", "Failed to load image"), Toast.LENGTH_SHORT).show()
+                                toast(tr("Не удалось загрузить изображение", "Failed to load image"))
                             }
                         }
-                    }.start()
+                    }
                 }
             }
 
@@ -5780,18 +4885,18 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                         f.writeText(updated)
                                         refreshSftpListInPlace(false, null)
                                     } catch (e: Throwable) {
-                                        Toast.makeText(this@showWorkspaceHubDialog, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+                                        toast("Error: ${e.message}")
                                     }
                                 } else {
-                                    Thread {
+                                    bg {
                                         val b64 = android.util.Base64.encodeToString(updated.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
                                         nativeExecLocalRootCmd("printf '%s' ${shellEscapeSingle(b64)} | base64 -d > ${shellEscapeSingle(item.path)}")
                                         safeRunOnUiThread { refreshSftpListInPlace(false, null) }
-                                    }.start()
+                                    }
                                 }
                             }
                         } else {
-                            Thread {
+                            bg {
                                 val rawRes = nativeExecLocalRootCmd("head -c 262144 -- ${shellEscapeSingle(item.path)}")
                                 val content = rawRes.removePrefix("OK\n").removePrefix("ERR\n")
                                 safeRunOnUiThread {
@@ -5803,16 +4908,16 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                         }.start()
                                     }
                                 }
-                            }.start()
+                            }
                         }
                     } else {
-                        Toast.makeText(this@showWorkspaceHubDialog, tr("Загрузка файла…", "Loading file…"), Toast.LENGTH_SHORT).show()
-                        Thread {
+                        toast(tr("Загрузка файла…", "Loading file…"))
+                        bg {
                             val (ok, content) = runRemoteSftpViaCpp26(srv, "head -c 262144 -- ${shellEscapeSingle(item.path)}")
                             safeRunOnUiThread {
                                 if (ok) {
                                     openCodeViewerAndEditorSubPage(item.name, "${srv.label}:${item.path}", content) { updated ->
-                                        Toast.makeText(this@showWorkspaceHubDialog, tr("Сохранение…", "Saving…"), Toast.LENGTH_SHORT).show()
+                                        toast(tr("Сохранение…", "Saving…"))
                                         Thread {
                                             val b64 = android.util.Base64.encodeToString(updated.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
                                             val (sOk, sErr) = runRemoteSftpViaCpp26(
@@ -5821,19 +4926,19 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                             )
                                             safeRunOnUiThread {
                                                 if (sOk) {
-                                                    Toast.makeText(this@showWorkspaceHubDialog, tr("Сохранено на ${srv.label}", "Saved on ${srv.label}"), Toast.LENGTH_SHORT).show()
+                                                    toast(tr("Сохранено на ${srv.label}", "Saved on ${srv.label}"))
                                                     refreshSftpListInPlace(true, null)
                                                 } else {
-                                                    Toast.makeText(this@showWorkspaceHubDialog, "Error: ${sErr.take(120)}", Toast.LENGTH_LONG).show()
+                                                    toast("Error: ${sErr.take(120)}", true)
                                                 }
                                             }
                                         }.start()
                                     }
                                 } else {
-                                    Toast.makeText(this@showWorkspaceHubDialog, "SSH error: ${content.take(120)}", Toast.LENGTH_LONG).show()
+                                    toast("SSH error: ${content.take(120)}", true)
                                 }
                             }
-                        }.start()
+                        }
                     }
                 })
             }
@@ -5858,28 +4963,20 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             actions.add(Triple(M3Icon.EDIT, tr("Переименовать", "Rename")) {
                 mDlg.dismiss()
                 val (rDlg, rSheet) = createSheetDialog(380)
-                rSheet.addView(TextView(this@showWorkspaceHubDialog).apply {
-                    text = tr("Переименовать", "Rename")
-                    setTextColor(COLOR_TEXT_BRIGHT)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+                rSheet.addView(this@showWorkspaceHubDialog.tv(tr("Переименовать", "Rename"), sp = 16.5f, color = COLOR_TEXT_BRIGHT, bold = true) {
                     setPadding(0, 0, 0, dp(8))
                 })
                 val rEt = EditText(this@showWorkspaceHubDialog).apply {
                     setText(item.name)
                     setTextColor(COLOR_TEXT_BRIGHT)
                     typeface = Typeface.MONOSPACE
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    sp(13.5f)
                     setSingleLine(true)
                     background = tonalBg(uiSurfaceLow, dp(12))
                     setPadding(dp(12), dp(9), dp(12), dp(9))
                 }
                 rSheet.addView(rEt)
-                val bRow = LinearLayout(this@showWorkspaceHubDialog).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.END
-                    setPadding(0, dp(12), 0, 0)
-                }
+                val bRow = this@showWorkspaceHubDialog.row(Gravity.END) { setPadding(0, dp(12), 0, 0) }
                 bRow.addView(makeChip(tr("Отмена", "Cancel"), false) { rDlg.dismiss() })
                 bRow.addView(makeChip(tr("Сохранить", "Save"), true) {
                     val newName = rEt.text.toString().trim()
@@ -5892,16 +4989,16 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                             if (srcFile.renameTo(dst)) {
                                 refreshSftpListInPlace(false, null)
                             } else {
-                                Thread {
+                                bg {
                                     nativeExecLocalRootCmd("mv -f -- ${shellEscapeSingle(item.path)} ${shellEscapeSingle(newTarget)}")
                                     safeRunOnUiThread { refreshSftpListInPlace(false, null) }
-                                }.start()
+                                }
                             }
                         } else {
-                            Thread {
+                            bg {
                                 runRemoteSftpViaCpp26(srv, "mv -- ${shellEscapeSingle(item.path)} ${shellEscapeSingle(newTarget)}")
                                 safeRunOnUiThread { refreshSftpListInPlace(true, null) }
-                            }.start()
+                            }
                         }
                     }
                     rDlg.dismiss()
@@ -5915,7 +5012,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 val parentDir = item.path.substringBeforeLast('/').ifEmpty { "/" }
                 val outZip = if (parentDir == "/") "/${item.name}.zip" else "$parentDir/${item.name}.zip"
                 compressPathsToZipAsync(srv, parentDir, listOf(item.path), outZip) { _, createdName ->
-                    Toast.makeText(this@showWorkspaceHubDialog, tr("Архив создан: $createdName", "Archived: $createdName"), Toast.LENGTH_SHORT).show()
+                    toast(tr("Архив создан: $createdName", "Archived: $createdName"))
                     refreshSftpListInPlace(true, null)
                 }
             })
@@ -5930,17 +5027,17 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     } else {
                         "cd -- ${shellEscapeSingle(parentDir)} && tar -xf ${shellEscapeSingle(item.path)}"
                     }
-                    Thread {
+                    bg {
                         if (srv == null) {
                             nativeExecLocalRootCmd(extractCmd)
                         } else {
                             runRemoteSftpViaCpp26(srv, extractCmd)
                         }
                         safeRunOnUiThread {
-                            Toast.makeText(this@showWorkspaceHubDialog, tr("Распаковано: ${item.name}", "Extracted: ${item.name}"), Toast.LENGTH_SHORT).show()
+                            toast(tr("Распаковано: ${item.name}", "Extracted: ${item.name}"))
                             refreshSftpListInPlace(true, null)
                         }
-                    }.start()
+                    }
                 })
             }
 
@@ -5956,32 +5053,25 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     if (f.deleteRecursively()) {
                         refreshSftpListInPlace(false, null)
                     } else {
-                        Thread {
+                        bg {
                             nativeExecLocalRootCmd("rm -rf -- ${shellEscapeSingle(item.path)}")
                             safeRunOnUiThread { refreshSftpListInPlace(false, null) }
-                        }.start()
+                        }
                     }
                 } else {
-                    Thread {
+                    bg {
                         runRemoteSftpViaCpp26(srv, "rm -rf -- ${shellEscapeSingle(item.path)}")
                         safeRunOnUiThread { refreshSftpListInPlace(true, null) }
-                    }.start()
+                    }
                 }
             })
 
             for ((aIdx, opt) in actions.withIndex()) {
                 val isDel = (opt.first == M3Icon.TRASH)
-                val optRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
+                val optRow = row(Gravity.CENTER_VERTICAL) {
                     setPadding(dp(12), dp(11), dp(12), dp(11))
                     background = segmentedCardBg(aIdx, actions.size, uiSurfaceLow, 0, 18f, 4f)
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        bottomMargin = if (aIdx < actions.lastIndex) dp(2) else 0
-                    }
+                    layoutParams = llp(b = if (aIdx < actions.lastIndex) dp(2) else 0)
                     attachSmoothPressAnimation(this, 0.98f)
                     setOnClickListener {
                         triggerHaptic(0.85f)
@@ -5990,13 +5080,8 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 }
                 optRow.addView(
                     FrameLayout(this).apply {
-                        background = tonalBg(
-                            if (isDel) COLOR_ROOT_CONTAINER else uiAccentContainer,
-                            dp(10)
-                        )
-                        layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
-                            marginEnd = dp(12)
-                        }
+                        background = tonalBg(if (isDel) COLOR_ROOT_CONTAINER else uiAccentContainer, dp(10))
+                        layoutParams = llp(dp(34), dp(34), e = dp(12))
                         addView(
                             MaterialIconView(
                                 this@showWorkspaceHubDialog,
@@ -6008,11 +5093,9 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                         )
                     }
                 )
-                optRow.addView(TextView(this).apply {
-                    text = opt.second
+                optRow.addView(tv(opt.second, sp = 13f) {
                     setTextColor(if (isDel) COLOR_ROOT else COLOR_TEXT_BRIGHT)
                     typeface = if (isDel) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 })
                 mSheet.addView(optRow)
             }
@@ -6171,22 +5254,13 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 if (hasParentRow) {
                     val upIconBadge = FrameLayout(this).apply {
                         background = tonalBg(uiAccentContainer, dp(11))
-                        layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply {
-                            marginEnd = dp(12)
-                        }
+                        layoutParams = llp(dp(38), dp(38), e = dp(12))
                         addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.FOLDER, uiAccent, 21f, 2.0f))
                     }
-                    val upCard = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
+                    val upCard = row(Gravity.CENTER_VERTICAL) {
                         setPadding(dp(14), dp(11), dp(14), dp(11))
                         background = segmentedCardBg(currentCardIdx, max(1, totalCards), uiSurfaceLow, 0, 20f, 5f)
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply {
-                            bottomMargin = dp(2)
-                        }
+                        layoutParams = llp(b = dp(2))
                         attachSmoothPressAnimation(this, 0.98f)
                         setOnClickListener {
                             triggerHaptic(0.75f)
@@ -6209,69 +5283,33 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                         }
                     }
                     upCard.addView(upIconBadge)
-                    val upCol = LinearLayout(this).apply {
-                        orientation = LinearLayout.VERTICAL
-                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    val upCol = col {
+                        layoutParams = llp(0, WC, 1f)
                     }
-                    upCol.addView(TextView(this).apply {
-                        text = ".."
-                        setTextColor(COLOR_TEXT_BRIGHT)
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    })
-                    upCol.addView(TextView(this).apply {
-                        text = tr("Родительская папка", "Parent directory")
-                        setTextColor(COLOR_TEXT_DIM)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-                    })
+                    upCol.addView(tv("..", sp = 14f, color = COLOR_TEXT_BRIGHT, bold = true))
+                    upCol.addView(tv(tr("Родительская папка", "Parent directory"), sp = 10.5f, color = COLOR_TEXT_DIM))
                     upCard.addView(upCol)
                     rowsCol.addView(upCard)
                     currentCardIdx++
                 }
 
                 if (errStr != null) {
-                    val errCard = LinearLayout(this).apply {
-                        orientation = LinearLayout.VERTICAL
-                        gravity = Gravity.CENTER_HORIZONTAL
+                    val errCard = col(Gravity.CENTER_HORIZONTAL) {
                         background = tonalBg(uiSurfaceLow, dp(24))
                         setPadding(dp(22), dp(24), dp(22), dp(20))
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply {
-                            topMargin = dp(8)
-                        }
+                        layoutParams = llp(t = dp(8))
                     }
                     val errIconBadge = FrameLayout(this).apply {
                         background = tonalBg(COLOR_ROOT_CONTAINER, dp(16))
-                        layoutParams = LinearLayout.LayoutParams(dp(50), dp(50)).apply {
-                            bottomMargin = dp(12)
-                        }
+                        layoutParams = llp(dp(50), dp(50), b = dp(12))
                         addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.SERVER, COLOR_PASTEL_RED, 24f, 2.05f))
                     }
                     errCard.addView(errIconBadge)
-                    errCard.addView(TextView(this).apply {
-                        text = tr("Ошибка подключения SFTP", "SFTP Connection Error")
-                        gravity = Gravity.CENTER
-                        setTextColor(COLOR_TEXT_BRIGHT)
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                    })
-                    errCard.addView(TextView(this).apply {
-                        text = errStr
-                        gravity = Gravity.CENTER
-                        setTextColor(COLOR_PASTEL_RED)
-                        typeface = Typeface.MONOSPACE
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
+                    errCard.addView(tv(tr("Ошибка подключения SFTP", "SFTP Connection Error"), sp = 16f, color = COLOR_TEXT_BRIGHT, bold = true, gravity = Gravity.CENTER))
+                    errCard.addView(tv(errStr, sp = 11.8f, color = COLOR_PASTEL_RED, mono = true, gravity = Gravity.CENTER) {
                         background = tonalBg(COLOR_ROOT_CONTAINER, dp(14))
                         setPadding(dp(14), dp(10), dp(14), dp(10))
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply {
-                            topMargin = dp(10)
-                            bottomMargin = dp(14)
-                        }
+                        layoutParams = llp(t = dp(10), b = dp(14))
                     })
                     errCard.addView(
                         makeChip(
@@ -6283,12 +5321,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     )
                     rowsCol.addView(errCard)
                 } else if (entries.isEmpty()) {
-                    rowsCol.addView(TextView(this).apply {
-                        text = if (sftpSearchQuery.isNotBlank()) tr("Нет файлов по запросу «$sftpSearchQuery»", "No files matching '$sftpSearchQuery'") else tr("Папка пуста", "Folder is empty")
-                        gravity = Gravity.CENTER
-                        setTextColor(COLOR_TEXT_DIM)
-                        typeface = Typeface.MONOSPACE
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    rowsCol.addView(tv(if (sftpSearchQuery.isNotBlank()) tr("Нет файлов по запросу «$sftpSearchQuery»", "No files matching '$sftpSearchQuery'") else tr("Папка пуста", "Folder is empty"), sp = 13.5f, color = COLOR_TEXT_DIM, mono = true, gravity = Gravity.CENTER) {
                         setPadding(dp(20), dp(48), dp(20), dp(48))
                     })
                 } else {
@@ -6317,9 +5350,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                         val itemIconView = MaterialIconView(this@showWorkspaceHubDialog, iconType, iconTint, 20.5f, 2.0f)
                         val itemIconBadge = FrameLayout(this).apply {
                             background = tonalBg(badgeFill, dp(11))
-                            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply {
-                                marginEnd = dp(12)
-                            }
+                            layoutParams = llp(dp(38), dp(38), e = dp(12))
                             addView(itemIconView)
                         }
 
@@ -6341,17 +5372,10 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
 
                         val cardIdxForThisRow = currentCardIdx
                         val rowFill = if (isItemSelected) blendColor(uiSurfaceLow, uiAccentContainer, 0.55f) else uiSurfaceLow
-                        val row = LinearLayout(this).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = Gravity.CENTER_VERTICAL
+                        val row = row(Gravity.CENTER_VERTICAL) {
                             setPadding(dp(14 + item.depth * 14), dp(11), dp(10), dp(11))
                             background = segmentedCardBg(cardIdxForThisRow, max(1, totalCards), rowFill, 0, 20f, 5f)
-                            layoutParams = LinearLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT
-                            ).apply {
-                                bottomMargin = dp(2)
-                            }
+                            layoutParams = llp(b = dp(2))
                             attachSmoothPressAnimation(this, 0.968f)
                             setOnClickListener {
                                 if (selectedSftpPaths.isNotEmpty()) {
@@ -6379,8 +5403,8 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                             newlyExpandedTreePath = null
                                             itemIconView.icon = M3Icon.FOLDER
                                             itemIconView.invalidate()
-                                            for (chIdx in 0 until this@apply.childCount) {
-                                                val ch = this@apply.getChildAt(chIdx)
+                                            for (chIdx in 0 until this@row.childCount) {
+                                                val ch = this@row.getChildAt(chIdx)
                                                 if (ch is MaterialIconView && ch !== itemIconView) {
                                                     animEngine.morph(ch, rot = -90f, durationMs = 210L)
                                                     break
@@ -6474,12 +5498,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                 translationX = if (sftpTreeMode) 0f else -dpF(8f)
                                 scaleX = if (sftpTreeMode) 1f else 0.65f
                                 scaleY = if (sftpTreeMode) 1f else 0.65f
-                                layoutParams = LinearLayout.LayoutParams(
-                                    if (sftpTreeMode) dp(20) else 0,
-                                    dp(20)
-                                ).apply {
-                                    marginEnd = if (sftpTreeMode) dp(4) else 0
-                                }
+                                layoutParams = llp(if (sftpTreeMode) dp(20) else 0, dp(20), e = if (sftpTreeMode) dp(4) else 0)
                             }
                             if (isJustToggledFolder && sftpTreeMode) {
                                 chevView.rotation = if (item.isExpanded) -90f else 90f
@@ -6491,21 +5510,14 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
 
                         row.addView(itemIconBadge)
 
-                        val metaCol = LinearLayout(this).apply {
-                            orientation = LinearLayout.VERTICAL
-                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        val metaCol = col {
+                            layoutParams = llp(0, WC, 1f)
                         }
-                        metaCol.addView(TextView(this).apply {
-                            text = item.name
-                            setSingleLine(true)
-                            setTextColor(COLOR_TEXT_BRIGHT)
+                        metaCol.addView(tv(item.name, sp = 13.5f, color = COLOR_TEXT_BRIGHT, singleLine = true) {
                             typeface = if (item.isDirectory) Typeface.DEFAULT_BOLD else Typeface.MONOSPACE
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                         })
                         val sub = buildString {
-                            if (!item.isDirectory) {
-                                append(formatSize(item.sizeBytes))
-                            }
+                            if (!item.isDirectory) append(formatSize(item.sizeBytes))
                             val dt = formatTimestamp(item.modifiedEpochMs)
                             if (dt.isNotEmpty()) {
                                 if (isNotEmpty()) append(" • ")
@@ -6517,23 +5529,14 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                             }
                         }
                         if (sub.isNotEmpty()) {
-                            metaCol.addView(TextView(this).apply {
-                                text = sub
-                                setSingleLine(true)
-                                setTextColor(COLOR_TEXT_DIM)
-                                typeface = Typeface.MONOSPACE
-                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-                                setPadding(0, dp(2), 0, 0)
-                            })
+                            metaCol.addView(tv(sub, sp = 10.5f, color = COLOR_TEXT_DIM, mono = true, singleLine = true) { setPadding(0, dp(2), 0, 0) })
                         }
                         row.addView(metaCol)
 
                         row.addView(
                             FrameLayout(this).apply {
                                 background = tonalBg(uiSurfaceContainer, dp(10))
-                                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
-                                    marginStart = dp(6)
-                                }
+                                layoutParams = llp(dp(34), dp(34), s = dp(6))
                                 addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.MORE_VERT, COLOR_TEXT_DIM, 19.5f))
                                 attachSmoothPressAnimation(this)
                                 setOnClickListener {
@@ -6589,18 +5592,16 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                         populateEntriesIntoRowsCol(null, cachedRoot)
                         onDone?.invoke()
                     } else {
-                        Thread {
+                        bg {
                             val entries = listLocalEntriesViaCpp26(targetDir, 0)
-                            if (entries.isNotEmpty()) {
-                                sftpRemoteDirCache[rootCacheKey] = entries
-                            }
+                            if (entries.isNotEmpty()) sftpRemoteDirCache[rootCacheKey] = entries
                             safeRunOnUiThread {
                                 if (reqGen == sftpRequestGeneration && activeTab == 1 && activeSftpServer == null && localCurrentDir.absolutePath == pathStr) {
                                     populateEntriesIntoRowsCol(null, entries)
                                 }
                                 onDone?.invoke()
                             }
-                        }.start()
+                        }
                     }
                 }
             } else {
@@ -6616,23 +5617,17 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     var loadingAnim: ValueAnimator? = null
                     if (onDone == null) {
                         rowsCol.removeAllViews()
-                        val loadingWrap = LinearLayout(this).apply {
-                            orientation = LinearLayout.VERTICAL
-                            gravity = Gravity.CENTER
-                            setPadding(dp(20), dp(42), dp(20), dp(42))
-                        }
+                        val loadingWrap = col(Gravity.CENTER) { setPadding(dp(20), dp(42), dp(20), dp(42)) }
                         val morphBadge = FrameLayout(this).apply {
                             background = GradientDrawable().apply {
                                 shape = GradientDrawable.OVAL
                                 setColor(uiAccentContainer)
                             }
                             elevation = dpF(4f)
-                            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply {
-                                bottomMargin = dp(10)
-                            }
+                            layoutParams = llp(dp(48), dp(48), b = dp(10))
                         }
                         val morphView = MorphingIndicatorView(this)
-                        morphBadge.addView(morphView, FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER))
+                        morphBadge.addView(morphView, flp(dp(38), dp(38), Gravity.CENTER))
                         loadingAnim = ValueAnimator.ofFloat(0f, 6f).apply {
                             duration = 3900L
                             repeatCount = ValueAnimator.INFINITE
@@ -6644,7 +5639,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                         rowsCol.addView(loadingWrap)
                     }
 
-                    Thread {
+                    bg {
                         val (err, resolvedPath, remoteEntries) = listRemoteSftpEntriesViaCpp26(
                             srv,
                             requestedPath,
@@ -6667,7 +5662,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                             }
                             onDone?.invoke()
                         }
-                    }.start()
+                    }
                 }
             }
         }
@@ -6696,87 +5691,41 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 setPadding(dp(4), dp(4), dp(4), dp(4))
                 clipChildren = true
                 clipToPadding = true
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    bottomMargin = dp(10)
-                }
+                layoutParams = llp(WC, WC, gravity = Gravity.CENTER_HORIZONTAL, b = dp(10))
             }
             val heroSlidingPill = View(this).apply {
                 background = makePillDrawable(uiAccentContainer, dp(18))
-                layoutParams = FrameLayout.LayoutParams(0, 0)
+                layoutParams = flp(0, 0)
             }
             heroHotbarOuter.addView(heroSlidingPill)
 
-            val heroHotbarRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-            }
+            val heroHotbarRow = row(Gravity.CENTER_VERTICAL) { layoutParams = flp(WC, WC) }
             heroHotbarOuter.addView(heroHotbarRow)
 
             val heroTabCells = ArrayList<FrameLayout>(2)
             val heroTabIcons = ArrayList<MaterialIconView>(2)
-            val heroSpecs = listOf(
-                0 to M3Icon.CREATE_FOLDER,
-                1 to M3Icon.FILE
-            )
+            val heroSpecs = listOf(0 to M3Icon.CREATE_FOLDER, 1 to M3Icon.FILE)
 
-            val hdrTitle = TextView(this).apply {
-                text = tr("Новая папка", "New folder")
-                gravity = Gravity.CENTER
-                setTextColor(COLOR_TEXT_BRIGHT)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 19.5f)
-                typeface = Typeface.DEFAULT_BOLD
-            }
+            val hdrTitle = tv(tr("Новая папка", "New folder"), sp = 19.5f, color = COLOR_TEXT_BRIGHT, bold = true, gravity = Gravity.CENTER)
 
-            val hdrPathChip = TextView(this).apply {
-                text = activePathStr
-                gravity = Gravity.CENTER
-                setSingleLine(true)
-                setTextColor(uiAccent)
-                typeface = Typeface.MONOSPACE
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            val hdrPathChip = tv(activePathStr, sp = 11f, color = uiAccent, mono = true, singleLine = true, gravity = Gravity.CENTER) {
                 background = tonalBg(uiSurfaceLow, dp(10))
                 setPadding(dp(12), dp(5), dp(12), dp(5))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    topMargin = dp(6)
-                    bottomMargin = dp(14)
-                }
+                layoutParams = llp(WC, WC, gravity = Gravity.CENTER_HORIZONTAL, t = dp(6), b = dp(14))
             }
 
-            val nameBox = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
+            val nameBox = col {
                 background = tonalBg(uiSurfaceLow, dp(18))
                 setPadding(dp(16), dp(11), dp(16), dp(12))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = dp(8)
-                }
+                layoutParams = llp(b = dp(8))
             }
-            val nameBoxLabel = TextView(this).apply {
-                text = tr("Имя папки (поддерживается вложенность a/b)", "Folder name (supports nested a/b)")
-                setTextColor(uiAccent)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            }
+            val nameBoxLabel = tv(tr("Имя папки (поддерживается вложенность a/b)", "Folder name (supports nested a/b)"), sp = 11f, color = uiAccent, bold = true)
             val nameEt = EditText(this).apply {
                 hint = "scripts"
                 setHintTextColor(COLOR_TEXT_DIM)
                 setTextColor(COLOR_TEXT_BRIGHT)
                 typeface = Typeface.MONOSPACE
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                sp(14f)
                 setSingleLine(true)
                 background = null
                 setPadding(0, dp(4), 0, 0)
@@ -6784,30 +5733,19 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             nameBox.addView(nameBoxLabel)
             nameBox.addView(nameEt)
 
-            val contentBox = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
+            val contentBox = col {
                 background = tonalBg(uiSurfaceLow, dp(18))
                 setPadding(dp(16), dp(11), dp(16), dp(12))
                 visibility = View.GONE
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = dp(8)
-                }
+                layoutParams = llp(b = dp(8))
             }
-            contentBox.addView(TextView(this).apply {
-                text = tr("Начальное содержимое", "Initial content")
-                setTextColor(uiAccent)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            })
+            contentBox.addView(tv(tr("Начальное содержимое", "Initial content"), sp = 11f, color = uiAccent, bold = true))
             val contentEt = EditText(this).apply {
                 hint = tr("Необязательно…", "Optional…")
                 setHintTextColor(COLOR_TEXT_DIM)
                 setTextColor(COLOR_TEXT_BRIGHT)
                 typeface = Typeface.MONOSPACE
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                sp(12.5f)
                 minLines = 3
                 maxLines = 5
                 gravity = Gravity.TOP or Gravity.START
@@ -6821,32 +5759,18 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 setPadding(dp(4), dp(4), dp(4), dp(4))
                 clipChildren = true
                 clipToPadding = true
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = dp(14)
-                }
+                layoutParams = llp(b = dp(14))
             }
             val chmodIndicatorPill = View(this).apply {
                 background = makePillDrawable(uiAccentContainer, dp(10))
-                layoutParams = FrameLayout.LayoutParams(0, 0)
+                layoutParams = flp(0, 0)
             }
             chmodBarOuter.addView(chmodIndicatorPill)
 
-            val chmodBarRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-            }
+            val chmodBarRow = row(Gravity.CENTER_VERTICAL) { layoutParams = flp() }
             chmodBarOuter.addView(chmodBarRow)
 
-            val btnRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+            val btnRow = row(Gravity.CENTER_VERTICAL) {
             }
 
             val chmodModes = listOf("755", "644", "700", "600")
@@ -6905,9 +5829,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
 
                 val isFolder = (newMode == 0)
                 if (animate && prevMode != newMode) {
-                    if (targetHeroCell != null) {
-                        triggerFolderShakeAnimation(targetHeroCell, dir)
-                    }
+                    if (targetHeroCell != null) triggerFolderShakeAnimation(targetHeroCell, dir)
                     hdrTitle.alpha = 0.3f
                     hdrTitle.translationX = dir * dpF(14f)
                     animEngine.morph(hdrTitle, alpha = 1f, tx = 0f, durationMs = 210L, interp = aosp17SpatialInterpolator)
@@ -6933,15 +5855,9 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
 
             for ((mCode, icEnum) in heroSpecs) {
                 val isSel = (createMode == mCode)
-                val icView = MaterialIconView(
-                    this,
-                    icEnum,
-                    if (isSel) uiAccent else COLOR_TEXT_DIM,
-                    27f,
-                    2.15f
-                )
+                val icView = MaterialIconView(this, icEnum, if (isSel) uiAccent else COLOR_TEXT_DIM, 27f, 2.15f)
                 val cell = FrameLayout(this).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(68), dp(50))
+                    layoutParams = llp(dp(68), dp(50))
                     addView(icView)
                     attachSmoothPressAnimation(this, 0.93f)
                     setOnClickListener {
@@ -6965,15 +5881,11 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
 
             for (mode in chmodModes) {
                 val isModeSel = (selectedChmod == mode)
-                val mBtn = TextView(this).apply {
-                    text = "chmod $mode"
-                    gravity = Gravity.CENTER
-                    setSingleLine(true)
+                val mBtn = tv("chmod $mode", sp = 11.5f, singleLine = true, gravity = Gravity.CENTER) {
                     typeface = if (isModeSel) Typeface.DEFAULT_BOLD else Typeface.MONOSPACE
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                     setTextColor(if (isModeSel) uiOnAccentContainer else COLOR_TEXT_DIM)
                     setPadding(dp(6), dp(7), dp(6), dp(7))
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    layoutParams = llp(0, WC, 1f)
                     attachSmoothPressAnimation(this, 0.95f)
                     setOnClickListener {
                         if (selectedChmod == mode) return@setOnClickListener
@@ -7003,38 +5915,26 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 }
             })
 
-            val cancelBtn = TextView(this).apply {
-                text = tr("Отмена", "Cancel")
-                gravity = Gravity.CENTER
-                setTextColor(COLOR_TEXT_BRIGHT)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            val cancelBtn = tv(tr("Отмена", "Cancel"), sp = 13.5f, color = COLOR_TEXT_BRIGHT, bold = true, gravity = Gravity.CENTER) {
                 background = tonalBg(uiSurfaceLow, dp(16))
                 setPadding(dp(16), dp(12), dp(16), dp(12))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(8)
-                }
+                layoutParams = llp(0, WC, 1f, e = dp(8))
                 attachSmoothPressAnimation(this, 0.96f)
                 setOnClickListener {
                     triggerHaptic(0.75f)
                     cDlg.dismiss()
                 }
             }
-            val createBtn = TextView(this).apply {
-                text = tr("Создать", "Create")
-                gravity = Gravity.CENTER
-                setTextColor(uiOnAccentContainer)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            val createBtn = tv(tr("Создать", "Create"), sp = 13.5f, color = uiOnAccentContainer, bold = true, gravity = Gravity.CENTER) {
                 background = tonalBg(uiAccentContainer, dp(16))
                 setPadding(dp(16), dp(12), dp(16), dp(12))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                layoutParams = llp(0, WC, 1f)
                 attachSmoothPressAnimation(this, 0.96f)
                 setOnClickListener {
                     triggerHaptic(0.9f)
                     val n = nameEt.text.toString().trim().trim('/')
                     if (n.isEmpty() || n.contains("..") || n.contains("\\")) {
-                        Toast.makeText(this@showWorkspaceHubDialog, tr("Недопустимое имя", "Invalid name"), Toast.LENGTH_SHORT).show()
+                        toast(tr("Недопустимое имя", "Invalid name"))
                         return@setOnClickListener
                     }
                     val isFolder = (createMode == 0)
@@ -7054,7 +5954,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                             } catch (_: Throwable) {}
                             refreshSftpListInPlace(false, null)
                         } else {
-                            Thread {
+                            bg {
                                 val fullLocal = target.absolutePath
                                 if (isFolder) {
                                     nativeExecLocalRootCmd("mkdir -p -- ${shellEscapeSingle(fullLocal)} && chmod $selectedChmod -- ${shellEscapeSingle(fullLocal)}")
@@ -7065,12 +5965,12 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                     nativeExecLocalRootCmd("printf '%s' ${shellEscapeSingle(b64)} | base64 -d > ${shellEscapeSingle(fullLocal)} && chmod $selectedChmod -- ${shellEscapeSingle(fullLocal)}")
                                 }
                                 safeRunOnUiThread { refreshSftpListInPlace(false, null) }
-                            }.start()
+                            }
                         }
                     } else {
                         val fullRemote = if (remoteCurrentPath == "/") "/$n" else "$remoteCurrentPath/$n"
                         cDlg.dismiss()
-                        Thread {
+                        bg {
                             if (isFolder) {
                                 runRemoteSftpViaCpp26(srv, "mkdir -p -- ${shellEscapeSingle(fullRemote)} && chmod $selectedChmod -- ${shellEscapeSingle(fullRemote)}")
                             } else if (initTxt.isEmpty()) {
@@ -7080,7 +5980,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                 runRemoteSftpViaCpp26(srv, "printf '%s' ${shellEscapeSingle(b64)} | base64 -d > ${shellEscapeSingle(fullRemote)} && chmod $selectedChmod -- ${shellEscapeSingle(fullRemote)}")
                             }
                             safeRunOnUiThread { refreshSftpListInPlace(true, null) }
-                        }.start()
+                        }
                     }
                 }
             }
@@ -7102,38 +6002,38 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 val baseCanon = try { localCurrentDir.canonicalPath } catch (_: Throwable) { localCurrentDir.absolutePath }
                 val dstCanon = try { dst.canonicalPath } catch (_: Throwable) { dst.absolutePath }
                 if (dstCanon != baseCanon && !dstCanon.startsWith(baseCanon + File.separator)) {
-                    Toast.makeText(this, "Error: invalid filename", Toast.LENGTH_SHORT).show()
+                    toast("Error: invalid filename")
                     return
                 }
                 if (localCurrentDir.canWrite()) {
                     try {
                         dst.writeBytes(bytes)
-                        Toast.makeText(this, tr("Импортировано: $fileName", "Imported: $fileName"), Toast.LENGTH_SHORT).show()
+                        toast(tr("Импортировано: $fileName", "Imported: $fileName"))
                         refreshSftpListInPlace(false, null)
                     } catch (e: Throwable) {
-                        Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+                        toast("Error: ${e.message}")
                     }
                 } else {
                     if (bytes.size > 90 * 1024) {
-                        Toast.makeText(this, tr("Файл слишком большой для root-импорта (>90 КБ)", "File too large for root import (>90 KB)"), Toast.LENGTH_LONG).show()
+                        toast(tr("Файл слишком большой для root-импорта (>90 КБ)", "File too large for root import (>90 KB)"), true)
                         return
                     }
-                    Thread {
+                    bg {
                         val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
                         nativeExecLocalRootCmd("printf '%s' ${shellEscapeSingle(b64)} | base64 -d > ${shellEscapeSingle(dst.absolutePath)}")
                         safeRunOnUiThread {
-                            Toast.makeText(this, tr("Импортировано: $fileName", "Imported: $fileName"), Toast.LENGTH_SHORT).show()
+                            toast(tr("Импортировано: $fileName", "Imported: $fileName"))
                             refreshSftpListInPlace(false, null)
                         }
-                    }.start()
+                    }
                 }
             } else {
                 if (bytes.size > 90 * 1024) {
-                    Toast.makeText(this, tr("Файл слишком большой для SFTP-импорта (>90 КБ)", "File too large for SFTP import (>90 KB)"), Toast.LENGTH_LONG).show()
+                    toast(tr("Файл слишком большой для SFTP-импорта (>90 КБ)", "File too large for SFTP import (>90 KB)"), true)
                     return
                 }
-                Toast.makeText(this, tr("Загрузка $fileName на ${srv.label}…", "Uploading $fileName to ${srv.label}…"), Toast.LENGTH_SHORT).show()
-                Thread {
+                toast(tr("Загрузка $fileName на ${srv.label}…", "Uploading $fileName to ${srv.label}…"))
+                bg {
                     val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
                     val remoteTarget = if (remoteCurrentPath == "/") "/$fileName" else "$remoteCurrentPath/$fileName"
                     val (ok, err) = runRemoteSftpViaCpp26(
@@ -7142,13 +6042,13 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     )
                     safeRunOnUiThread {
                         if (ok) {
-                            Toast.makeText(this, tr("Загружено: $fileName", "Uploaded: $fileName"), Toast.LENGTH_SHORT).show()
+                            toast(tr("Загружено: $fileName", "Uploaded: $fileName"))
                             refreshSftpListInPlace(true, null)
                         } else {
-                            Toast.makeText(this, "Error: ${err.take(120)}", Toast.LENGTH_LONG).show()
+                            toast("Error: ${err.take(120)}", true)
                         }
                     }
-                }.start()
+                }
             }
         }
 
@@ -7159,88 +6059,55 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
 
             val heroBadge = FrameLayout(this).apply {
                 background = tonalBg(uiAccentContainer, dp(18))
-                layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply {
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    bottomMargin = dp(10)
-                }
+                layoutParams = llp(dp(54), dp(54), gravity = Gravity.CENTER_HORIZONTAL, b = dp(10))
                 addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.UPLOAD, uiAccent, 26f, 2.15f))
             }
             uSheet.addView(heroBadge)
 
-            uSheet.addView(TextView(this).apply {
+            uSheet.addView(tv(sp = 19f, color = COLOR_TEXT_BRIGHT, bold = true, gravity = Gravity.CENTER) {
                 text = if (srv == null) tr("Импорт файла", "Import file") else tr("Выгрузить файл на ${srv.label}", "Upload file to ${srv.label}")
-                gravity = Gravity.CENTER
-                setTextColor(COLOR_TEXT_BRIGHT)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
-                typeface = Typeface.DEFAULT_BOLD
             })
-            uSheet.addView(TextView(this).apply {
-                text = activePathStr
-                gravity = Gravity.CENTER
-                setSingleLine(true)
-                setTextColor(uiAccent)
-                typeface = Typeface.MONOSPACE
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            uSheet.addView(tv(activePathStr, sp = 11f, color = uiAccent, mono = true, singleLine = true, gravity = Gravity.CENTER) {
                 setPadding(0, dp(4), 0, dp(14))
             })
 
-            val sysPickerCard = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+            val sysPickerCard = row(Gravity.CENTER_VERTICAL) {
                 setPadding(dp(16), dp(14), dp(16), dp(14))
                 background = tonalBg(uiAccentContainer, dp(20))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = dp(10)
-                }
+                layoutParams = llp(b = dp(10))
                 attachSmoothPressAnimation(this, 0.97f)
                 setOnClickListener {
                     triggerHaptic(0.9f)
                     uDlg.dismiss()
                     launchSystemFilePickerForImport { uri ->
-                        Thread {
+                        bg {
                             try {
                                 val name = queryUriDisplayName(uri)
                                 val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
                                 if (bytes != null) {
-                                    safeRunOnUiThread {
-                                        importBytesToCurrentDestination(name, bytes)
-                                    }
+                                    safeRunOnUiThread { importBytesToCurrentDestination(name, bytes) }
                                 }
                             } catch (e: Throwable) {
                                 safeRunOnUiThread {
-                                    Toast.makeText(this@showWorkspaceHubDialog, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+                                    toast("Error: ${e.message}")
                                 }
                             }
-                        }.start()
+                        }
                     }
                 }
             }
             sysPickerCard.addView(
                 FrameLayout(this).apply {
                     background = tonalBg(blendColor(uiAccentContainer, uiAccent, 0.20f), dp(12))
-                    layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
-                        marginEnd = dp(14)
-                    }
+                    layoutParams = llp(dp(40), dp(40), e = dp(14))
                     addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.FOLDER_OPEN, uiOnAccentContainer, 21f, 2.1f))
                 }
             )
-            val spCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            val spCol = col {
+                layoutParams = llp(0, WC, 1f)
             }
-            spCol.addView(TextView(this).apply {
-                text = tr("Выбрать через проводник Android", "Choose via Android file picker")
-                setTextColor(uiOnAccentContainer)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            })
-            spCol.addView(TextView(this).apply {
-                text = tr("Открыть системное меню выбора любого файла", "Open native system document picker")
-                setTextColor(uiAccent)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            spCol.addView(tv(tr("Выбрать через проводник Android", "Choose via Android file picker"), sp = 14f, color = uiOnAccentContainer, bold = true))
+            spCol.addView(tv(tr("Открыть системное меню выбора любого файла", "Open native system document picker"), sp = 11.5f, color = uiAccent) {
                 setPadding(0, dp(2), 0, 0)
             })
             sysPickerCard.addView(spCol)
@@ -7256,25 +6123,14 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             }
 
             if (recentDlFiles.isNotEmpty()) {
-                uSheet.addView(TextView(this).apply {
-                    text = tr("Быстрый выбор из Загрузок (Download)", "Recent files in Download")
-                    setTextColor(COLOR_TEXT_DIM)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                uSheet.addView(tv(tr("Быстрый выбор из Загрузок (Download)", "Recent files in Download"), sp = 11.5f, color = COLOR_TEXT_DIM, bold = true) {
                     setPadding(dp(4), dp(2), dp(4), dp(6))
                 })
                 for ((rIdx, rf) in recentDlFiles.withIndex()) {
-                    val rCard = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
+                    val rCard = row(Gravity.CENTER_VERTICAL) {
                         setPadding(dp(14), dp(10), dp(14), dp(10))
                         background = segmentedCardBg(rIdx, recentDlFiles.size, uiSurfaceLow, 0, 18f, 4f)
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply {
-                            bottomMargin = if (rIdx < recentDlFiles.lastIndex) dp(2) else dp(10)
-                        }
+                        layoutParams = llp(b = if (rIdx < recentDlFiles.lastIndex) dp(2) else dp(10))
                         attachSmoothPressAnimation(this, 0.98f)
                         setOnClickListener {
                             triggerHaptic(0.85f)
@@ -7282,52 +6138,31 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                             try {
                                 importBytesToCurrentDestination(rf.name, rf.readBytes())
                             } catch (e: Throwable) {
-                                Toast.makeText(this@showWorkspaceHubDialog, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+                                toast("Error: ${e.message}")
                             }
                         }
                     }
                     rCard.addView(
                         FrameLayout(this).apply {
                             background = tonalBg(uiSurfaceContainer, dp(10))
-                            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
-                                marginEnd = dp(12)
-                            }
+                            layoutParams = llp(dp(34), dp(34), e = dp(12))
                             addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.FILE, uiAccent, 18f, 2.0f))
                         }
                     )
-                    val rCol = LinearLayout(this).apply {
-                        orientation = LinearLayout.VERTICAL
-                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    val rCol = col {
+                        layoutParams = llp(0, WC, 1f)
                     }
-                    rCol.addView(TextView(this).apply {
-                        text = rf.name
-                        setSingleLine(true)
-                        setTextColor(COLOR_TEXT_BRIGHT)
-                        typeface = Typeface.MONOSPACE
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                    })
-                    rCol.addView(TextView(this).apply {
-                        text = formatSize(rf.length())
-                        setTextColor(COLOR_TEXT_DIM)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-                    })
+                    rCol.addView(tv(rf.name, sp = 12.5f, color = COLOR_TEXT_BRIGHT, mono = true, singleLine = true))
+                    rCol.addView(tv(formatSize(rf.length()), sp = 10.5f, color = COLOR_TEXT_DIM))
                     rCard.addView(rCol)
                     uSheet.addView(rCard)
                 }
             }
 
-            val closeBtn = TextView(this).apply {
-                text = tr("Закрыть", "Close")
-                gravity = Gravity.CENTER
-                setTextColor(COLOR_TEXT_BRIGHT)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            val closeBtn = tv(tr("Закрыть", "Close"), sp = 13.5f, color = COLOR_TEXT_BRIGHT, bold = true, gravity = Gravity.CENTER) {
                 background = tonalBg(uiSurfaceLow, dp(16))
                 setPadding(dp(16), dp(12), dp(16), dp(12))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
+                layoutParams = llp()
                 attachSmoothPressAnimation(this, 0.97f)
                 setOnClickListener {
                     triggerHaptic(0.75f)
@@ -7338,18 +6173,12 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             uDlg.show()
         }
 
-        val bottomBarRow = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM
+        val bottomBarRow = col(Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM) {
             clipChildren = false
             clipToPadding = false
             setPadding(dp(12), dp(4), dp(12), dp(20))
             translationY = -currentHubImeLiftPx
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            )
+            layoutParams = flp(MP, WC, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         }
         activeHubBottomBarUpdater = { liftPx, fromImeAnim ->
             if (fromImeAnim) {
@@ -7365,9 +6194,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
         }
 
         // Search Filter & Sort Chips Bar (with native liquid sliding segmented pill animation)
-        val searchFiltersWrap = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val searchFiltersWrap = row(Gravity.CENTER_VERTICAL) {
             background = makeM3FloatingSurfaceDrawable(dp(20), tintWithAccent = false)
             elevation = dpF(8f)
             clipChildren = false
@@ -7375,47 +6202,30 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             setPadding(dp(5), dp(4), dp(5), dp(4))
             visibility = if (sftpSearchActive) View.VISIBLE else View.GONE
             alpha = if (sftpSearchActive) 1f else 0f
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(6)
-            }
+            layoutParams = llp(WC, WC, b = dp(6))
         }
 
         val filterTabsOuter = FrameLayout(this).apply {
             clipChildren = false
             clipToPadding = false
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                dp(28)
-            )
+            layoutParams = llp(WC, dp(28))
         }
         val filterSlidingPill = View(this).apply {
             background = makePillDrawable(uiAccentContainer, dp(14))
-            layoutParams = FrameLayout.LayoutParams(0, dp(28))
+            layoutParams = flp(0, dp(28))
         }
         filterTabsOuter.addView(filterSlidingPill)
 
-        val filterTabsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val filterTabsRow = row(Gravity.CENTER_VERTICAL) {
             clipChildren = false
             clipToPadding = false
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                dp(28)
-            )
+            layoutParams = flp(WC, dp(28))
         }
         filterTabsOuter.addView(filterTabsRow)
         searchFiltersWrap.addView(filterTabsOuter)
 
         val filterTabViews = ArrayList<TextView>(3)
-        val filterItems = listOf(
-            0 to tr("Все", "All"),
-            1 to tr("Папки", "Dirs"),
-            2 to tr("Файлы", "Files")
-        )
+        val filterItems = listOf(0 to tr("Все", "All"), 1 to tr("Папки", "Dirs"), 2 to tr("Файлы", "Files"))
 
         fun updateSearchFilterTabStyles(animate: Boolean) {
             val targetTab = filterTabViews.getOrNull(sftpSearchFilterType) ?: return
@@ -7451,19 +6261,11 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
 
         for ((fCode, fTitle) in filterItems) {
             val isSel = (sftpSearchFilterType == fCode)
-            val chip = TextView(this).apply {
-                text = fTitle
-                gravity = Gravity.CENTER
-                setSingleLine(true)
+            val chip = tv(fTitle, sp = 11.5f, bold = true, singleLine = true, gravity = Gravity.CENTER) {
                 setTextColor(if (isSel) uiOnAccentContainer else COLOR_TEXT_DIM)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 background = null
                 setPadding(dp(11), dp(4), dp(11), dp(4))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    dp(28)
-                )
+                layoutParams = llp(WC, dp(28))
                 attachSmoothPressAnimation(this, 0.94f)
                 setOnClickListener {
                     if (sftpSearchFilterType != fCode) {
@@ -7481,9 +6283,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
         // Subtle vertical separator between liquid filter pill and sort button
         val filterDivider = View(this).apply {
             background = tonalBg(withAlpha(COLOR_TEXT_DIM, 55), dp(1))
-            layoutParams = LinearLayout.LayoutParams(dp(1), dp(16)).apply {
-                setMargins(dp(3), 0, dp(4), 0)
-            }
+            layoutParams = llp(dp(1), dp(16), l = dp(3), r = dp(4))
         }
         searchFiltersWrap.addView(filterDivider)
 
@@ -7493,19 +6293,11 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             else -> tr("⇅ Имя", "⇅ Name")
         }
 
-        val sortChip = TextView(this).apply {
-            text = sortTitleText()
-            gravity = Gravity.CENTER
-            setSingleLine(true)
+        val sortChip = tv(sortTitleText(), sp = 11.5f, bold = true, singleLine = true, gravity = Gravity.CENTER) {
             setTextColor(if (sftpSortMode != 0) uiAccent else COLOR_TEXT_BRIGHT)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             background = tonalBg(uiSurfaceHigh, dp(14))
             setPadding(dp(10), dp(4), dp(10), dp(4))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                dp(28)
-            )
+            layoutParams = llp(WC, dp(28))
             attachSmoothPressAnimation(this, 0.94f)
             setOnClickListener {
                 triggerHaptic(0.9f)
@@ -7526,18 +6318,16 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
 
         bottomBarRow.addView(searchFiltersWrap)
 
-        val floatingPill = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val floatingPill = row(Gravity.CENTER_VERTICAL) {
             background = makeM3FloatingSurfaceDrawable(dp(32), tintWithAccent = false)
             elevation = dpF(12f)
             clipChildren = true
             clipToPadding = true
             setPadding(dp(6), dp(6), dp(6), dp(6))
             layoutParams = if (sftpSearchActive) {
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60))
+                llp(MP, dp(60))
             } else {
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(60))
+                llp(WC, dp(60))
             }
         }
 
@@ -7686,12 +6476,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             }
             val frame = FrameLayout(this).apply {
                 background = bgDrawable
-                layoutParams = LinearLayout.LayoutParams(
-                    if (initialActive) dp(60) else dp(44),
-                    dp(46)
-                ).apply {
-                    setMargins(dp(2), 0, dp(2), 0)
-                }
+                layoutParams = llp(if (initialActive) dp(60) else dp(44), dp(46), l = dp(2), r = dp(2))
                 addView(icView)
                 setOnTouchListener { v, ev ->
                     when (ev.actionMasked) {
@@ -7719,9 +6504,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                         else -> false
                     }
                 }
-                setOnClickListener {
-                    onClick(idx)
-                }
+                setOnClickListener { onClick(idx) }
             }
             bentoButtons.add(frame)
             bentoDrawables.add(bgDrawable)
@@ -7776,19 +6559,17 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     setHintTextColor(COLOR_TEXT_DIM)
                     setTextColor(COLOR_TEXT_BRIGHT)
                     typeface = Typeface.MONOSPACE
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    sp(13f)
                     setSingleLine(true)
                     minWidth = 0
                     minimumWidth = 0
                     background = null
                     setPadding(dp(8), 0, dp(8), 0)
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    layoutParams = llp(0, WC, 1f)
                 }
                 val clearBtn = FrameLayout(this).apply {
                     visibility = if (sftpSearchQuery.isNotEmpty()) View.VISIBLE else View.GONE
-                    layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply {
-                        marginEnd = dp(2)
-                    }
+                    layoutParams = llp(dp(30), dp(30), e = dp(2))
                     addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.CLOSE, COLOR_TEXT_DIM, 16f, 2.0f))
                     attachSmoothPressAnimation(this, 0.90f)
                     setOnClickListener {
@@ -7920,10 +6701,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     addUpdateListener { va ->
                         val f = (va.animatedValue as Float).coerceIn(0f, 1f)
                         floatingPill.alpha = 0.90f + 0.10f * f
-                        val lp = LinearLayout.LayoutParams(
-                            (oldW + (endW - oldW) * f).roundToInt(),
-                            dp(60)
-                        )
+                        val lp = LinearLayout.LayoutParams((oldW + (endW - oldW) * f).roundToInt(), dp(60))
                         floatingPill.layoutParams = lp
                     }
                     addListener(object : android.animation.AnimatorListenerAdapter() {
@@ -7935,9 +6713,9 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                             if (isCancelled) return
                             floatingPill.alpha = 1f
                             floatingPill.layoutParams = if (sftpSearchActive) {
-                                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60))
+                                llp(MP, dp(60))
                             } else {
-                                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(60))
+                                llp(WC, dp(60))
                             }
                             floatingPill.requestLayout()
                         }
@@ -7948,9 +6726,9 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             } else {
                 floatingPill.alpha = 1f
                 floatingPill.layoutParams = if (sftpSearchActive) {
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60))
+                    llp(MP, dp(60))
                 } else {
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(60))
+                    llp(WC, dp(60))
                 }
             }
         }
@@ -7965,84 +6743,50 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
         contentFrame.removeAllViews()
         animateAosp17PageTransition(contentFrame, forward = activeTab >= previousTab)
 
-        val outer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        val outer = col {
             setPadding(dp(14), dp(10), dp(14), dp(6))
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
+            layoutParams = flp(MP, MP)
         }
         contentFrame.addView(outer)
 
-        val summaryCard = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val summaryCard = row(Gravity.CENTER_VERTICAL) {
             setPadding(dp(12), dp(10), dp(12), dp(10))
             background = tonalBg(uiSurfaceLow, dp(22))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(10)
-            }
+            layoutParams = llp(b = dp(10))
         }
 
-        val allBadge = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val allBadge = row(Gravity.CENTER_VERTICAL) {
             background = tonalBg(uiAccentContainer, dp(13))
             setPadding(dp(11), dp(7), dp(13), dp(7))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginEnd = dp(8)
-            }
+            layoutParams = llp(WC, WC, e = dp(8))
         }
         allBadge.addView(
             MaterialIconView(this, M3Icon.ALL_PACKAGES, uiAccent, 18.5f, 2.0f).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply {
-                    marginEnd = dp(6)
-                }
+                layoutParams = llp(dp(20), dp(20), e = dp(6))
             }
         )
-        val allBadgeTv = TextView(this).apply {
-            setTextColor(COLOR_TEXT_BRIGHT)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-        }
+        val allBadgeTv = tv(sp = 12.5f, color = COLOR_TEXT_BRIGHT, bold = true)
         allBadge.addView(allBadgeTv)
         summaryCard.addView(allBadge)
 
-        val sizeBadge = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val sizeBadge = row(Gravity.CENTER_VERTICAL) {
             background = tonalBg(uiSurfaceContainer, dp(13))
             setPadding(dp(11), dp(7), dp(13), dp(7))
         }
         sizeBadge.addView(
             MaterialIconView(this, M3Icon.STORAGE, uiAccent, 18.5f, 2.0f).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply {
-                    marginEnd = dp(6)
-                }
+                layoutParams = llp(dp(20), dp(20), e = dp(6))
             }
         )
-        val sizeBadgeTv = TextView(this).apply {
-            setTextColor(COLOR_TEXT_BRIGHT)
-            typeface = Typeface.MONOSPACE
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        }
+        val sizeBadgeTv = tv(sp = 12f, color = COLOR_TEXT_BRIGHT, mono = true)
         sizeBadge.addView(sizeBadgeTv)
         summaryCard.addView(sizeBadge)
 
-        summaryCard.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f)
-        })
+        summaryCard.addView(View(this).apply { layoutParams = llp(0, dp(1), 1f) })
 
         val upgradeBtn = FrameLayout(this).apply {
             background = tonalBg(uiAccentContainer, dp(13))
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+            layoutParams = llp(dp(40), dp(40))
             addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.REFRESH, uiAccent, 21f, 2.15f))
             attachSmoothPressAnimation(this, 0.90f)
             setOnClickListener {
@@ -8056,13 +6800,9 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
 
         val pkgScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
+            layoutParams = flp(MP, MP)
         }
-        val pkgCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        val pkgCol = col {
             setPadding(0, dp(2), 0, dp(24))
         }
         pkgScroll.addView(pkgCol)
@@ -8088,12 +6828,8 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 val isSel = selectedPackageNames.contains(ref.pkgName)
                 val rowFill = if (isSel) blendColor(uiSurfaceLow, uiAccentContainer, 0.55f) else uiSurfaceLow
                 ref.card.background = segmentedCardBg(ref.idx, ref.total, rowFill, 0, 20f, 5f)
-                if (!modeFlipped) {
-                    ref.trashBtn.visibility = if (anySelected) View.GONE else View.VISIBLE
-                }
-                if (changedPkg != null && ref.pkgName == changedPkg) {
-                    animEngine.pulse(ref.card, 0.97f, 190L)
-                }
+                if (!modeFlipped) ref.trashBtn.visibility = if (anySelected) View.GONE else View.VISIBLE
+                if (changedPkg != null && ref.pkgName == changedPkg) animEngine.pulse(ref.card, 0.97f, 190L)
             }
             if (modeFlipped && userPkgCardRefs.isNotEmpty()) {
                 pkgTrashAnim?.cancel()
@@ -8142,17 +6878,10 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             val isPkgSelected = allowDelete && selectedPackageNames.contains(pkg.name)
             val rowFill = if (isPkgSelected) blendColor(uiSurfaceLow, uiAccentContainer, 0.55f) else uiSurfaceLow
             var trashBtnRef: FrameLayout? = null
-            val cardLayout = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+            val cardLayout = row(Gravity.CENTER_VERTICAL) {
                 setPadding(dp(14), dp(11), dp(12), dp(11))
                 background = segmentedCardBg(idx, total, rowFill, 0, 20f, 5f)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = if (idx < total - 1) dp(2) else dp(10)
-                }
+                layoutParams = llp(b = if (idx < total - 1) dp(2) else dp(10))
 
                 if (allowDelete) {
                     attachSmoothPressAnimation(this, 0.975f)
@@ -8186,24 +6915,14 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     }
                 }
 
-                val infoCol = LinearLayout(this@showWorkspaceHubDialog).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        marginEnd = dp(10)
-                    }
+                val infoCol = this@showWorkspaceHubDialog.col {
+                    layoutParams = llp(0, WC, 1f, e = dp(10))
                 }
-                infoCol.addView(TextView(this@showWorkspaceHubDialog).apply {
+                infoCol.addView(this@showWorkspaceHubDialog.tv(sp = 13f, color = COLOR_TEXT_BRIGHT, bold = true, singleLine = true) {
                     text = "${pkg.name} (${pkg.version})"
-                    setSingleLine(true)
-                    setTextColor(COLOR_TEXT_BRIGHT)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 })
-                infoCol.addView(TextView(this@showWorkspaceHubDialog).apply {
+                infoCol.addView(this@showWorkspaceHubDialog.tv(sp = 10.5f, color = COLOR_TEXT_DIM, singleLine = true) {
                     text = "${formatSize(pkg.sizeKb * 1024L)} • ${pkg.description}"
-                    setSingleLine(true)
-                    setTextColor(COLOR_TEXT_DIM)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
                     setPadding(0, dp(2), 0, 0)
                 })
                 addView(infoCol)
@@ -8211,7 +6930,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 if (allowDelete) {
                     val tBtn = FrameLayout(this@showWorkspaceHubDialog).apply {
                         background = tonalBg(COLOR_ROOT_CONTAINER, dp(12))
-                        layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
+                        layoutParams = llp(dp(38), dp(38))
                         visibility = if (selectedPackageNames.isEmpty()) View.VISIBLE else View.GONE
                         addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.TRASH, COLOR_PASTEL_RED, 19.5f, 2.0f))
                         attachSmoothPressAnimation(this, 0.90f)
@@ -8244,11 +6963,8 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             userPkgCardRefs.clear()
             pkgCol.removeAllViews()
             if (userPackages.isNotEmpty()) {
-                pkgCol.addView(TextView(this).apply {
+                pkgCol.addView(tv(sp = 12.5f, color = uiAccent, bold = true) {
                     text = tr("Установленные пакеты (${userPackages.size})", "Installed packages (${userPackages.size})")
-                    setTextColor(uiAccent)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                     setPadding(dp(8), dp(4), dp(8), dp(6))
                 })
                 for ((idx, pkg) in userPackages.withIndex()) {
@@ -8256,11 +6972,8 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 }
             }
 
-            pkgCol.addView(TextView(this).apply {
+            pkgCol.addView(tv(sp = 12.5f, color = COLOR_TEXT_DIM, bold = true) {
                 text = tr("Системные пакеты (${corePackages.size})", "Core system packages (${corePackages.size})")
-                setTextColor(COLOR_TEXT_DIM)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setPadding(dp(8), dp(8), dp(8), dp(6))
             })
             for ((idx, pkg) in corePackages.withIndex()) {
@@ -8268,24 +6981,18 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             }
         }
         activePackagesPopulateCallback = {
-            if (userPkgCardRefs.isNotEmpty()) {
-                syncPkgSelectionInPlace(null)
-            } else {
-                populatePackagesInPlace()
-            }
+            if (userPkgCardRefs.isNotEmpty()) syncPkgSelectionInPlace(null) else populatePackagesInPlace()
         }
 
         val ptrPackages = PullToRefreshLayout(this, pkgScroll) { finishPtr ->
-            Thread {
+            bg {
                 val installed = parseInstalledDpkgPackagesViaCpp26()
                 safeRunOnUiThread {
                     populatePackagesInPlace()
                     finishPtr()
                 }
-            }.start()
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-        }
+            }
+        }.apply { layoutParams = llp(MP, 0, 1f) }
         outer.addView(ptrPackages)
         populatePackagesInPlace()
     }

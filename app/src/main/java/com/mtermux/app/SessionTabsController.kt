@@ -102,16 +102,10 @@ internal fun TermuxActivity.toggleSplitScreenMode(preferredSecondIdx: Int = -1) 
         terminalSurface.syncSize(forceResize = true)
         rebuildTabs()
         terminalSurface.invalidateAllRows()
-        Toast.makeText(
-            this,
-            tr("Двухоконный терминал выключен", "Split-screen terminal disabled"),
-            Toast.LENGTH_SHORT
-        ).show()
+        toast(tr("Двухоконный терминал выключен", "Split-screen terminal disabled"))
         return
     }
-    if (nativeGetSessionCount() < 2) {
-        createSession(false, runStartupCmd = true)
-    }
+    if (nativeGetSessionCount() < 2) createSession(false, runStartupCmd = true)
     val cnt = nativeGetSessionCount()
     if (cnt < 2) return
     val curActive = nativeGetActiveIndex().coerceIn(0, cnt - 1)
@@ -129,11 +123,7 @@ internal fun TermuxActivity.toggleSplitScreenMode(preferredSecondIdx: Int = -1) 
     terminalSurface.syncSize(forceResize = true)
     rebuildTabs()
     terminalSurface.invalidateAllRows()
-    Toast.makeText(
-        this,
-        tr("Двухоконный терминал: Сессия ${splitTopSessionIdx + 1} (Верх) и Сессия ${splitBottomSessionIdx + 1} (Низ)", "Split-screen: Session ${splitTopSessionIdx + 1} (Top) & Session ${splitBottomSessionIdx + 1} (Bottom)"),
-        Toast.LENGTH_SHORT
-    ).show()
+    toast(tr("Двухоконный терминал: Сессия ${splitTopSessionIdx + 1} (Верх) и Сессия ${splitBottomSessionIdx + 1} (Низ)", "Split-screen: Session ${splitTopSessionIdx + 1} (Top) & Session ${splitBottomSessionIdx + 1} (Bottom)"))
 }
 
 internal fun TermuxActivity.swapSplitScreenPanes() {
@@ -156,11 +146,7 @@ internal fun TermuxActivity.closeCurrentSession() {
     val countBefore = nativeGetSessionCount()
     if (countBefore <= 1) {
         val rem = nativeCloseSession(active)
-        if (rem <= 0) {
-            exitAppCompletely()
-        } else {
-            KeepAliveService.refreshStatus(this)
-        }
+        if (rem <= 0) exitAppCompletely() else KeepAliveService.refreshStatus(this)
         return
     }
 
@@ -173,20 +159,12 @@ internal fun TermuxActivity.closeCurrentSession() {
         exitAppCompletely()
     } else {
         KeepAliveService.refreshStatus(this)
-        if (rem < 2 && splitScreenEnabled) {
-            splitScreenEnabled = false
-        }
+        if (rem < 2 && splitScreenEnabled) splitScreenEnabled = false
         val newActive = nativeGetActiveIndex()
-        if (newActive >= 0) {
-            terminalSurface.lastObservedRootState = nativeIsSessionRoot(newActive)
-        }
+        if (newActive >= 0) terminalSurface.lastObservedRootState = nativeIsSessionRoot(newActive)
         terminalSurface.triggerSessionSwitchAnim()
         terminalSurface.syncSize(forceResize = true)
-        rebuildTabs(
-            closedTabIndex = closedIdx,
-            closedTabWasRoot = closedWasRoot,
-            closedTabText = closedLabel
-        )
+        rebuildTabs(closedTabIndex = closedIdx, closedTabWasRoot = closedWasRoot, closedTabText = closedLabel)
         terminalSurface.invalidateAllRows()
     }
 }
@@ -201,11 +179,8 @@ internal fun TermuxActivity.showTabContextMenu(tabIndex: Int) {
         terminalSurface.invalidateAllRows()
     }
     val (mDlg, mSheet) = createSheetDialog(360)
-    mSheet.addView(TextView(this).apply {
+    mSheet.addView(tv(sp = 17f, color = COLOR_TEXT_BRIGHT, bold = true) {
         text = tr("Сессия ${tabIndex + 1}", "Session ${tabIndex + 1}")
-        setTextColor(COLOR_TEXT_BRIGHT)
-        typeface = Typeface.DEFAULT_BOLD
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
         setPadding(dp(4), 0, dp(4), dp(12))
     })
     val actions = ArrayList<Triple<M3Icon, String, () -> Unit>>()
@@ -231,17 +206,10 @@ internal fun TermuxActivity.showTabContextMenu(tabIndex: Int) {
     actions.add(Triple(M3Icon.TRASH, tr("Закрыть сессию", "Close session")) { closeCurrentSession() })
     for ((idx, act) in actions.withIndex()) {
         val isDel = (act.first == M3Icon.TRASH)
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val row = row(Gravity.CENTER_VERTICAL) {
             setPadding(dp(14), dp(12), dp(14), dp(12))
             background = segmentedCardBg(idx, actions.size, uiSurfaceLow, 0, 18f, 4f)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = if (idx < actions.lastIndex) dp(2) else 0
-            }
+            layoutParams = llp(b = if (idx < actions.lastIndex) dp(2) else 0)
             attachSmoothPressAnimation(this, 0.98f)
             setOnClickListener {
                 triggerHaptic(0.85f)
@@ -252,17 +220,13 @@ internal fun TermuxActivity.showTabContextMenu(tabIndex: Int) {
         row.addView(
             FrameLayout(this).apply {
                 background = tonalBg(if (isDel) COLOR_ROOT_CONTAINER else uiAccentContainer, dp(10))
-                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
-                    marginEnd = dp(12)
-                }
+                layoutParams = llp(dp(34), dp(34), e = dp(12))
                 addView(MaterialIconView(this@showTabContextMenu, act.first, if (isDel) COLOR_ROOT else uiAccent, 18.5f, 2.0f))
             }
         )
-        row.addView(TextView(this).apply {
-            text = act.second
+        row.addView(tv(act.second, sp = 13.5f) {
             setTextColor(if (isDel) COLOR_ROOT else COLOR_TEXT_BRIGHT)
             typeface = if (isDel) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
         })
         mSheet.addView(row)
     }
@@ -278,9 +242,7 @@ internal fun TermuxActivity.rebuildTabs(
     (tabStrip.tag as? ValueAnimator)?.cancel()
     tabSlidingIndicator.visibility = View.GONE
 
-    if (closedTabIndex >= 0) {
-        prevSessionRootStates.clear()
-    }
+    if (closedTabIndex >= 0) prevSessionRootStates.clear()
     val rawCount = nativeGetSessionCount()
     val count = max(1, rawCount)
     val active = safeClampInt(if (rawCount > 0) nativeGetActiveIndex() else 0, 0, count - 1)
@@ -450,11 +412,7 @@ internal fun TermuxActivity.rebuildTabs(
         val isSplitTab = isSplitTop || isSplitBot
 
         val tabText = (if (isRoot) "# " else "$ ") + (i + 1)
-        val tab = TextView(this).apply {
-            gravity = Gravity.CENTER
-            setSingleLine(true)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        val tab = tv(sp = 12.5f, bold = true, singleLine = true, gravity = Gravity.CENTER) {
             setPadding(dp(6), 0, dp(6), 0)
             background = bg
             if (isSplitTab) {
@@ -473,13 +431,7 @@ internal fun TermuxActivity.rebuildTabs(
                 text = tabText
                 tag = null
             }
-            layoutParams = LinearLayout.LayoutParams(
-                if (i == active) activeTabW.roundToInt() else inactiveTabW.roundToInt(),
-                tabH
-            ).apply {
-                setMargins(dp(1), 0, dp(1), 0)
-            }
-
+            layoutParams = llp(if (i == active) activeTabW.roundToInt() else inactiveTabW.roundToInt(), tabH, l = dp(1), r = dp(1))
             setOnTouchListener { v, ev ->
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
@@ -501,7 +453,6 @@ internal fun TermuxActivity.rebuildTabs(
                     else -> false
                 }
             }
-
             setOnClickListener {
                 if (nativeGetSessionCount() > idx) {
                     terminalSurface.stopTextSelection()
@@ -542,18 +493,10 @@ internal fun TermuxActivity.rebuildTabs(
         val ghostFill = if (closedTabWasRoot) COLOR_ROOT_CONTAINER else uiAccentContainer
         val ghostTxt = if (closedTabWasRoot) COLOR_ROOT else uiOnAccentContainer
         val ghostBg = makeConnectedSegmentDrawable(ghostFill, outerR, outerR)
-        val ghostTv = TextView(this).apply {
-            text = closedTabText
-            gravity = Gravity.CENTER
-            setSingleLine(true)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            setTextColor(ghostTxt)
+        val ghostTv = tv(closedTabText, sp = 12.5f, color = ghostTxt, bold = true, singleLine = true, gravity = Gravity.CENTER) {
             setPadding(dp(6), 0, dp(6), 0)
             background = ghostBg
-            layoutParams = LinearLayout.LayoutParams(activeTabW.roundToInt(), tabH).apply {
-                setMargins(dp(1), 0, dp(1), 0)
-            }
+            layoutParams = llp(activeTabW.roundToInt(), tabH, l = dp(1), r = dp(1))
         }
         ghostClosingTab = ghostTv
         val insertIdx = safeClampInt(closedTabIndex, 0, tabStrip.childCount)
@@ -562,9 +505,7 @@ internal fun TermuxActivity.rebuildTabs(
 
     if (switchedSession && active in 0 until count) {
         val animateOldActive = (closedTabIndex < 0 && fromIdx in 0 until count && fromIdx != active)
-        if (animateOldActive) {
-            switchProg[fromIdx] = 1f
-        }
+        if (animateOldActive) switchProg[fromIdx] = 1f
         switchProg[active] = 0f
         updateSessionTabsBentoGeometry()
         // Monotonic cubic deceleration (no overshoot/inertia on neighboring sessions!)
@@ -575,12 +516,8 @@ internal fun TermuxActivity.rebuildTabs(
                 val t = safeClamp(va.animatedValue as Float, 0f, 1f)
                 val smoothCollapse = 1f - t
                 switchProg[active] = t
-                if (animateOldActive) {
-                    switchProg[fromIdx] = 1f - t
-                }
-                if (closedTabIndex >= 0) {
-                    ghostClosingProg = smoothCollapse
-                }
+                if (animateOldActive) switchProg[fromIdx] = 1f - t
+                if (closedTabIndex >= 0) ghostClosingProg = smoothCollapse
                 updateSessionTabsBentoGeometry()
             }
             addListener(object : android.animation.AnimatorListenerAdapter() {
@@ -628,7 +565,7 @@ internal fun TermuxActivity.rebuildTabs(
         tabOuterContainer.background = tonalBg(uiSurfaceLow, dp(22))
         val fourSessionsInnerW = (3f * (inactiveTabW + dpF(2f)) + (activeTabW + dpF(2f))).roundToInt()
         val scrollLp = tabScroll.layoutParams as FrameLayout.LayoutParams
-        val desiredScrollW = if (count > 4) fourSessionsInnerW else ViewGroup.LayoutParams.WRAP_CONTENT
+        val desiredScrollW = if (count > 4) fourSessionsInnerW else WC
         if (scrollLp.width != desiredScrollW) {
             scrollLp.width = desiredScrollW
             tabScroll.layoutParams = scrollLp
@@ -682,9 +619,7 @@ internal fun TermuxActivity.copyToClipboard(text: String?, showToast: Boolean, i
         }
     }
     cm.setPrimaryClip(clip)
-    if (showToast) {
-        Toast.makeText(this, tr("Скопировано", "Copied"), Toast.LENGTH_SHORT).show()
-    }
+    if (showToast) toast(tr("Скопировано", "Copied"))
 }
 
 internal fun TermuxActivity.pasteFromClipboard() {

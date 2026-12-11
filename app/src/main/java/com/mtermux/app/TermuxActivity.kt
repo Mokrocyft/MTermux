@@ -90,11 +90,7 @@ import kotlin.math.roundToInt
 
 // Material 3 Subdued Dark AMOLED Palette
 internal const val COLOR_AMOLED_BG = 0xFF000000.toInt()
-internal const val COLOR_SHEET_BG = 0xFF0B0E14.toInt()
 internal const val COLOR_CARD_BG = 0xFF11161F.toInt()
-internal const val COLOR_SURFACE = 0xFF0C0F14.toInt()
-internal const val COLOR_SURFACE_PRESSED = 0xFF161C26.toInt()
-internal const val COLOR_BORDER = 0xFF191E28.toInt()
 internal const val COLOR_TEXT = 0xFFB8C0CC.toInt()
 internal const val COLOR_TEXT_BRIGHT = 0xFFE2E8F0.toInt()
 internal const val COLOR_TEXT_DIM = 0xFF6E7785.toInt()
@@ -109,7 +105,6 @@ internal const val COLOR_HANDLE_FILL = 0xFFE8EAEF.toInt()
 internal const val PREFS_NAME = "mtermux_prefs"
 internal const val KEY_EXTRA_KEYS_SPEC = "extra_keys_spec_v3"
 internal const val MAX_EXTRA_KEYS_PER_ROW = 8
-internal const val KEY_UI_THEME_INDEX = "ui_theme_index_v1"
 internal const val KEY_COLOR_SEED_V2 = "color_seed_v2"
 internal const val KEY_MONET_STYLE_V2 = "monet_style_v2" // 0: Tonal Spot, 1: Neutral, 2: Vibrant, 3: Expressive (ColorSpec 2026)
 internal const val KEY_FONT_SCALE = "font_scale_v1"
@@ -143,7 +138,6 @@ internal const val KEY_HAPTIC_ENABLED = "haptic_enabled_v1"
 internal const val KEY_HAPTIC_AMPLITUDE = "haptic_amplitude_v1" // 1..255 (default 85)
 internal const val KEY_HAPTIC_DURATION_MS = "haptic_duration_ms_v1" // 1..40 ms (default 7 ms)
 
-internal const val DEFAULT_UI_THEME_INDEX = 0
 internal const val DEFAULT_CURSOR_SHAPE = 0 // 0: Block, 1: Underline, 2: Bar, 3: Outline Block
 internal const val DEFAULT_CURSOR_BLINK_STYLE = 0 // VS Code Smooth
 internal const val DEFAULT_CURSOR_ALPHA_PCT = 85
@@ -173,7 +167,6 @@ internal const val ITEM_SELECT_ALL = 3
 internal const val ITEM_SHARE = 4
 
 class TermuxActivity : Activity() {
-
     internal lateinit var prefs: SharedPreferences
     internal lateinit var rootLayout: FrameLayout
     internal lateinit var headerBar: LinearLayout
@@ -226,9 +219,7 @@ class TermuxActivity : Activity() {
                 currentExtraKeysScrollHidePx = startOffset + (targetOffset - startOffset) * t
                 val curAlpha = safeClamp(startAlpha + (targetAlpha - startAlpha) * t, 0f, 1f)
                 extraKeysRoot.alpha = curAlpha
-                if (::bottomVignetteView.isInitialized) {
-                    bottomVignetteView.alpha = curAlpha
-                }
+                if (::bottomVignetteView.isInitialized) bottomVignetteView.alpha = curAlpha
                 updateExtraKeysTranslationY()
             }
             start()
@@ -248,7 +239,6 @@ class TermuxActivity : Activity() {
     internal var monetStyleIndex: Int = 0 // 0: Tonal Spot, 1: Neutral, 2: Vibrant, 3: Expressive
 
     internal fun activeLangCode(): String = MTermuxI18n.resolveLangCode(appLangPref)
-
 
     internal fun tr(ru: String, en: String, uk: String? = null): String =
         MTermuxI18n.translate(activeLangCode(), ru, en, uk)
@@ -282,22 +272,18 @@ class TermuxActivity : Activity() {
     internal val uiAccentContainer: Int get() = colorSpecTokens[2]
     internal val uiOnAccentContainer: Int get() = colorSpecTokens[3]
     internal val uiSecondary: Int get() = colorSpecTokens[4]
-    internal val uiSecondaryContainer: Int get() = colorSpecTokens[5]
     internal val uiTertiary: Int get() = colorSpecTokens[6]
     internal val uiSurface: Int get() = colorSpecTokens[8]
     internal val uiSurfaceLow: Int get() = colorSpecTokens[9]
     internal val uiSurfaceContainer: Int get() = colorSpecTokens[10]
     internal val uiSurfaceHigh: Int get() = colorSpecTokens[11]
-    internal val uiOutlineVariant: Int get() = colorSpecTokens[12]
     internal val uiPreviewSquare: Int get() = colorSpecTokens[13]
 
     internal fun refreshThemePalette() {
         try {
             val effectiveSeed = if (useSystemDynamicColor) getSystemDynamicSeedColor() else colorSeedArgb
             val generated = nativeGenerateColorSpec2026Palette(effectiveSeed, monetStyleIndex.coerceIn(0, 3))
-            if (generated.size >= 14) {
-                colorSpecTokens = generated
-            }
+            if (generated.size >= 14) colorSpecTokens = generated
         } catch (_: Throwable) {
         }
     }
@@ -366,24 +352,10 @@ class TermuxActivity : Activity() {
         }
 
         // 1. Full-Screen Terminal Viewport underneath both floating Top Bar and floating Bottom Extra Keys Bar!
-        val viewport = FrameLayout(this).apply {
-            setBackgroundColor(COLOR_AMOLED_BG)
-        }
+        val viewport = FrameLayout(this).apply { setBackgroundColor(COLOR_AMOLED_BG) }
         terminalSurface = TerminalSurface(this)
-        viewport.addView(
-            terminalSurface,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-        rootLayout.addView(
-            viewport,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
+        viewport.addView(terminalSurface, flp(MP, MP))
+        rootLayout.addView(viewport, flp(MP, MP))
 
         // 1.5. Dark Vignette Overlays (Full-bleed dark top gradient & soft bottom gradient)
         topVignetteView = View(this).apply {
@@ -400,14 +372,7 @@ class TermuxActivity : Activity() {
             isClickable = false
             isFocusable = false
         }
-        rootLayout.addView(
-            topVignetteView,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(120),
-                Gravity.TOP
-            )
-        )
+        rootLayout.addView(topVignetteView, flp(MP, dp(120), Gravity.TOP))
 
         bottomVignetteView = View(this).apply {
             background = GradientDrawable(
@@ -423,19 +388,10 @@ class TermuxActivity : Activity() {
             isClickable = false
             isFocusable = false
         }
-        rootLayout.addView(
-            bottomVignetteView,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(96),
-                Gravity.BOTTOM
-            )
-        )
+        rootLayout.addView(bottomVignetteView, flp(MP, dp(96), Gravity.BOTTOM))
 
         // 2. Top Floating Capsules Row (overlays top of TerminalSurface)
-        headerBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        headerBar = row(Gravity.CENTER_VERTICAL) {
             setBackgroundColor(0x00000000)
             setPadding(dp(10), dp(4), dp(10), dp(4))
             clipChildren = false
@@ -471,9 +427,7 @@ class TermuxActivity : Activity() {
             background = makePillDrawable(uiAccentContainer, dp(15))
             visibility = View.GONE
         }
-        tabStrip = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        tabStrip = row(Gravity.CENTER_VERTICAL) {
             clipChildren = false
             clipToPadding = false
         }
@@ -481,66 +435,37 @@ class TermuxActivity : Activity() {
             clipChildren = false
             clipToPadding = false
         }
-        tabInnerFrame.addView(tabSlidingIndicator, FrameLayout.LayoutParams(0, 0))
-        tabInnerFrame.addView(tabStrip, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        tabScroll.addView(tabInnerFrame, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        tabOuterContainer.addView(tabScroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        tabInnerFrame.addView(tabSlidingIndicator, flp(0, 0))
+        tabInnerFrame.addView(tabStrip, flp(WC, WC))
+        tabScroll.addView(tabInnerFrame, flp(WC, WC))
+        tabOuterContainer.addView(tabScroll, flp(WC, WC))
 
         val leftHeaderSlot = FrameLayout(this).apply {
             clipChildren = false
             clipToPadding = false
-            addView(
-                tabOuterContainer,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    Gravity.START or Gravity.CENTER_VERTICAL
-                )
-            )
+            addView(tabOuterContainer, flp(WC, WC, Gravity.START or Gravity.CENTER_VERTICAL))
         }
-        headerBar.addView(
-            leftHeaderSlot,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(8)
-            }
-        )
+        headerBar.addView(leftHeaderSlot, llp(0, WC, 1f, e = dp(8)))
 
         headerBar.addView(makeHeaderConnectedActionsGroup())
 
-        rootLayout.addView(
-            headerBar,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP
-            )
-        )
+        rootLayout.addView(headerBar, flp(MP, WC, Gravity.TOP))
 
         // 3. Bottom Floating Extra Keys Bar (overlays bottom of TerminalSurface, zero layout-pass IME glide)
-        extraKeysRoot = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        extraKeysRoot = col {
             setBackgroundColor(0x00000000)
             setPadding(0, dp(4), 0, dp(4))
             clipChildren = false
             clipToPadding = false
         }
         rebuildExtraKeysBar()
-        rootLayout.addView(
-            extraKeysRoot,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM
-            )
-        )
+        rootLayout.addView(extraKeysRoot, flp(MP, WC, Gravity.BOTTOM))
 
         setContentView(rootLayout)
 
         applySafeWindowInsets(rootLayout, extraTopDp = 4, extraBottomDp = 0)
 
-        if (keepScreenOnPref) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
+        if (keepScreenOnPref) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val initCursorShape = prefs.getInt(KEY_CURSOR_SHAPE, DEFAULT_CURSOR_SHAPE)
         nativeSetDefaultCursorShape(min(2, initCursorShape))
         val initScrollback = prefs.getInt(KEY_SCROLLBACK_LINES, 4000)
@@ -559,10 +484,7 @@ class TermuxActivity : Activity() {
 
     internal fun exitAppCompletely() {
         KeepAliveService.stopCompletely(this)
-        try {
-            nativeDestroyAll()
-        } catch (_: Throwable) {
-        }
+        runCatching { nativeDestroyAll() }
         try {
             finishAndRemoveTask()
         } catch (_: Throwable) {
@@ -653,7 +575,7 @@ class TermuxActivity : Activity() {
     }
 
     internal fun setupTermuxStorageSymlinks() {
-        Thread {
+        bg {
             try {
                 val home = File("/data/data/com.mtermux/file/home")
                 if (!home.exists()) home.mkdirs()
@@ -672,15 +594,12 @@ class TermuxActivity : Activity() {
                 for ((name, target) in links) {
                     val linkFile = File(storageDir, name)
                     if (!linkFile.exists()) {
-                        try {
-                            android.system.Os.symlink(target.absolutePath, linkFile.absolutePath)
-                        } catch (_: Throwable) {
-                        }
+                        runCatching { android.system.Os.symlink(target.absolutePath, linkFile.absolutePath) }
                     }
                 }
             } catch (_: Throwable) {
             }
-        }.start()
+        }
     }
 
     internal fun hasIgnoreBatteryOptimizationsPermission(): Boolean {
@@ -700,10 +619,7 @@ class TermuxActivity : Activity() {
             )
             startActivity(intent)
         } catch (_: Throwable) {
-            try {
-                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-            } catch (_: Throwable) {
-            }
+            runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
         }
     }
 
@@ -715,10 +631,7 @@ class TermuxActivity : Activity() {
             )
             startActivity(intent)
         } catch (_: Throwable) {
-            try {
-                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-            } catch (_: Throwable) {
-            }
+            runCatching { startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
         }
     }
 
@@ -743,28 +656,13 @@ class TermuxActivity : Activity() {
         val (pDlg, pSheet) = createSheetDialog(430)
         val hdrBadge = FrameLayout(this).apply {
             background = tonalBg(uiAccentContainer, dp(16))
-            layoutParams = LinearLayout.LayoutParams(dp(52), dp(52)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = dp(12)
-            }
+            layoutParams = llp(dp(52), dp(52), gravity = Gravity.CENTER_HORIZONTAL, b = dp(12))
             addView(MaterialIconView(this@TermuxActivity, M3Icon.STORAGE, uiAccent, 26f, 2.15f))
         }
         pSheet.addView(hdrBadge)
-        pSheet.addView(TextView(this).apply {
-            text = tr("Доступ к файлам устройства", "Device file access")
-            gravity = Gravity.CENTER
-            setTextColor(COLOR_TEXT_BRIGHT)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f)
-        })
-        pSheet.addView(TextView(this).apply {
-            text = tr(
-                "Выберите тип разрешения для работы с внутренней памятью (/sdcard) в терминале и проводнике SFTP.",
-                "Choose the permission type to access internal storage (/sdcard) in Terminal and SFTP explorer."
-            )
-            gravity = Gravity.CENTER
-            setTextColor(COLOR_TEXT_DIM)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        pSheet.addView(tv(tr("Доступ к файлам устройства", "Device file access"), sp = 18.5f, color = COLOR_TEXT_BRIGHT, bold = true, gravity = Gravity.CENTER))
+        pSheet.addView(tv(tr("Выберите тип разрешения для работы с внутренней памятью (/sdcard) в терминале и проводнике SFTP.",
+                "Choose the permission type to access internal storage (/sdcard) in Terminal and SFTP explorer."), sp = 12.5f, color = COLOR_TEXT_DIM, gravity = Gravity.CENTER) {
             setPadding(dp(8), dp(6), dp(8), dp(16))
         })
 
@@ -773,17 +671,10 @@ class TermuxActivity : Activity() {
         val bgUnrestricted = hasIgnoreBatteryOptimizationsPermission()
 
         // Option 1: Special All-Files Access
-        val card1 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val card1 = row(Gravity.CENTER_VERTICAL) {
             setPadding(dp(16), dp(14), dp(16), dp(14))
             background = segmentedCardBg(0, 3, if (allFilesGranted) uiAccentContainer else uiSurfaceLow, 0, 20f, 5f)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(3)
-            }
+            layoutParams = llp(b = dp(3))
             attachSmoothPressAnimation(this, 0.98f)
             setOnClickListener {
                 triggerHaptic(0.85f)
@@ -796,44 +687,26 @@ class TermuxActivity : Activity() {
         card1.addView(
             FrameLayout(this).apply {
                 background = tonalBg(uiSurfaceContainer, dp(12))
-                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
-                    marginEnd = dp(14)
-                }
+                layoutParams = llp(dp(40), dp(40), e = dp(14))
                 addView(MaterialIconView(this@TermuxActivity, M3Icon.FOLDER, uiAccent, 21f, 2.0f))
             }
         )
-        val c1Col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        val c1Col = col {
+            layoutParams = llp(0, WC, 1f)
         }
-        c1Col.addView(TextView(this).apply {
-            text = tr("Спец. разрешение «Доступ ко всем файлам»", "Special 'All files access' permission")
-            setTextColor(COLOR_TEXT_BRIGHT)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-        })
-        c1Col.addView(TextView(this).apply {
-            text = if (allFilesGranted) tr("Активно • Полный доступ ко всем папкам /sdcard", "Granted • Full access to all /sdcard folders")
-            else tr("Рекомендуется для терминала, SFTP и скриптов", "Recommended for terminal, SFTP, and scripts")
+        c1Col.addView(tv(tr("Спец. разрешение «Доступ ко всем файлам»", "Special 'All files access' permission"), sp = 13.5f, color = COLOR_TEXT_BRIGHT, bold = true))
+        c1Col.addView(tv(if (allFilesGranted) tr("Активно • Полный доступ ко всем папкам /sdcard", "Granted • Full access to all /sdcard folders") else tr("Рекомендуется для терминала, SFTP и скриптов", "Recommended for terminal, SFTP, and scripts"), sp = 11.5f) {
             setTextColor(if (allFilesGranted) uiAccent else COLOR_TEXT_DIM)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             setPadding(0, dp(2), 0, 0)
         })
         card1.addView(c1Col)
         pSheet.addView(card1)
 
         // Option 2: Standard App Storage Permission
-        val card2 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val card2 = row(Gravity.CENTER_VERTICAL) {
             setPadding(dp(16), dp(14), dp(16), dp(14))
             background = segmentedCardBg(1, 3, if (stdGranted) uiAccentContainer else uiSurfaceLow, 0, 20f, 5f)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(3)
-            }
+            layoutParams = llp(b = dp(3))
             attachSmoothPressAnimation(this, 0.98f)
             setOnClickListener {
                 triggerHaptic(0.85f)
@@ -847,42 +720,26 @@ class TermuxActivity : Activity() {
         card2.addView(
             FrameLayout(this).apply {
                 background = tonalBg(uiSurfaceContainer, dp(12))
-                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
-                    marginEnd = dp(14)
-                }
+                layoutParams = llp(dp(40), dp(40), e = dp(14))
                 addView(MaterialIconView(this@TermuxActivity, M3Icon.STORAGE, uiAccent, 21f, 2.0f))
             }
         )
-        val c2Col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        val c2Col = col {
+            layoutParams = llp(0, WC, 1f)
         }
-        c2Col.addView(TextView(this).apply {
-            text = tr("Обычное разрешение приложения", "Standard app storage permission")
-            setTextColor(COLOR_TEXT_BRIGHT)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-        })
-        c2Col.addView(TextView(this).apply {
-            text = if (stdGranted) tr("Активно • Стандартный доступ к медиа и файлам", "Granted • Standard media & file access")
-            else tr("Запросить системное разрешение приложения", "Request standard runtime app permission")
+        c2Col.addView(tv(tr("Обычное разрешение приложения", "Standard app storage permission"), sp = 13.5f, color = COLOR_TEXT_BRIGHT, bold = true))
+        c2Col.addView(tv(if (stdGranted) tr("Активно • Стандартный доступ к медиа и файлам", "Granted • Standard media & file access") else tr("Запросить системное разрешение приложения", "Request standard runtime app permission"), sp = 11.5f) {
             setTextColor(if (stdGranted) uiAccent else COLOR_TEXT_DIM)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             setPadding(0, dp(2), 0, 0)
         })
         card2.addView(c2Col)
         pSheet.addView(card2)
 
         // Option 3: Unrestricted Background Activity / Ignore Battery Optimizations
-        val card3 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val card3 = row(Gravity.CENTER_VERTICAL) {
             setPadding(dp(16), dp(14), dp(16), dp(14))
             background = segmentedCardBg(2, 3, if (bgUnrestricted) uiAccentContainer else uiSurfaceLow, 0, 20f, 5f)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+            layoutParams = llp()
             attachSmoothPressAnimation(this, 0.98f)
             setOnClickListener {
                 triggerHaptic(0.85f)
@@ -894,37 +751,22 @@ class TermuxActivity : Activity() {
         card3.addView(
             FrameLayout(this).apply {
                 background = tonalBg(uiSurfaceContainer, dp(12))
-                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
-                    marginEnd = dp(14)
-                }
+                layoutParams = llp(dp(40), dp(40), e = dp(14))
                 addView(MaterialIconView(this@TermuxActivity, M3Icon.PING, uiAccent, 21f, 2.0f))
             }
         )
-        val c3Col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        val c3Col = col {
+            layoutParams = llp(0, WC, 1f)
         }
-        c3Col.addView(TextView(this).apply {
-            text = tr("Работа в фоне без ограничений", "Unrestricted background execution")
-            setTextColor(COLOR_TEXT_BRIGHT)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-        })
-        c3Col.addView(TextView(this).apply {
-            text = if (bgUnrestricted) tr("Активно • Сессии и SSH не закрываются в фоне", "Active • Sessions & SSH stay alive in background")
-            else tr("Отключить оптимизацию батареи для фоновой работы", "Disable battery optimization for background sessions")
+        c3Col.addView(tv(tr("Работа в фоне без ограничений", "Unrestricted background execution"), sp = 13.5f, color = COLOR_TEXT_BRIGHT, bold = true))
+        c3Col.addView(tv(if (bgUnrestricted) tr("Активно • Сессии и SSH не закрываются в фоне", "Active • Sessions & SSH stay alive in background") else tr("Отключить оптимизацию батареи для фоновой работы", "Disable battery optimization for background sessions"), sp = 11.5f) {
             setTextColor(if (bgUnrestricted) uiAccent else COLOR_TEXT_DIM)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             setPadding(0, dp(2), 0, 0)
         })
         card3.addView(c3Col)
         pSheet.addView(card3)
 
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-            setPadding(0, dp(14), 0, 0)
-        }
+        val btnRow = row(Gravity.END) { setPadding(0, dp(14), 0, 0) }
         btnRow.addView(makeChip(tr("Закрыть", "Close"), false) { pDlg.dismiss() })
         pSheet.addView(btnRow)
         pDlg.show()
@@ -939,7 +781,7 @@ class TermuxActivity : Activity() {
             }
             startActivityForResult(intent, 1003)
         } catch (_: Throwable) {
-            Toast.makeText(this, tr("Системный проводник недоступен", "System file picker unavailable"), Toast.LENGTH_SHORT).show()
+            toast(tr("Системный проводник недоступен", "System file picker unavailable"))
         }
     }
 
@@ -961,15 +803,10 @@ class TermuxActivity : Activity() {
 
     internal fun ensureNotificationsAndKeepAlive() {
         startForegroundKeepAlive()
-        if (hasAllFilesAccessPermission() || hasStandardStoragePermission()) {
-            setupTermuxStorageSymlinks()
-        }
+        if (hasAllFilesAccessPermission() || hasStandardStoragePermission()) setupTermuxStorageSymlinks()
         try {
             if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(
-                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                    REQ_POST_NOTIFICATIONS
-                )
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_POST_NOTIFICATIONS)
             }
         } catch (_: Throwable) {
         }
@@ -996,9 +833,7 @@ class TermuxActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 1003 && resultCode == RESULT_OK) {
             val uri = data?.data
-            if (uri != null) {
-                pendingFileImportCallback?.invoke(uri)
-            }
+            if (uri != null) pendingFileImportCallback?.invoke(uri)
             pendingFileImportCallback = null
         }
     }
@@ -1018,9 +853,7 @@ class TermuxActivity : Activity() {
         nativeSetBackgroundMode(true)
         // Release 120 Hz lock so LTPO panels immediately drop to 1-10 Hz / 60 Hz in background
         try {
-            window.attributes = window.attributes.apply {
-                preferredDisplayModeId = 0
-            }
+            window.attributes = window.attributes.apply { preferredDisplayModeId = 0 }
         } catch (_: Throwable) {
         }
         nativeRegisterSurface(null)
@@ -1031,16 +864,12 @@ class TermuxActivity : Activity() {
     internal fun safeRunOnUiThread(block: () -> Unit) {
         if (isFinishing || isDestroyed) return
         runOnUiThread {
-            if (!isFinishing && !isDestroyed) {
-                block()
-            }
+            if (!isFinishing && !isDestroyed) block()
         }
     }
 
     override fun onDestroy() {
-        if (activeInstance == this) {
-            activeInstance = null
-        }
+        if (activeInstance == this) activeInstance = null
         try {
             imeTransitionAnimator?.cancel()
             imeTransitionAnimator = null
@@ -1048,14 +877,10 @@ class TermuxActivity : Activity() {
             extraKeysScrollHideAnimator = null
         } catch (_: Throwable) {
         }
-        try {
-            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backCallback)
-        } catch (_: Throwable) {
-        }
+        runCatching { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backCallback) }
         nativeRegisterSurface(null)
         super.onDestroy()
     }
-
 
     // Material 3 / Theme & UI helpers
     // (Borderless Surfaces + Predictive Back + Morphing Indicator + EN/RU)
@@ -1069,7 +894,6 @@ class TermuxActivity : Activity() {
         return (a shl 24) or (r shl 16) or (g shl 8) or b
     }
 
-
     internal fun safeClamp(value: Float, minVal: Float, maxVal: Float): Float {
         val hi = max(minVal, maxVal)
         return value.coerceIn(minVal, hi)
@@ -1080,9 +904,7 @@ class TermuxActivity : Activity() {
         return value.coerceIn(minVal, hi)
     }
 
-    internal fun withAlpha(color: Int, alpha: Int): Int {
-        return (alpha.coerceIn(0, 255) shl 24) or (color and 0x00FFFFFF)
-    }
+    internal fun withAlpha(color: Int, alpha: Int): Int = (alpha.coerceIn(0, 255) shl 24) or (color and 0x00FFFFFF)
 
     /**
      * Borderless Tonal Surface Drawable (`stroke = 0` — no contour/outline anywhere outside Terminal!).
@@ -1150,9 +972,7 @@ class TermuxActivity : Activity() {
         private val keyedAnimators = java.util.WeakHashMap<Any, ValueAnimator>()
 
         fun cancel(key: Any?) {
-            if (key != null) {
-                keyedAnimators.remove(key)?.cancel()
-            }
+            if (key != null) keyedAnimators.remove(key)?.cancel()
         }
 
         fun drive(
@@ -1162,9 +982,7 @@ class TermuxActivity : Activity() {
             onStep: (Float) -> Unit,
             onEnd: (() -> Unit)? = null
         ): ValueAnimator {
-            if (key != null) {
-                keyedAnimators.remove(key)?.cancel()
-            }
+            if (key != null) keyedAnimators.remove(key)?.cancel()
             val anim = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = durationMs
                 interpolator = LinearInterpolator()
@@ -1180,19 +998,13 @@ class TermuxActivity : Activity() {
                             isCancelled = true
                         }
                         override fun onAnimationEnd(animation: android.animation.Animator) {
-                            if (key != null && keyedAnimators[key] === animation) {
-                                keyedAnimators.remove(key)
-                            }
-                            if (!isCancelled) {
-                                onEnd?.invoke()
-                            }
+                            if (key != null && keyedAnimators[key] === animation) keyedAnimators.remove(key)
+                            if (!isCancelled) onEnd?.invoke()
                         }
                     })
                 }
             }
-            if (key != null) {
-                keyedAnimators[key] = anim
-            }
+            if (key != null) keyedAnimators[key] = anim
             anim.start()
             return anim
         }
@@ -1280,7 +1092,7 @@ class TermuxActivity : Activity() {
                         r.scaleY = 1f
                         r.translationY = 0f
                         val lp = r.layoutParams as LinearLayout.LayoutParams
-                        lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                        lp.height = WC
                         lp.bottomMargin = bottomMarginPx
                         r.layoutParams = lp
                     }
@@ -1402,9 +1214,7 @@ class TermuxActivity : Activity() {
         sheet.scaleY = 0.94f
         sheet.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
-                if (sheet.viewTreeObserver.isAlive) {
-                    sheet.viewTreeObserver.removeOnPreDrawListener(this)
-                }
+                if (sheet.viewTreeObserver.isAlive) sheet.viewTreeObserver.removeOnPreDrawListener(this)
                 sheet.pivotX = sheet.width * 0.5f
                 sheet.pivotY = sheet.height * 0.5f
                 animEngine.morph(sheet, alpha = 1f, ty = 0f, sx = 1f, sy = 1f, durationMs = 210L, interp = aosp17SpatialInterpolator)
@@ -1470,17 +1280,16 @@ class TermuxActivity : Activity() {
         val targetW = min(resources.displayMetrics.widthPixels - dp(28), dp(maxWidthDp))
         val dlg = Dialog(this)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        val sheet = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        val sheet = col {
             minimumWidth = targetW
             setPadding(dp(22), dp(20), dp(22), dp(18))
             background = tonalBg(uiSurfaceHigh, dp(28))
-            layoutParams = ViewGroup.LayoutParams(targetW, ViewGroup.LayoutParams.WRAP_CONTENT)
+            layoutParams = ViewGroup.LayoutParams(targetW, WC)
         }
-        dlg.setContentView(sheet, ViewGroup.LayoutParams(targetW, ViewGroup.LayoutParams.WRAP_CONTENT))
+        dlg.setContentView(sheet, ViewGroup.LayoutParams(targetW, WC))
         dlg.window?.apply {
             setBackgroundDrawable(ColorDrawable(0))
-            setLayout(targetW, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setLayout(targetW, WC)
             attributes = attributes.apply {
                 width = targetW
                 dimAmount = 0.65f
@@ -1488,7 +1297,7 @@ class TermuxActivity : Activity() {
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         }
         dlg.setOnShowListener {
-            dlg.window?.setLayout(targetW, ViewGroup.LayoutParams.WRAP_CONTENT)
+            dlg.window?.setLayout(targetW, WC)
         }
         animateCenteredDialogAppear(sheet)
         return dlg to sheet
@@ -1511,24 +1320,15 @@ class TermuxActivity : Activity() {
 
         var currentIndex = safeClampInt(selectedIndex, 0, max(0, items.lastIndex))
 
-        sheet.addView(TextView(this).apply {
-            text = title
-            gravity = Gravity.CENTER
-            setTextColor(COLOR_TEXT_BRIGHT)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f)
+        sheet.addView(tv(title, sp = 18.5f, color = COLOR_TEXT_BRIGHT, bold = true, gravity = Gravity.CENTER) {
             setPadding(dp(8), 0, dp(8), dp(16))
         })
 
         val scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+            layoutParams = llp()
         }
-        val segCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        val segCol = col {
         }
         scroll.addView(segCol)
         sheet.addView(scroll)
@@ -1624,47 +1424,33 @@ class TermuxActivity : Activity() {
                 setColor(initialFill)
                 cornerRadii = initialRadii
             }
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+            val row = row(Gravity.CENTER_VERTICAL) {
                 setPadding(dp(16), dp(14), dp(16), dp(14))
                 background = bg
                 tag = initialFill
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = if (i < items.lastIndex) dp(2) else 0
-                }
+                layoutParams = llp(b = if (i < items.lastIndex) dp(2) else 0)
                 attachSmoothPressAnimation(this, 0.98f)
             }
 
             val radio = M3RadioButtonView(this, checked = isSel).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply {
-                    marginEnd = dp(14)
-                }
+                layoutParams = llp(dp(24), dp(24), e = dp(14))
             }
             row.addView(radio)
 
-            val textCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            val textCol = col {
+                layoutParams = llp(0, WC, 1f)
             }
-            val titleTv = TextView(this).apply {
-                text = items[i]
+            val titleTv = tv(items[i], sp = 14.5f) {
                 setTextColor(if (isSel) uiOnAccentContainer else COLOR_TEXT_BRIGHT)
                 typeface = if (isSel) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
             }
             textCol.addView(titleTv)
 
             var descTv: TextView? = null
             val desc = descriptions.getOrNull(i)
             if (!desc.isNullOrBlank()) {
-                descTv = TextView(this).apply {
-                    text = desc
+                descTv = tv(desc, sp = 11.5f) {
                     setTextColor(if (isSel) withAlpha(uiOnAccentContainer, 200) else COLOR_TEXT_DIM)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                     setPadding(0, dp(2), 0, 0)
                 }
                 textCol.addView(descTv)
@@ -1685,16 +1471,8 @@ class TermuxActivity : Activity() {
             segCol.addView(row)
         }
 
-        val footer = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            setPadding(0, dp(14), 0, 0)
-        }
-        footer.addView(TextView(this).apply {
-            text = tr("Отмена", "Cancel")
-            setTextColor(uiAccent)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+        val footer = row(Gravity.END or Gravity.CENTER_VERTICAL) { setPadding(0, dp(14), 0, 0) }
+        footer.addView(tv(tr("Отмена", "Cancel"), sp = 13.5f, color = uiAccent, bold = true) {
             setPadding(dp(16), dp(10), dp(16), dp(10))
             attachSmoothPressAnimation(this, 0.93f)
             setOnClickListener {
@@ -1702,19 +1480,10 @@ class TermuxActivity : Activity() {
                 dlg.dismiss()
             }
         })
-        footer.addView(TextView(this).apply {
-            text = tr("ОК", "OK")
-            setTextColor(uiOnAccent)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+        footer.addView(tv(tr("ОК", "OK"), sp = 13.5f, color = uiOnAccent, bold = true) {
             background = tonalBg(uiAccent, dp(18))
             setPadding(dp(20), dp(9), dp(20), dp(9))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginStart = dp(6)
-            }
+            layoutParams = llp(WC, WC, s = dp(6))
             attachSmoothPressAnimation(this, 0.93f)
             setOnClickListener {
                 triggerHaptic(0.9f)
@@ -1735,12 +1504,8 @@ class TermuxActivity : Activity() {
                 field = v
                 invalidate()
             }
-        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-        }
-        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
+        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
         fun setCheckedAnimated(nextChecked: Boolean) {
             if (checked == nextChecked) return
@@ -1751,9 +1516,7 @@ class TermuxActivity : Activity() {
             val anim = ValueAnimator.ofFloat(startP, targetP).apply {
                 duration = 240L
                 interpolator = aosp17SpatialInterpolator
-                addUpdateListener { va ->
-                    progress = va.animatedValue as Float
-                }
+                addUpdateListener { va -> progress = va.animatedValue as Float }
             }
             tag = anim
             anim.start()
@@ -1789,9 +1552,7 @@ class TermuxActivity : Activity() {
         private var pressProgress: Float = 0f
         private val trackRect = RectF()
         private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
+        private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
@@ -1811,9 +1572,7 @@ class TermuxActivity : Activity() {
                 }
                 start()
             }
-            if (invokeCallback) {
-                onCheckedChange?.invoke(newChecked)
-            }
+            if (invokeCallback) onCheckedChange?.invoke(newChecked)
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -1898,9 +1657,7 @@ class TermuxActivity : Activity() {
 
         private var isDragging = false
         private var lastTickBucket = -1
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val path = Path()
         private val rect = RectF()
         private val radii = FloatArray(8)
@@ -2165,10 +1922,7 @@ class TermuxActivity : Activity() {
                 sectionView.alpha = 0f
                 sectionView.scaleY = 0.88f
                 sectionView.translationY = -dpF(10f)
-                val initLp = sectionView.layoutParams ?: LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    1
-                )
+                val initLp = sectionView.layoutParams ?: llp(MP, 1)
                 initLp.height = 1
                 sectionView.layoutParams = initLp
             }
@@ -2183,7 +1937,7 @@ class TermuxActivity : Activity() {
                 sectionView.translationY = -dpF(10f) * (1f - p)
             }, onEnd = {
                 sectionView.layoutParams?.let { lp ->
-                    lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    lp.height = WC
                     sectionView.layoutParams = lp
                 }
                 sectionView.alpha = 1f
@@ -2208,7 +1962,7 @@ class TermuxActivity : Activity() {
             }, onEnd = {
                 sectionView.visibility = View.GONE
                 sectionView.layoutParams?.let { lp ->
-                    lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    lp.height = WC
                     sectionView.layoutParams = lp
                 }
                 sectionView.alpha = 1f
@@ -2226,24 +1980,13 @@ class TermuxActivity : Activity() {
         containerColor: Int = uiAccentContainer,
         onClick: () -> Unit
     ): TextView {
-        return TextView(this).apply {
-            text = title
-            setSingleLine(true)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        return tv(title, sp = 12f, singleLine = true) {
             typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             setPadding(dp(14), dp(7), dp(14), dp(7))
             setTextColor(if (selected) accentColor else COLOR_TEXT)
             // Zero border outline (borderless tonal capsule)
-            background = tonalBg(
-                if (selected) containerColor else uiSurfaceLow,
-                dp(12)
-            )
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                setMargins(0, dp(2), dp(6), dp(2))
-            }
+            background = tonalBg(if (selected) containerColor else uiSurfaceLow, dp(12))
+            layoutParams = llp(WC, WC, t = dp(2), r = dp(6), b = dp(2))
             attachSmoothPressAnimation(this, 0.94f)
             setOnClickListener {
                 triggerHaptic(0.8f)
@@ -2253,9 +1996,7 @@ class TermuxActivity : Activity() {
     }
 
     internal fun makeHorizontalChipRow(): Pair<HorizontalScrollView, LinearLayout> {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val row = row(Gravity.CENTER_VERTICAL) {
             clipChildren = false
             clipToPadding = false
             setPadding(dp(1), dp(3), dp(1), dp(3))
@@ -2279,13 +2020,7 @@ class TermuxActivity : Activity() {
     }
 
     internal fun makeSectionLabel(textStr: String): TextView {
-        return TextView(this).apply {
-            text = textStr
-            setTextColor(uiAccent)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            setPadding(dp(16), dp(14), dp(16), dp(6))
-        }
+        return tv(textStr, sp = 13.5f, color = uiAccent, bold = true) { setPadding(dp(16), dp(14), dp(16), dp(6)) }
     }
 
     internal fun makeSeekBarCard(
@@ -2298,42 +2033,24 @@ class TermuxActivity : Activity() {
         formatValue: (Int) -> String,
         onChanged: (Int) -> Unit
     ): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        return col {
             setPadding(dp(18), dp(14), dp(18), dp(10))
             background = segmentedCardBg(index, total, uiSurfaceLow, 0, 22f, 5f)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = if (index < total - 1) dp(2) else dp(8)
-            }
+            layoutParams = llp(b = if (index < total - 1) dp(2) else dp(8))
 
-            val topRow = LinearLayout(this@TermuxActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+            val topRow = this@TermuxActivity.row(Gravity.CENTER_VERTICAL) {
             }
             val iconBox = FrameLayout(this@TermuxActivity).apply {
                 background = tonalBg(uiAccentContainer, dp(12))
-                layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply {
-                    marginEnd = dp(14)
-                }
+                layoutParams = llp(dp(38), dp(38), e = dp(14))
                 addView(MaterialIconView(this@TermuxActivity, icon, uiAccent, 20f, 2.0f))
             }
             topRow.addView(iconBox)
 
-            val titleTv = TextView(this@TermuxActivity).apply {
-                text = labelPrefix
-                setTextColor(COLOR_TEXT_BRIGHT)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            val titleTv = this@TermuxActivity.tv(labelPrefix, sp = 15.5f, color = COLOR_TEXT_BRIGHT, bold = true) {
+                layoutParams = llp(0, WC, 1f)
             }
-            val valTv = TextView(this@TermuxActivity).apply {
-                text = formatValue(initialProgress)
-                setTextColor(uiAccent)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            val valTv = this@TermuxActivity.tv(formatValue(initialProgress), sp = 13f, color = uiAccent, bold = true) {
                 background = tonalBg(uiAccentContainer, dp(99))
                 setPadding(dp(12), dp(4), dp(12), dp(4))
             }
@@ -2349,14 +2066,7 @@ class TermuxActivity : Activity() {
                     valTv.text = formatValue(p)
                     if (fromUser) onChanged(p)
                 }
-            ).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    dp(42)
-                ).apply {
-                    topMargin = dp(4)
-                }
-            }
+            ).apply { layoutParams = llp(MP, dp(42), t = dp(4)) }
             addView(m3Slider)
         }
     }
@@ -2373,30 +2083,17 @@ class TermuxActivity : Activity() {
         uncheckedSubtitle: String? = null,
         onToggle: (Boolean) -> Unit
     ): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        return row(Gravity.CENTER_VERTICAL) {
             setPadding(dp(18), dp(15), dp(18), dp(15))
             val cardBgDrawable = if (isMasterSwitch) {
-                tonalBg(
-                    if (checked) uiAccentContainer else uiSurfaceLow,
-                    dp(28)
-                )
+                tonalBg(if (checked) uiAccentContainer else uiSurfaceLow, dp(28))
             } else {
                 segmentedCardBg(index, total, uiSurfaceLow, 0, 22f, 5f)
             }
             background = cardBgDrawable
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = if (isMasterSwitch) dp(12) else if (index < total - 1) dp(2) else dp(8)
-            }
+            layoutParams = llp(b = if (isMasterSwitch) dp(12) else if (index < total - 1) dp(2) else dp(8))
 
-            val iconBoxBg = tonalBg(
-                if (isMasterSwitch && checked) uiAccent else uiAccentContainer,
-                dp(12)
-            )
+            val iconBoxBg = tonalBg(if (isMasterSwitch && checked) uiAccent else uiAccentContainer, dp(12))
             val iconView = MaterialIconView(
                 this@TermuxActivity,
                 icon,
@@ -2406,30 +2103,20 @@ class TermuxActivity : Activity() {
             )
             val iconBox = FrameLayout(this@TermuxActivity).apply {
                 background = iconBoxBg
-                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
-                    marginEnd = dp(14)
-                }
+                layoutParams = llp(dp(40), dp(40), e = dp(14))
                 addView(iconView)
             }
             addView(iconBox)
 
-            val col = LinearLayout(this@TermuxActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(12)
-                }
+            val col = this@TermuxActivity.col {
+                layoutParams = llp(0, WC, 1f, e = dp(12))
             }
-            val titleTv = TextView(this@TermuxActivity).apply {
-                text = title
+            val titleTv = this@TermuxActivity.tv(title, sp = 15.5f, bold = true) {
                 setTextColor(if (isMasterSwitch && checked) uiOnAccentContainer else COLOR_TEXT_BRIGHT)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
             }
-            val subTv = TextView(this@TermuxActivity).apply {
-                text = subtitle
+            val subTv = this@TermuxActivity.tv(subtitle, sp = 12.8f) {
                 setTextColor(if (isMasterSwitch && checked) withAlpha(uiOnAccentContainer, 215) else COLOR_TEXT_DIM)
                 typeface = mediumTypeface
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f)
                 setPadding(0, dp(2), 0, 0)
             }
             col.addView(titleTv)
@@ -2493,9 +2180,7 @@ class TermuxActivity : Activity() {
             val sw = ToggleSwitchView(this@TermuxActivity, checked) { newVal ->
                 animateMasterCardColors(newVal)
                 onToggle(newVal)
-            }.apply {
-                layoutParams = LinearLayout.LayoutParams(dp(52), dp(32))
-            }
+            }.apply { layoutParams = llp(dp(52), dp(32)) }
             addView(sw)
 
             attachSmoothPressAnimation(this, 0.98f)
@@ -2520,54 +2205,30 @@ class TermuxActivity : Activity() {
     ): LinearLayout {
         var curSelIdx = selectedIndex
         val currentValText = items.getOrNull(curSelIdx) ?: ""
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        return row(Gravity.CENTER_VERTICAL) {
             setPadding(dp(18), dp(15), dp(18), dp(15))
             background = segmentedCardBg(index, total, uiSurfaceLow, 0, 22f, 5f)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = if (index < total - 1) dp(2) else dp(8)
-            }
+            layoutParams = llp(b = if (index < total - 1) dp(2) else dp(8))
 
             addView(
                 FrameLayout(this@TermuxActivity).apply {
                     background = tonalBg(uiAccentContainer, dp(12))
-                    layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
-                        marginEnd = dp(14)
-                    }
+                    layoutParams = llp(dp(40), dp(40), e = dp(14))
                     addView(MaterialIconView(this@TermuxActivity, icon, uiAccent, 20.5f, 2.05f))
                 }
             )
 
-            val col = LinearLayout(this@TermuxActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(10)
-                }
+            val col = this@TermuxActivity.col {
+                layoutParams = llp(0, WC, 1f, e = dp(10))
             }
-            col.addView(TextView(this@TermuxActivity).apply {
-                text = title
-                setTextColor(COLOR_TEXT_BRIGHT)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-            })
+            col.addView(this@TermuxActivity.tv(title, sp = 15.5f, color = COLOR_TEXT_BRIGHT, bold = true))
             if (!subtitle.isNullOrBlank()) {
-                col.addView(TextView(this@TermuxActivity).apply {
-                    text = subtitle
-                    setTextColor(COLOR_TEXT_DIM)
+                col.addView(this@TermuxActivity.tv(subtitle, sp = 12.5f, color = COLOR_TEXT_DIM) {
                     typeface = mediumTypeface
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                     setPadding(0, dp(2), 0, 0)
                 })
             }
-            val valLabelTv = TextView(this@TermuxActivity).apply {
-                text = currentValText
-                setTextColor(uiAccent)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            val valLabelTv = this@TermuxActivity.tv(currentValText, sp = 13f, color = uiAccent, bold = true) {
                 setPadding(0, dp(4), 0, 0)
                 visibility = if (currentValText.isNotBlank()) View.VISIBLE else View.GONE
             }
@@ -2576,7 +2237,7 @@ class TermuxActivity : Activity() {
 
             addView(
                 MaterialIconView(this@TermuxActivity, M3Icon.CHEVRON_RIGHT, COLOR_TEXT_DIM, 20f, 2.0f).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
+                    layoutParams = llp(dp(22), dp(22))
                 }
             )
 
@@ -2616,9 +2277,7 @@ class TermuxActivity : Activity() {
             dp(34)
         }
         val rootInsets = window?.decorView?.rootWindowInsets
-        val initSys = rootInsets?.getInsets(
-            WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
-        )
+        val initSys = rootInsets?.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
         val initSysTop = max(initSys?.top ?: 0, fallbackStatusBarPx)
         val initSysBot = initSys?.bottom ?: 0
         val initTop = initSysTop + dp(extraTopDp)
@@ -2677,9 +2336,7 @@ class TermuxActivity : Activity() {
                                 extraKeysScrollHideAnimator?.cancel()
                                 currentExtraKeysScrollHidePx = 0f
                                 extraKeysRoot.alpha = 1f
-                                if (::bottomVignetteView.isInitialized) {
-                                    bottomVignetteView.alpha = 1f
-                                }
+                                if (::bottomVignetteView.isInitialized) bottomVignetteView.alpha = 1f
                                 updateExtraKeysTranslationY()
                             }
                         }
@@ -2717,9 +2374,7 @@ class TermuxActivity : Activity() {
                             WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
                         )
                         val ime = insets.getInsets(WindowInsets.Type.ime())
-                        if (ime.bottom > maxObservedImePx) {
-                            maxObservedImePx = ime.bottom
-                        }
+                        if (ime.bottom > maxObservedImePx) maxObservedImePx = ime.bottom
                         if (!didExpandForClose && prevProgressImeBottom >= 0 && ime.bottom < prevProgressImeBottom && ::terminalSurface.isInitialized) {
                             didExpandForClose = true
                             terminalSurface.syncSizeForUnoccludedHeight()
@@ -2736,9 +2391,7 @@ class TermuxActivity : Activity() {
                         val span = max(dp(160), maxObservedImePx - sysBars.bottom).toFloat()
                         val rawFrac = safeClamp((ime.bottom - sysBars.bottom).toFloat() / span, 0f, 1f)
                         applyExtraKeysImeState(curBottom.toFloat(), rawFrac)
-                        if (::terminalSurface.isInitialized) {
-                            terminalSurface.invalidate()
-                        }
+                        if (::terminalSurface.isInitialized) terminalSurface.invalidate()
                         return insets
                     }
 
@@ -2768,13 +2421,9 @@ class TermuxActivity : Activity() {
             )
 
             targetView.setOnApplyWindowInsetsListener { _, insets ->
-                val sysBars = insets.getInsets(
-                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
-                )
+                val sysBars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
                 val ime = insets.getInsets(WindowInsets.Type.ime())
-                if (ime.bottom > maxObservedImePx) {
-                    maxObservedImePx = ime.bottom
-                }
+                if (ime.bottom > maxObservedImePx) maxObservedImePx = ime.bottom
                 val safeTop = max(sysBars.top, fallbackStatusBarPx)
                 currentStatusBarTopPx = safeTop
                 currentSysNavBottomPx = sysBars.bottom
@@ -2810,9 +2459,7 @@ class TermuxActivity : Activity() {
                                 val t = safeClamp(va.animatedValue as Float, 0f, 1f)
                                 val curBot = startBottom + (endBottom - startBottom) * t
                                 applyExtraKeysImeState(curBot, startF + (endF - startF) * t)
-                                if (::terminalSurface.isInitialized) {
-                                    terminalSurface.invalidate()
-                                }
+                                if (::terminalSurface.isInitialized) terminalSurface.invalidate()
                             }
                             addListener(object : android.animation.AnimatorListenerAdapter() {
                                 override fun onAnimationEnd(animation: android.animation.Animator) {
@@ -2830,27 +2477,18 @@ class TermuxActivity : Activity() {
                         val bottomChanged = (lastAppliedBottomPx != targetBottom)
                         lastAppliedBottomPx = targetBottom
                         applyExtraKeysImeState(targetBottom.toFloat(), if (nowOpen) 1f else 0f)
-                        if (bottomChanged && ::terminalSurface.isInitialized) {
-                            terminalSurface.syncSize()
-                        }
+                        if (bottomChanged && ::terminalSurface.isInitialized) terminalSurface.syncSize()
                     }
                 }
                 insets
             }
         } else {
             targetView.setOnApplyWindowInsetsListener { v, insets ->
-                val sysBars = insets.getInsets(
-                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
-                )
+                val sysBars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
                 val ime = insets.getInsets(WindowInsets.Type.ime())
                 val safeTop = max(sysBars.top, fallbackStatusBarPx) + dp(extraTopDp)
                 val safeBottom = max(sysBars.bottom, ime.bottom) + dp(extraBottomDp)
-                v.setPadding(
-                    sysBars.left + dp(extraLeftDp),
-                    safeTop,
-                    sysBars.right + dp(extraRightDp),
-                    safeBottom
-                )
+                v.setPadding(sysBars.left + dp(extraLeftDp), safeTop, sysBars.right + dp(extraRightDp), safeBottom)
                 insets
             }
         }
@@ -2897,12 +2535,7 @@ class TermuxActivity : Activity() {
             // 0: SoftBurst (10-star, image_89a9a8.png) -> 1: Cookie9Sided (9-cookie, image_89a9a2.png)
             // -> 2: Pentagon (5-gon, image_89a988.png) -> 3: Cookie4Sided (4-clover, image_89a984.png)
             // -> 4: Oval/Pill (image_89a981.png) -> 5: Sunny (10-star rotated, image_89a967.png)
-            val coords = nativeComputeM3LoadingPolygon(
-                morphPhase,
-                pullProgress,
-                isIndeterminateRefreshing,
-                baseR
-            )
+            val coords = nativeComputeM3LoadingPolygon(morphPhase, pullProgress, isIndeterminateRefreshing, baseR)
             val n = coords.size / 2
             if (n < 3) return
 
@@ -2922,7 +2555,6 @@ class TermuxActivity : Activity() {
         val scrollView: ScrollView,
         private val onRefreshTriggered: (() -> Unit) -> Unit
     ) : FrameLayout(context) {
-
         // Secondary constructor for zero-arg callback callers
         constructor(context: Context, scrollView: ScrollView, simpleRefresh: () -> Unit) :
             this(context, scrollView, { finishPtr ->
@@ -2950,10 +2582,7 @@ class TermuxActivity : Activity() {
         init {
             clipChildren = false
             clipToPadding = false
-            addView(
-                scrollView,
-                LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            )
+            addView(scrollView, LayoutParams(MP, MP))
 
             morphIndicator = MorphingIndicatorView(context).apply {
                 isIndeterminateRefreshing = false
@@ -2970,10 +2599,7 @@ class TermuxActivity : Activity() {
                 scaleX = 0f
                 scaleY = 0f
                 alpha = 0f
-                addView(
-                    morphIndicator,
-                    LayoutParams(dp(38), dp(38), Gravity.CENTER)
-                )
+                addView(morphIndicator, LayoutParams(dp(38), dp(38), Gravity.CENTER))
             }
             addView(indicatorBadge)
         }
@@ -2999,9 +2625,7 @@ class TermuxActivity : Activity() {
             }, remainingMin)
         }
 
-        private fun isScrolledToTop(): Boolean {
-            return !scrollView.canScrollVertically(-1) && scrollView.scrollY <= 0
-        }
+        private fun isScrolledToTop(): Boolean = !scrollView.canScrollVertically(-1) && scrollView.scrollY <= 0
 
         override fun onDetachedFromWindow() {
             spinAnimator?.cancel()
@@ -3120,9 +2744,7 @@ class TermuxActivity : Activity() {
     internal var headerActionsUpdateTheme: (() -> Unit)? = null
 
     internal fun makeHeaderConnectedActionsGroup(): LinearLayout {
-        val groupLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val groupLayout = row(Gravity.CENTER_VERTICAL) {
             background = tonalBg(uiSurfaceLow, dp(22))
             setPadding(dp(4), dp(4), dp(4), dp(4))
             clipChildren = false
@@ -3241,13 +2863,7 @@ class TermuxActivity : Activity() {
                 tintColor = if (sp.isDanger) COLOR_PASTEL_RED else COLOR_TEXT_BRIGHT,
                 iconSizeDp = 18.5f,
                 strokeWidthDp = 2.0f
-            ).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    Gravity.CENTER
-                )
-            }
+            ).apply { layoutParams = flp(MP, MP, Gravity.CENTER) }
             icons.add(icView)
 
             var downMs = 0L
@@ -3277,9 +2893,7 @@ class TermuxActivity : Activity() {
 
             val frame = FrameLayout(this).apply {
                 background = bg
-                layoutParams = LinearLayout.LayoutParams(baseW.roundToInt(), btnH).apply {
-                    setMargins(if (i > 0) dp(1) else 0, 0, if (i < n - 1) dp(1) else 0, 0)
-                }
+                layoutParams = llp(baseW.roundToInt(), btnH, l = if (i > 0) dp(1) else 0, r = if (i < n - 1) dp(1) else 0)
                 addView(icView)
                 setOnTouchListener { v, ev ->
                     when (ev.actionMasked) {
@@ -3302,9 +2916,7 @@ class TermuxActivity : Activity() {
                         else -> false
                     }
                 }
-                setOnClickListener {
-                    sp.onClick()
-                }
+                setOnClickListener { sp.onClick() }
                 if (sp.onLongClick != null) {
                     setOnLongClickListener {
                         triggerHaptic(1.3f)
@@ -3321,16 +2933,6 @@ class TermuxActivity : Activity() {
     }
 
     // SSH Server Persistence (delegated to SshCryptoStore Android Keystore AES-256-GCM vault)
-
-
-    internal fun pillBg(fill: Int, stroke: Int, radiusPx: Int, strokeWidthPx: Int = -1): GradientDrawable {
-        return GradientDrawable().apply {
-            setColor(fill)
-            cornerRadius = radiusPx.toFloat()
-            val w = if (strokeWidthPx > 0) strokeWidthPx else max(1, dp(1))
-            setStroke(w, stroke)
-        }
-    }
 
     /**
      * Material 3 Segmented Shape (ListItemDefaults.segmentedShapes):
@@ -3354,9 +2956,7 @@ class TermuxActivity : Activity() {
         return GradientDrawable().apply {
             setColor(fill)
             cornerRadii = floatArrayOf(topR, topR, topR, topR, botR, botR, botR, botR)
-            if (stroke != 0) {
-                setStroke(max(1, dp(1)), stroke)
-            }
+            if (stroke != 0) setStroke(max(1, dp(1)), stroke)
         }
     }
 
@@ -3369,31 +2969,21 @@ class TermuxActivity : Activity() {
     }
 
     internal fun dpF(v: Float): Float {
-        return TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP,
-            v,
-            resources.displayMetrics
-        )
+        return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
     }
 
     internal fun requestHighRefreshRate() {
         val d = display ?: return
         val best = d.supportedModes.maxByOrNull { it.refreshRate } ?: return
-        window.attributes = window.attributes.apply {
-            preferredDisplayModeId = best.modeId
-        }
+        window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
     }
 
     internal fun startForegroundKeepAlive() {
-        try {
-            startForegroundService(Intent(this, KeepAliveService::class.java))
-        } catch (_: Throwable) {
-        }
+        runCatching { startForegroundService(Intent(this, KeepAliveService::class.java)) }
     }
 
     // Terminal Surface (VS Code Cursor Animations + Gboard Pre-Delete & Paste)
     inner class TerminalSurface(context: Context) : View(context) {
-
         private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val graphicPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -3510,9 +3100,7 @@ class TermuxActivity : Activity() {
                     actionMode?.invalidateContentRect()
                     invalidateAllRows()
                 }
-                if (!flingScroller.isFinished) {
-                    postOnAnimation(this)
-                }
+                if (!flingScroller.isFinished) postOnAnimation(this)
             }
         }
 
@@ -3753,9 +3341,7 @@ class TermuxActivity : Activity() {
             removeCallbacks(stepBlinkRunnable)
             cursorBlinkOn = true
             lastInputTimeMs = SystemClock.uptimeMillis()
-            if (activityResumed && cursorBlinkStyle == 3) {
-                postDelayed(stepBlinkRunnable, cursorFadeMs.toLong())
-            }
+            if (activityResumed && cursorBlinkStyle == 3) postDelayed(stepBlinkRunnable, cursorFadeMs.toLong())
             postInvalidateOnAnimation()
         }
 
@@ -3776,17 +3362,12 @@ class TermuxActivity : Activity() {
 
         internal fun showTranscriptCopyDialog() {
             val fullText = nativeGetTranscriptText()
-            val tv = TextView(context).apply {
+            val tv = context.tv(sp = 12f, color = COLOR_TEXT_BRIGHT, mono = true) {
                 text = fullText.ifEmpty { tr("Буфер пуст.", "Buffer is empty.") }
                 setTextIsSelectable(true)
-                typeface = Typeface.MONOSPACE
-                setTextColor(COLOR_TEXT_BRIGHT)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setPadding(dp(16), dp(12), dp(16), dp(12))
             }
-            val scroll = ScrollView(context).apply {
-                addView(tv)
-            }
+            val scroll = ScrollView(context).apply { addView(tv) }
             AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(tr("История сессии", "Session history"))
                 .setView(scroll)
@@ -3930,9 +3511,7 @@ class TermuxActivity : Activity() {
                 removeCallbacks(flingRunnable)
             }
             scrollOffset = 0
-            if (isExtraKeysScrollHidden) {
-                setExtraKeysScrollHidden(false)
-            }
+            if (isExtraKeysScrollHidden) setExtraKeysScrollHidden(false)
             scheduleBlinkLoop()
             invalidateAllRows()
         }
@@ -4289,9 +3868,7 @@ class TermuxActivity : Activity() {
                 normalizeSplitSessionIndices()
                 val topDirty = nativeConsumeSessionFrameDirty(splitTopSessionIdx)
                 val botDirty = nativeConsumeSessionFrameDirty(splitBottomSessionIdx)
-                if (topDirty || botDirty) {
-                    lastInputTimeMs = SystemClock.uptimeMillis()
-                }
+                if (topDirty || botDirty) lastInputTimeMs = SystemClock.uptimeMillis()
                 val b = computeSplitBounds()
                 val topPaneTop = b[0]
                 val topPaneBot = b[1]
@@ -4322,9 +3899,7 @@ class TermuxActivity : Activity() {
                 val topOffScroll = if (topFocused) max(0, scrollOffset) else 0
                 for (r in 0 until splitTopRows) {
                     val yTop = topPaneTop + r * cellHeight
-                    if (yTop < topPaneBot) {
-                        drawSessionRow(canvas, splitTopSessionIdx, topOffScroll, r, yTop)
-                    }
+                    if (yTop < topPaneBot) drawSessionRow(canvas, splitTopSessionIdx, topOffScroll, r, yTop)
                 }
                 drawPaneCursorSimple(canvas, splitTopSessionIdx, topPaneTop, splitTopRows, topFocused)
                 canvas.restore()
@@ -4336,9 +3911,7 @@ class TermuxActivity : Activity() {
                 val botOffScroll = if (botFocused) max(0, scrollOffset) else 0
                 for (r in 0 until splitBotRows) {
                     val yTop = botPaneTop + r * cellHeight
-                    if (yTop < botPaneBot) {
-                        drawSessionRow(canvas, splitBottomSessionIdx, botOffScroll, r, yTop)
-                    }
+                    if (yTop < botPaneBot) drawSessionRow(canvas, splitBottomSessionIdx, botOffScroll, r, yTop)
                 }
                 drawPaneCursorSimple(canvas, splitBottomSessionIdx, botPaneTop, splitBotRows, botFocused)
                 canvas.restore()
@@ -4659,9 +4232,7 @@ class TermuxActivity : Activity() {
                 cachedMaxScrollback = nativeGetActiveScrollback()
             } else if (engineDirty) {
                 for (r in 0 until min(rows, valid.size)) {
-                    if (nativeIsRowDirty(r)) {
-                        valid[r] = false
-                    }
+                    if (nativeIsRowDirty(r)) valid[r] = false
                 }
                 nativeClearDirtyFlags()
             }
@@ -4681,9 +4252,7 @@ class TermuxActivity : Activity() {
                 for (k in topExtraCount downTo 1) {
                     val rNeg = -k
                     val yTop = effectiveRow0Y + rNeg * cellHeight
-                    if (yTop + cellHeight > 0f && yTop < imeTopY) {
-                        drawSingleRow(canvas, rNeg, yTop)
-                    }
+                    if (yTop + cellHeight > 0f && yTop < imeTopY) drawSingleRow(canvas, rNeg, yTop)
                 }
             }
 
@@ -4729,9 +4298,7 @@ class TermuxActivity : Activity() {
                     for (k in 0 until botExtraCount) {
                         val rAfter = rows + k
                         val yTop = effectiveRow0Y + rAfter * cellHeight
-                        if (yTop < imeTopY) {
-                            drawSingleRow(canvas, rAfter, yTop)
-                        }
+                        if (yTop < imeTopY) drawSingleRow(canvas, rAfter, yTop)
                     }
                 }
             }
@@ -4909,11 +4476,7 @@ class TermuxActivity : Activity() {
                         }
 
                         if (activityResumed && keepVSyncAnimating) {
-                            if (stillMoving) {
-                                postInvalidateOnAnimation()
-                            } else {
-                                postInvalidateDelayed(34L)
-                            }
+                            if (stillMoving) postInvalidateOnAnimation() else postInvalidateDelayed(34L)
                         }
                     }
                 }
@@ -5306,9 +4869,7 @@ class TermuxActivity : Activity() {
             }
 
             scaleDetector.onTouchEvent(event)
-            if (!scaleDetector.isInProgress) {
-                gestureDetector.onTouchEvent(event)
-            }
+            if (!scaleDetector.isInProgress) gestureDetector.onTouchEvent(event)
             return true
         }
 
@@ -5416,9 +4977,7 @@ class TermuxActivity : Activity() {
                         localBuffer.append(gridLine)
                         terminalSentLine = gridLine
                         Selection.setSelection(localBuffer, localBuffer.length)
-                        if (notifyIme) {
-                            notifySelectionUpdate()
-                        }
+                        if (notifyIme) notifySelectionUpdate()
                     }
                 }
             }
@@ -5447,9 +5006,7 @@ class TermuxActivity : Activity() {
                         nativeSendKeyEvent(KeyEvent.KEYCODE_DEL, 0, 0)
                     }
                     val toAdd = currentStr.substring(common)
-                    if (toAdd.isNotEmpty()) {
-                        nativeSendText(toAdd, toAdd.length > 1)
-                    }
+                    if (toAdd.isNotEmpty()) nativeSendText(toAdd, toAdd.length > 1)
                     val tail = if (lastNl + 1 < currentStr.length) currentStr.substring(lastNl + 1) else ""
                     localBuffer.clear()
                     localBuffer.append(tail)
@@ -5468,9 +5025,7 @@ class TermuxActivity : Activity() {
                     nativeSendKeyEvent(KeyEvent.KEYCODE_DEL, 0, 0)
                 }
                 val toAdd = currentStr.substring(common)
-                if (toAdd.isNotEmpty()) {
-                    nativeSendText(toAdd, toAdd.length > 1)
-                }
+                if (toAdd.isNotEmpty()) nativeSendText(toAdd, toAdd.length > 1)
                 terminalSentLine = currentStr
                 lastLocalEditUptimeMs = SystemClock.uptimeMillis()
                 notifySelectionUpdate()
@@ -5488,9 +5043,7 @@ class TermuxActivity : Activity() {
             private fun activeOrRecentPreDeleteCount(): Int {
                 if (preDeleteCount > 0) return preDeleteCount
                 val now = SystemClock.uptimeMillis()
-                if (lastPreDeleteCount > 0 && (now - lastPreDeleteUptimeMs) <= 75L) {
-                    return lastPreDeleteCount
-                }
+                if (lastPreDeleteCount > 0 && (now - lastPreDeleteUptimeMs) <= 75L) return lastPreDeleteCount
                 return 0
             }
 
@@ -5536,11 +5089,7 @@ class TermuxActivity : Activity() {
                 if (batchDepth > 0) batchDepth--
                 val res = super.endBatchEdit()
                 if (batchDepth == 0) {
-                    if (preDeleteCount == 0) {
-                        applyLocalBufferDiffToPty()
-                    } else {
-                        notifySelectionUpdate()
-                    }
+                    if (preDeleteCount == 0) applyLocalBufferDiffToPty() else notifySelectionUpdate()
                 }
                 return res
             }
@@ -5577,21 +5126,15 @@ class TermuxActivity : Activity() {
                 return super.getTextAfterCursor(n, flags) ?: ""
             }
 
-            override fun getSelectedText(flags: Int): CharSequence {
-                return super.getSelectedText(flags) ?: ""
-            }
+            override fun getSelectedText(flags: Int): CharSequence = super.getSelectedText(flags) ?: ""
 
             override fun setSelection(start: Int, end: Int): Boolean {
                 if (nativeIsSelectingText()) return true
-                if (preDeleteCount == 0 && batchDepth == 0) {
-                    syncWithTerminalGrid(false)
-                }
+                if (preDeleteCount == 0 && batchDepth == 0) syncWithTerminalGrid(false)
                 val curLen = localBuffer.length
                 val s = safeClampInt(start, 0, max(0, curLen))
                 val e = safeClampInt(end, 0, max(0, curLen))
-                if (s != e) {
-                    BaseInputConnection.removeComposingSpans(localBuffer)
-                }
+                if (s != e) BaseInputConnection.removeComposingSpans(localBuffer)
                 super.setSelection(s, e)
                 val newCount = max(0, max(s, e) - min(s, e))
                 val now = SystemClock.uptimeMillis()
@@ -5605,9 +5148,7 @@ class TermuxActivity : Activity() {
                 if (newCount != preDeleteCount) {
                     preDeleteCount = newCount
                     nativeSetPreDeleteCount(newCount)
-                    if (newCount > 0) {
-                        triggerHaptic(0.5f)
-                    }
+                    if (newCount > 0) triggerHaptic(0.5f)
                 }
                 notifySelectionUpdate()
                 return true
@@ -5691,9 +5232,7 @@ class TermuxActivity : Activity() {
                 return super.setComposingRegion(safeClampInt(start, 0, max(0, curLen)), safeClampInt(end, 0, max(0, curLen)))
             }
 
-            override fun finishComposingText(): Boolean {
-                return super.finishComposingText()
-            }
+            override fun finishComposingText(): Boolean = super.finishComposingText()
 
             override fun commitCorrection(correctionInfo: CorrectionInfo?): Boolean = true
 
@@ -5711,14 +5250,10 @@ class TermuxActivity : Activity() {
                     val curLen = localBuffer.length
                     val s = safeClampInt(min(start, end), 0, max(0, curLen))
                     val e = safeClampInt(max(start, end), 0, max(0, curLen))
-                    if (e > s) {
-                        localBuffer.delete(s, e)
-                    }
+                    if (e > s) localBuffer.delete(s, e)
                 }
                 val sText = text.toString()
-                if (sText.isNotEmpty()) {
-                    localBuffer.append(sText)
-                }
+                if (sText.isNotEmpty()) localBuffer.append(sText)
                 Selection.setSelection(localBuffer, localBuffer.length)
                 applyLocalBufferDiffToPty()
                 rearmLockedModifiersIfNeeded()
@@ -5810,9 +5345,7 @@ class TermuxActivity : Activity() {
 
         override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
             if (keyCode == KeyEvent.KEYCODE_BACK && nativeIsSelectingText()) {
-                if (event.action == KeyEvent.ACTION_UP) {
-                    stopTextSelection()
-                }
+                if (event.action == KeyEvent.ACTION_UP) stopTextSelection()
                 return true
             }
             return super.onKeyPreIme(keyCode, event)
@@ -5868,13 +5401,9 @@ class TermuxActivity : Activity() {
 
             if (event.repeatCount > 0) {
                 val heldMs = event.eventTime - event.downTime
-                if (heldMs < keyRepeatDelayMs) {
-                    return true
-                }
+                if (heldMs < keyRepeatDelayMs) return true
                 val nowMs = SystemClock.uptimeMillis()
-                if (nowMs - lastKeyRepeatDispatchUptimeMs < keyRepeatIntervalMs) {
-                    return true
-                }
+                if (nowMs - lastKeyRepeatDispatchUptimeMs < keyRepeatIntervalMs) return true
                 lastKeyRepeatDispatchUptimeMs = nowMs
             } else {
                 lastKeyRepeatDispatchUptimeMs = SystemClock.uptimeMillis()
@@ -6018,10 +5547,7 @@ class TermuxActivity : Activity() {
         ): FloatArray
 
         @JvmStatic
-        external fun nativeStageKeyOrParseFileZillaXml(
-            input: String,
-            isFileZillaXml: Boolean
-        ): String
+        external fun nativeStageKeyOrParseFileZillaXml(input: String, isFileZillaXml: Boolean): String
 
         @JvmStatic
         external fun nativeEvalAnimCurve(curveType: Int, t: Float): Float
@@ -6043,20 +5569,10 @@ class TermuxActivity : Activity() {
         external fun nativeCalculateDirWeight(dirPath: String): LongArray
 
         @JvmStatic
-        external fun nativeConvertChmodInfo(
-            input: String,
-            isDir: Boolean,
-            bitMaskOverride: Int
-        ): String
+        external fun nativeConvertChmodInfo(input: String, isDir: Boolean, bitMaskOverride: Int): String
 
         @JvmStatic
-        external fun nativeResizeSessionAt(
-            index: Int,
-            rows: Int,
-            cols: Int,
-            cellW: Int,
-            cellH: Int
-        )
+        external fun nativeResizeSessionAt(index: Int, rows: Int, cols: Int, cellW: Int, cellH: Int)
 
         @JvmStatic
         external fun nativeConsumeSessionFrameDirty(index: Int): Boolean
@@ -6074,9 +5590,6 @@ class TermuxActivity : Activity() {
         ): Int
 
         @JvmStatic
-        external fun nativeTokenizeCodeSyntax(
-            codeStr: String,
-            fileNameStr: String
-        ): IntArray
+        external fun nativeTokenizeCodeSyntax(codeStr: String, fileNameStr: String): IntArray
     }
 }

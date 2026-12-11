@@ -76,9 +76,7 @@ internal fun TermuxActivity.saveSshServers(servers: List<SshServerProfile>) {
     prefs.edit().putString("ssh_servers_v3", serialized).apply()
 }
 
-internal fun TermuxActivity.shellEscapeSingle(s: String): String {
-    return "'" + s.replace("'", "'\"'\"'") + "'"
-}
+internal fun TermuxActivity.shellEscapeSingle(s: String): String = "'" + s.replace("'", "'\"'\"'") + "'"
 
 internal fun TermuxActivity.buildSshCommandViaCpp26(server: SshServerProfile, withAskPass: Boolean): String {
     return nativeBuildSshCommand(

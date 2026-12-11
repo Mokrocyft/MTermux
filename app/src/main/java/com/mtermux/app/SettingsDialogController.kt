@@ -61,7 +61,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             isStatusBarContrastEnforced = false
             isNavigationBarContrastEnforced = false
         }
-        setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        setLayout(MP, MP)
         attributes = attributes.apply {
             layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -69,62 +69,36 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
         setDecorFitsSystemWindows(false)
     }
 
-    val pageRoot = FrameLayout(this).apply {
-        setBackgroundColor(uiSurface)
-    }
+    val pageRoot = FrameLayout(this).apply { setBackgroundColor(uiSurface) }
     applySafeWindowInsets(pageRoot, extraLeftDp = 0, extraTopDp = 8, extraRightDp = 0, extraBottomDp = 8)
 
-    val mainCol = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        layoutParams = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        )
+    val mainCol = col {
+        layoutParams = flp(MP, MP)
     }
     pageRoot.addView(mainCol)
 
     // Minimalist Top AppToolbar (No "Material 3" subtitle!)
-    val toolbar = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(16), dp(8), dp(16), dp(10))
-    }
+    val toolbar = row(Gravity.CENTER_VERTICAL) { setPadding(dp(16), dp(8), dp(16), dp(10)) }
     val backBtn = FrameLayout(this).apply {
         background = tonalBg(uiSurfaceContainer, dp(20))
-        layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
-            marginEnd = dp(14)
-        }
+        layoutParams = llp(dp(40), dp(40), e = dp(14))
         addView(MaterialIconView(this@showCategorizedSettingsDialog, M3Icon.ARROW_BACK, COLOR_TEXT_BRIGHT, 21f, 2.15f))
         attachSmoothPressAnimation(this, 0.90f)
     }
-    val titleTv = TextView(this).apply {
-        text = tr("Настройки", "Settings")
-        setTextColor(COLOR_TEXT_BRIGHT)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
-        typeface = Typeface.DEFAULT_BOLD
-        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+    val titleTv = tv(tr("Настройки", "Settings"), sp = 21f, color = COLOR_TEXT_BRIGHT, bold = true) {
+        layoutParams = llp(0, WC, 1f)
     }
     toolbar.addView(backBtn)
     toolbar.addView(titleTv)
     mainCol.addView(toolbar)
 
     // Two-layer stage for Android 17 Predictive Back Gesture preview!
-    val stageFrame = FrameLayout(this).apply {
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            0,
-            1f
-        )
-    }
+    val stageFrame = FrameLayout(this).apply { layoutParams = llp(MP, 0, 1f) }
     val homeScroll = ScrollView(this).apply {
         isVerticalScrollBarEnabled = false
-        layoutParams = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        )
+        layoutParams = flp(MP, MP)
     }
-    val homeContainer = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
+    val homeContainer = col {
         setPadding(dp(16), dp(4), dp(16), dp(40))
     }
     homeScroll.addView(homeContainer)
@@ -133,13 +107,9 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
         isVerticalScrollBarEnabled = false
         setBackgroundColor(uiSurface)
         visibility = View.GONE
-        layoutParams = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        )
+        layoutParams = flp(MP, MP)
     }
-    val detailContainer = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
+    val detailContainer = col {
         setPadding(dp(16), dp(4), dp(16), dp(40))
     }
     detailScroll.addView(detailContainer)
@@ -337,8 +307,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             val styleCardCurSubCol = IntArray(MONET_STYLES_2026.size)
             val swatchCanvases = ArrayList<Pair<Int, ColorPreviewCanvasView>>(ACCENT_SEEDS.size)
             val swatchCardBg = segmentedCardBg(0, 1, uiSurfaceLow, 0, 24f, 5f)
-            val seedSectionWrap = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
+            val seedSectionWrap = col {
                 visibility = if (useSystemDynamicColor) View.GONE else View.VISIBLE
             }
 
@@ -407,8 +376,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             )
 
             seedSectionWrap.addView(makeSectionLabel(tr("Базовый оттенок", "Seed color")))
-            val swatchCard = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
+            val swatchCard = col {
                 setPadding(dp(18), dp(16), dp(18), dp(16))
                 background = swatchCardBg
             }
@@ -423,14 +391,10 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                     isSwatchWithCenter = true,
                     seedCenterColor = seedOpt.seedArgb,
                     isSwatchSelected = isSel
-                ).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(50), dp(50))
-                }
+                ).apply { layoutParams = llp(dp(50), dp(50)) }
                 swatchCanvases.add(seedOpt.seedArgb to swatchCanvas)
 
-                val swatchWrap = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER_HORIZONTAL
+                val swatchWrap = col(Gravity.CENTER_HORIZONTAL) {
                     setPadding(dp(6), dp(4), dp(6), dp(4))
                     attachSmoothPressAnimation(this, 0.90f)
                     setOnClickListener {
@@ -479,27 +443,13 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                 styleCardCurTitleCol[idx] = titleCol
                 styleCardCurSubCol[idx] = subCol
 
-                val cardBg = segmentedCardBg(
-                    idx,
-                    MONET_STYLES_2026.size,
-                    fillCol,
-                    0,
-                    24f,
-                    5f
-                )
+                val cardBg = segmentedCardBg(idx, MONET_STYLES_2026.size, fillCol, 0, 24f, 5f)
                 styleCardBgs.add(cardBg)
 
-                val styleCard = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
+                val styleCard = row(Gravity.CENTER_VERTICAL) {
                     setPadding(dp(18), dp(15), dp(18), dp(15))
                     background = cardBg
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        bottomMargin = if (idx < MONET_STYLES_2026.lastIndex) dp(2) else dp(8)
-                    }
+                    layoutParams = llp(b = if (idx < MONET_STYLES_2026.lastIndex) dp(2) else dp(8))
                     attachSmoothPressAnimation(this, 0.98f)
                     setOnClickListener {
                         if (monetStyleIndex != styleOpt.index) {
@@ -513,29 +463,16 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                 }
 
                 val previewCv = ColorPreviewCanvasView(this, tokens = styleTokens).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(56), dp(56)).apply {
-                        marginEnd = dp(16)
-                    }
+                    layoutParams = llp(dp(56), dp(56), e = dp(16))
                 }
                 styleCardCanvases.add(previewCv)
                 styleCard.addView(previewCv)
 
-                val textCol = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                val textCol = col {
+                    layoutParams = llp(0, WC, 1f)
                 }
-                val tTv = TextView(this).apply {
-                    text = styleOpt.title
-                    setTextColor(titleCol)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-                }
-                val sTv = TextView(this).apply {
-                    text = tr(styleOpt.description, enDescriptions[idx])
-                    setTextColor(subCol)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    setPadding(0, dp(3), 0, 0)
-                }
+                val tTv = tv(styleOpt.title, sp = 15.5f, color = titleCol, bold = true)
+                val sTv = tv(tr(styleOpt.description, enDescriptions[idx]), sp = 12f, color = subCol) { setPadding(0, dp(3), 0, 0) }
                 styleCardTitles.add(tTv)
                 styleCardSubs.add(sTv)
                 textCol.addView(tTv)
@@ -794,13 +731,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                 }
             )
 
-            val blinkNames = listOf(
-                "Smooth (VS Code)",
-                "Phase (VS Code)",
-                "Expand (VS Code)",
-                "Blink",
-                "Solid"
-            )
+            val blinkNames = listOf("Smooth (VS Code)", "Phase (VS Code)", "Expand (VS Code)", "Blink", "Solid")
             detailContainer.addView(
                 makeChooseCard(
                     icon = M3Icon.SLIDERS,
@@ -1020,41 +951,21 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             )
 
             detailContainer.addView(makeSectionLabel(tr("Кнопки ряда ${activeEditRow + 1} (${targetList.size}/$MAX_EXTRA_KEYS_PER_ROW)", "Row ${activeEditRow + 1} buttons (${targetList.size}/$MAX_EXTRA_KEYS_PER_ROW)")))
-            val activeKeysCard = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
+            val activeKeysCard = col {
                 setPadding(dp(16), dp(14), dp(16), dp(16))
                 background = segmentedCardBg(0, 2, uiSurfaceLow, 0, 24f, 5f)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = dp(2)
-                }
+                layoutParams = llp(b = dp(2))
             }
 
             if (targetList.isEmpty()) {
-                activeKeysCard.addView(TextView(this).apply {
-                    text = tr("Ряд пуст — выберите клавиши из каталога ниже", "Row is empty — tap keys from the catalog below")
-                    gravity = Gravity.CENTER
-                    setTextColor(COLOR_TEXT_DIM)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                activeKeysCard.addView(tv(tr("Ряд пуст — выберите клавиши из каталога ниже", "Row is empty — tap keys from the catalog below"), sp = 12.5f, color = COLOR_TEXT_DIM, gravity = Gravity.CENTER) {
                     background = tonalBg(uiSurfaceContainer, dp(14))
                     setPadding(dp(12), dp(16), dp(12), dp(16))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        bottomMargin = dp(10)
-                    }
+                    layoutParams = llp(b = dp(10))
                 })
             } else {
-                activeKeysCard.addView(TextView(this).apply {
-                    text = tr(
-                        "Удерживайте клавишу для перетаскивания • Нажмите ✕ для удаления",
-                        "Hold & drag any key to reorder • Tap ✕ to remove"
-                    )
-                    setTextColor(COLOR_TEXT_DIM)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                activeKeysCard.addView(tv(tr("Удерживайте клавишу для перетаскивания • Нажмите ✕ для удаления",
+                        "Hold & drag any key to reorder • Tap ✕ to remove"), sp = 11.5f, color = COLOR_TEXT_DIM) {
                     setPadding(dp(2), 0, dp(2), dp(10))
                 })
 
@@ -1067,12 +978,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                 val dragGrid = FrameLayout(this).apply {
                     clipChildren = false
                     clipToPadding = false
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        gridTotalH
-                    ).apply {
-                        bottomMargin = dp(12)
-                    }
+                    layoutParams = llp(MP, gridTotalH, b = dp(12))
                 }
 
                 val slotViews = ArrayList<FrameLayout>(targetList.size)
@@ -1100,26 +1006,15 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                         setPadding(dp(8), 0, dp(6), 0)
                     }
 
-                    val lblTv = TextView(this).apply {
-                        text = disp
-                        gravity = Gravity.CENTER
-                        setSingleLine(true)
-                        setTextColor(COLOR_TEXT_BRIGHT)
+                    val lblTv = tv(disp, sp = 12.5f, color = COLOR_TEXT_BRIGHT, singleLine = true, gravity = Gravity.CENTER) {
                         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                        layoutParams = FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            Gravity.CENTER
-                        ).apply {
-                            marginEnd = dp(18)
-                        }
+                        layoutParams = flp(MP, MP, Gravity.CENTER, e = dp(18))
                     }
                     slotView.addView(lblTv)
 
                     val delBadge = FrameLayout(this).apply {
                         background = tonalBg(uiSurfaceContainer, dp(10))
-                        layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.END or Gravity.CENTER_VERTICAL)
+                        layoutParams = flp(dp(20), dp(20), Gravity.END or Gravity.CENTER_VERTICAL)
                         addView(MaterialIconView(this@showCategorizedSettingsDialog, M3Icon.CLOSE, COLOR_TEXT_DIM, 11.5f, 2.0f))
                         setOnClickListener {
                             val curIdx = slotViews.indexOf(slotView)
@@ -1172,9 +1067,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                                 val dx = ev.rawX - downRawX
                                 val dy = ev.rawY - downRawY
                                 if (!isDragging) {
-                                    if (hypot(dx, dy) > dpF(10f)) {
-                                        v.removeCallbacks(startDragRunnable)
-                                    }
+                                    if (hypot(dx, dy) > dpF(10f)) v.removeCallbacks(startDragRunnable)
                                 } else {
                                     val maxX = (dragGrid.width - v.width).toFloat().coerceAtLeast(0f)
                                     val maxY = (dragGrid.height - v.height).toFloat().coerceAtLeast(0f)
@@ -1239,7 +1132,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                     }
 
                     slotViews.add(slotView)
-                    dragGrid.addView(slotView, FrameLayout.LayoutParams(dp(72), cellH))
+                    dragGrid.addView(slotView, flp(dp(72), cellH))
                 }
 
                 dragGrid.addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ ->
@@ -1262,9 +1155,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             }
 
             // Balanced 3-button Material 3 connected action bar: [+ Своя клавиша | Очистить | Сброс]
-            val actBarOuter = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+            val actBarOuter = row(Gravity.CENTER_VERTICAL) {
                 background = tonalBg(uiSurfaceContainer, dp(18))
                 setPadding(dp(3), dp(3), dp(3), dp(3))
             }
@@ -1278,19 +1169,14 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                 marginEndDp: Int,
                 onClick: () -> Unit
             ): TextView {
-                return TextView(this).apply {
-                    text = label
-                    gravity = Gravity.CENTER
-                    setSingleLine(true)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
+                return tv(label, sp = 12.2f, bold = true, singleLine = true, gravity = Gravity.CENTER) {
                     setTextColor(if (isPrimary) uiOnAccentContainer else COLOR_TEXT_BRIGHT)
                     background = makeConnectedSegmentDrawable(
                         if (isPrimary) uiAccentContainer else uiSurfaceHigh,
                         dpF(leftR),
                         dpF(rightR)
                     )
-                    layoutParams = LinearLayout.LayoutParams(0, dp(36), weightVal).apply {
+                    layoutParams = llp(0, dp(36), weightVal).apply {
                         if (marginEndDp > 0) marginEnd = dp(marginEndDp)
                     }
                     attachSmoothPressAnimation(this, 0.95f)
@@ -1311,23 +1197,15 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                     marginEndDp = 2
                 ) {
                     val (bindDlg, bindSheet) = createSheetDialog(420)
-                    bindSheet.addView(TextView(this).apply {
-                        text = tr("Конструктор клавиши / макроса", "Custom Key & Macro Builder")
-                        setTextColor(COLOR_TEXT_BRIGHT)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-                        typeface = Typeface.DEFAULT_BOLD
+                    bindSheet.addView(tv(tr("Конструктор клавиши / макроса", "Custom Key & Macro Builder"), sp = 18f, color = COLOR_TEXT_BRIGHT, bold = true) {
                         setPadding(0, 0, 0, dp(4))
                     })
-                    bindSheet.addView(TextView(this).apply {
-                        text = tr("Создайте кнопку для мгновенного ввода команды, текста или сочетания клавиш", "Create a button to send a shell command, text snippet, or key combo")
-                        setTextColor(COLOR_TEXT_DIM)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    bindSheet.addView(tv(tr("Создайте кнопку для мгновенного ввода команды, текста или сочетания клавиш", "Create a button to send a shell command, text snippet, or key combo"), sp = 12f, color = COLOR_TEXT_DIM) {
                         setPadding(0, 0, 0, dp(10))
                     })
 
                     var macroMode = 0 // 0 = CMD (with Enter), 1 = TXT (without Enter), 2 = Key / Combo
-                    val modeRow = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL
+                    val modeRow = row {
                         setPadding(0, 0, 0, dp(10))
                     }
                     val lblEdit = EditText(this).apply {
@@ -1335,7 +1213,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                         setHintTextColor(COLOR_TEXT_DIM)
                         setTextColor(COLOR_TEXT_BRIGHT)
                         typeface = Typeface.MONOSPACE
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                        sp(13f)
                         background = tonalBg(uiSurfaceLow, dp(14))
                         setPadding(dp(14), dp(10), dp(14), dp(10))
                         setSingleLine(true)
@@ -1345,16 +1223,11 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                         setHintTextColor(COLOR_TEXT_DIM)
                         setTextColor(COLOR_TEXT_BRIGHT)
                         typeface = Typeface.MONOSPACE
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                        sp(13f)
                         background = tonalBg(uiSurfaceLow, dp(14))
                         setPadding(dp(14), dp(10), dp(14), dp(10))
                         setSingleLine(true)
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply {
-                            topMargin = dp(8)
-                        }
+                        layoutParams = llp(t = dp(8))
                     }
 
                     fun rebuildModePills() {
@@ -1367,15 +1240,10 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                         for ((mIdx, mTitle) in modes.withIndex()) {
                             val sel = (macroMode == mIdx)
                             modeRow.addView(
-                                TextView(this).apply {
-                                    text = mTitle
-                                    gravity = Gravity.CENTER
-                                    setSingleLine(true)
-                                    typeface = Typeface.DEFAULT_BOLD
-                                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                                tv(mTitle, sp = 12f, bold = true, singleLine = true, gravity = Gravity.CENTER) {
                                     setTextColor(if (sel) uiOnAccentContainer else COLOR_TEXT_BRIGHT)
                                     background = tonalBg(if (sel) uiAccentContainer else uiSurfaceHigh, dp(12))
-                                    layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+                                    layoutParams = llp(0, dp(34), 1f).apply {
                                         if (mIdx < 2) marginEnd = dp(6)
                                     }
                                     attachSmoothPressAnimation(this, 0.95f)
@@ -1398,14 +1266,10 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                     bindSheet.addView(lblEdit)
                     bindSheet.addView(actEdit)
 
-                    bindSheet.addView(TextView(this).apply {
-                        text = tr("Готовые шаблоны (нажмите для подстановки):", "Quick templates (tap to fill):")
-                        setTextColor(COLOR_TEXT_DIM)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    bindSheet.addView(tv(tr("Готовые шаблоны (нажмите для подстановки):", "Quick templates (tap to fill):"), sp = 11.5f, color = COLOR_TEXT_DIM) {
                         setPadding(0, dp(10), 0, dp(6))
                     })
-                    val tplGrid = LinearLayout(this).apply {
-                        orientation = LinearLayout.VERTICAL
+                    val tplGrid = col {
                     }
                     val templates = listOf(
                         Triple("htop", "htop", 0),
@@ -1418,27 +1282,16 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                         Triple("A-.", "ALT+.", 2)
                     )
                     for (tChunk in templates.chunked(4)) {
-                        val tRow = LinearLayout(this).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            layoutParams = LinearLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT
-                            ).apply {
-                                bottomMargin = dp(6)
-                            }
+                        val tRow = row {
+                            layoutParams = llp(b = dp(6))
                         }
                         for ((idxT, itemT) in tChunk.withIndex()) {
                             val (tLbl, tAct, tMode) = itemT
                             tRow.addView(
-                                TextView(this).apply {
-                                    text = tLbl
-                                    gravity = Gravity.CENTER
-                                    setSingleLine(true)
+                                tv(tLbl, sp = 11.8f, color = COLOR_TEXT_BRIGHT, singleLine = true, gravity = Gravity.CENTER) {
                                     typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
-                                    setTextColor(COLOR_TEXT_BRIGHT)
                                     background = tonalBg(uiSurfaceHigh, dp(10))
-                                    layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+                                    layoutParams = llp(0, dp(34), 1f).apply {
                                         if (idxT < 3) marginEnd = dp(6)
                                     }
                                     attachSmoothPressAnimation(this, 0.94f)
@@ -1456,19 +1309,11 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                     }
                     bindSheet.addView(tplGrid)
 
-                    val btnBar = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.END
-                        setPadding(0, dp(12), 0, 0)
-                    }
+                    val btnBar = row(Gravity.END) { setPadding(0, dp(12), 0, 0) }
                     btnBar.addView(makeChip(tr("Отмена", "Cancel"), false) { bindDlg.dismiss() })
                     btnBar.addView(makeChip(tr("Добавить", "Add"), true) {
                         if (targetList.size >= MAX_EXTRA_KEYS_PER_ROW) {
-                            Toast.makeText(
-                                this@showCategorizedSettingsDialog,
-                                tr("Максимум $MAX_EXTRA_KEYS_PER_ROW клавиш в одном ряду", "Maximum $MAX_EXTRA_KEYS_PER_ROW keys per row"),
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            toast(tr("Максимум $MAX_EXTRA_KEYS_PER_ROW клавиш в одном ряду", "Maximum $MAX_EXTRA_KEYS_PER_ROW keys per row"))
                             bindDlg.dismiss()
                             return@makeChip
                         }
@@ -1517,32 +1362,20 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                     marginEndDp = 0
                 ) {
                     loadPreset(DEFAULT_EXTRA_KEYS_SPEC)
-                    Toast.makeText(
-                        this@showCategorizedSettingsDialog,
-                        tr("Клавиши сброшены по умолчанию", "Extra keys reset to default"),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    toast(tr("Клавиши сброшены по умолчанию", "Extra keys reset to default"))
                 }
             )
             activeKeysCard.addView(actBarOuter)
             detailContainer.addView(activeKeysCard)
 
-            val catalogCard = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
+            val catalogCard = col {
                 setPadding(dp(16), dp(14), dp(16), dp(16))
                 background = segmentedCardBg(1, 2, uiSurfaceLow, 0, 24f, 5f)
             }
-            catalogCard.addView(TextView(this).apply {
-                text = tr("Каталог специальных клавиш", "Special keys catalog")
-                setTextColor(COLOR_TEXT_BRIGHT)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            catalogCard.addView(tv(tr("Каталог специальных клавиш", "Special keys catalog"), sp = 14.5f, color = COLOR_TEXT_BRIGHT, bold = true) {
                 setPadding(dp(2), 0, dp(2), dp(2))
             })
-            catalogCard.addView(TextView(this).apply {
-                text = tr("Нажмите на любую клавишу, чтобы добавить её в выбранный ряд", "Tap any key to add it to the currently edited row")
-                setTextColor(COLOR_TEXT_DIM)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            catalogCard.addView(tv(tr("Нажмите на любую клавишу, чтобы добавить её в выбранный ряд", "Tap any key to add it to the currently edited row"), sp = 11.5f, color = COLOR_TEXT_DIM) {
                 setPadding(dp(2), 0, dp(2), dp(8))
             })
 
@@ -1569,50 +1402,30 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             )
 
             for ((catName, keyItems) in categorizedKeys) {
-                catalogCard.addView(TextView(this).apply {
-                    text = catName
-                    setTextColor(uiAccent)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
-                    setPadding(dp(2), dp(8), dp(2), dp(6))
-                })
+                catalogCard.addView(tv(catName, sp = 11.8f, color = uiAccent, bold = true) { setPadding(dp(2), dp(8), dp(2), dp(6)) })
                 for (kChunk in keyItems.chunked(4)) {
-                    val gridRow = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply {
-                            bottomMargin = dp(6)
-                        }
+                    val gridRow = row {
+                        layoutParams = llp(b = dp(6))
                     }
                     for ((colIdx, k) in kChunk.withIndex()) {
                         val (d, _) = parseKeyToken(k)
                         val alreadyInRow = targetList.contains(k)
                         gridRow.addView(
-                            TextView(this).apply {
-                                text = if (alreadyInRow) "✓ $d" else "+ $d"
-                                gravity = Gravity.CENTER
-                                setSingleLine(true)
+                            tv(if (alreadyInRow) "✓ $d" else "+ $d", sp = 12.2f, singleLine = true, gravity = Gravity.CENTER) {
                                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
                                 setTextColor(if (alreadyInRow) uiOnAccentContainer else COLOR_TEXT_BRIGHT)
                                 background = tonalBg(
                                     if (alreadyInRow) uiAccentContainer else uiSurfaceHigh,
                                     dp(12)
                                 )
-                                layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+                                layoutParams = llp(0, dp(38), 1f).apply {
                                     if (colIdx < 3) marginEnd = dp(6)
                                 }
                                 attachSmoothPressAnimation(this, 0.94f)
                                 setOnClickListener {
                                     triggerHaptic(0.8f)
                                     if (targetList.size >= MAX_EXTRA_KEYS_PER_ROW) {
-                                        Toast.makeText(
-                                            this@showCategorizedSettingsDialog,
-                                            tr("Максимум $MAX_EXTRA_KEYS_PER_ROW клавиш в одном ряду", "Maximum $MAX_EXTRA_KEYS_PER_ROW keys per row"),
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                                        toast(tr("Максимум $MAX_EXTRA_KEYS_PER_ROW клавиш в одном ряду", "Maximum $MAX_EXTRA_KEYS_PER_ROW keys per row"))
                                     } else {
                                         targetList.add(k)
                                         persistRows()
@@ -1781,52 +1594,32 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
         total: Int,
         onClick: () -> Unit
     ): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        return row(Gravity.CENTER_VERTICAL) {
             setPadding(dp(18), dp(16), dp(18), dp(16))
             background = segmentedCardBg(index, total, uiSurfaceLow, 0, 24f, 5f)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = if (index < total - 1) dp(2) else dp(10)
-            }
+            layoutParams = llp(b = if (index < total - 1) dp(2) else dp(10))
 
             addView(
                 FrameLayout(this@showCategorizedSettingsDialog).apply {
                     background = tonalBg(uiAccentContainer, dp(14))
-                    layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
-                        marginEnd = dp(16)
-                    }
+                    layoutParams = llp(dp(44), dp(44), e = dp(16))
                     addView(MaterialIconView(this@showCategorizedSettingsDialog, icon, uiAccent, 22f, 2.1f))
                 }
             )
 
-            val textCol = LinearLayout(this@showCategorizedSettingsDialog).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(10)
-                }
+            val textCol = this@showCategorizedSettingsDialog.col {
+                layoutParams = llp(0, WC, 1f, e = dp(10))
             }
-            textCol.addView(TextView(this@showCategorizedSettingsDialog).apply {
-                text = title
-                setTextColor(COLOR_TEXT_BRIGHT)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
-                typeface = Typeface.DEFAULT_BOLD
-            })
-            textCol.addView(TextView(this@showCategorizedSettingsDialog).apply {
-                text = subtitle
-                setTextColor(COLOR_TEXT_DIM)
+            textCol.addView(this@showCategorizedSettingsDialog.tv(title, sp = 16.5f, color = COLOR_TEXT_BRIGHT, bold = true))
+            textCol.addView(this@showCategorizedSettingsDialog.tv(subtitle, sp = 13f, color = COLOR_TEXT_DIM) {
                 typeface = mediumTypeface
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setPadding(0, dp(2), 0, 0)
             })
             addView(textCol)
 
             addView(
                 MaterialIconView(this@showCategorizedSettingsDialog, M3Icon.CHEVRON_RIGHT, COLOR_TEXT_DIM, 20f, 2.0f).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+                    layoutParams = llp(dp(24), dp(24))
                 }
             )
 

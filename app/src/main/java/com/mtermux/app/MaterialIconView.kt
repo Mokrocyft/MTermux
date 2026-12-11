@@ -23,9 +23,7 @@ internal class MaterialIconView(
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val path = Path()
     private val rect = RectF()
     private fun dpF(v: Float): Float = v * resources.displayMetrics.density
@@ -389,21 +387,6 @@ internal class MaterialIconView(
                 canvas.drawCircle(x(11.2f), y(7.6f), 1.4f * u, fillPaint)
                 canvas.drawCircle(x(15.0f), y(8.8f), 1.4f * u, fillPaint)
                 canvas.drawCircle(x(14.5f), y(14.2f), 2.1f * u, strokePaint)
-            }
-            M3Icon.CPU -> {
-                val r = 2.0f * u
-                rect.set(x(6f), y(6f), x(18f), y(18f))
-                canvas.drawRoundRect(rect, r, r, strokePaint)
-                rect.set(x(9.2f), y(9.2f), x(14.8f), y(14.8f))
-                fillPaint.color = (0x38 shl 24) or (tintColor and 0x00FFFFFF)
-                canvas.drawRoundRect(rect, 1.0f * u, 1.0f * u, fillPaint)
-                canvas.drawRoundRect(rect, 1.0f * u, 1.0f * u, strokePaint)
-                for (p in floatArrayOf(9f, 12f, 15f)) {
-                    canvas.drawLine(x(p), y(3f), x(p), y(6f), strokePaint)
-                    canvas.drawLine(x(p), y(18f), x(p), y(21f), strokePaint)
-                    canvas.drawLine(x(3f), y(p), x(6f), y(p), strokePaint)
-                    canvas.drawLine(x(18f), y(p), x(21f), y(p), strokePaint)
-                }
             }
             M3Icon.SLIDERS -> {
                 canvas.drawLine(x(4f), y(6.5f), x(20f), y(6.5f), strokePaint)

@@ -1,5 +1,14 @@
 package com.mtermux.app
 
+import android.content.Context
+import android.graphics.Typeface
+import android.view.ViewGroup
+import android.util.TypedValue
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
@@ -8,10 +17,7 @@ import android.text.style.ReplacementSpan
 import kotlin.math.roundToInt
 
 // Basic Seed Swatches (OKLCH)
-internal data class SeedColorOption(
-    val name: String,
-    val seedArgb: Int
-)
+internal data class SeedColorOption(val name: String, val seedArgb: Int)
 
 internal val ACCENT_SEEDS = arrayOf(
     SeedColorOption("Monochrome", 0xFF8E9199.toInt()),
@@ -27,40 +33,19 @@ internal val ACCENT_SEEDS = arrayOf(
 )
 
 // Only the 4 requested Material 3 OKLCH Palette Styles
-internal data class MonetStyleOption(
-    val index: Int,
-    val title: String,
-    val description: String
-)
+internal data class MonetStyleOption(val index: Int, val title: String, val description: String)
 
 internal val MONET_STYLES_2026 = arrayOf(
-    MonetStyleOption(
-        0,
-        "Tonal Spot",
-        "Сбалансированная палитра с мягкими тональными переходами"
-    ),
-    MonetStyleOption(
-        1,
-        "Neutral",
-        "Спокойная минималистичная схема с деликатным оттенком"
-    ),
-    MonetStyleOption(
-        2,
-        "Vibrant",
-        "Насыщенная палитра с высокой хроматичностью акцентов"
-    ),
-    MonetStyleOption(
-        3,
-        "Expressive",
-        "Выразительное сочетание оттенков с глубоким контрастом"
-    )
+    MonetStyleOption(0, "Tonal Spot", "Сбалансированная палитра с мягкими тональными переходами"),
+    MonetStyleOption(1, "Neutral", "Спокойная минималистичная схема с деликатным оттенком"),
+    MonetStyleOption(2, "Vibrant", "Насыщенная палитра с высокой хроматичностью акцентов"),
+    MonetStyleOption(3, "Expressive", "Выразительное сочетание оттенков с глубоким контрастом")
 )
 
 internal const val KEY_SSH_SERVERS_V2 = "ssh_servers_v2"
 internal const val KEY_SSH_SERVERS_V1 = "ssh_servers_v1"
 internal const val KEY_LOCAL_STARTUP_CMD = "local_startup_cmd_v1"
 
-internal const val COLOR_PILL_BG = 0xFF141821.toInt()
 internal const val COLOR_PING_GOOD = 0xFF4CAF50.toInt()
 internal const val COLOR_PING_WARN = 0xFFFFB74D.toInt()
 
@@ -95,7 +80,6 @@ internal enum class M3Icon {
     KEYBOARD,
     VIBRATION,
     PALETTE,
-    CPU,
     SLIDERS,
     SERVER,
     EDIT,
@@ -109,12 +93,7 @@ internal enum class M3Icon {
     SWAP_VERT
 }
 
-internal data class Quadruple<out A, out B, out C, out D>(
-    val first: A,
-    val second: B,
-    val third: C,
-    val fourth: D
-)
+internal data class Quadruple<out A, out B, out C, out D>(val first: A, val second: B, val third: C, val fourth: D)
 
 internal data class DpkgPackageInfo(
     val name: String,
@@ -253,3 +232,64 @@ internal class M3SplitPaneIconSpan(
     }
 }
 
+internal const val MP = ViewGroup.LayoutParams.MATCH_PARENT
+internal const val WC = ViewGroup.LayoutParams.WRAP_CONTENT
+
+internal fun Context.toast(msg: String, long: Boolean = false) =
+    Toast.makeText(this, msg, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
+
+internal fun TextView.sp(size: Float) = setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+
+internal inline fun bg(crossinline block: () -> Unit) { Thread { block() }.start() }
+
+internal inline fun Context.row(gravity: Int = -1, block: LinearLayout.() -> Unit = {}): LinearLayout =
+    LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        if (gravity != -1) this.gravity = gravity
+        block()
+    }
+
+internal inline fun Context.col(gravity: Int = -1, block: LinearLayout.() -> Unit = {}): LinearLayout =
+    LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        if (gravity != -1) this.gravity = gravity
+        block()
+    }
+
+internal fun llp(
+    w: Int = MP, h: Int = WC, weight: Float = 0f,
+    l: Int = 0, t: Int = 0, r: Int = 0, b: Int = 0,
+    s: Int = 0, e: Int = 0, gravity: Int = -1
+): LinearLayout.LayoutParams =
+    (if (weight != 0f) LinearLayout.LayoutParams(w, h, weight) else LinearLayout.LayoutParams(w, h)).apply {
+        if (l != 0 || t != 0 || r != 0 || b != 0) setMargins(l, t, r, b)
+        if (s != 0) marginStart = s
+        if (e != 0) marginEnd = e
+        if (gravity != -1) this.gravity = gravity
+    }
+
+internal fun flp(
+    w: Int = MP, h: Int = WC, gravity: Int = -1,
+    l: Int = 0, t: Int = 0, r: Int = 0, b: Int = 0,
+    s: Int = 0, e: Int = 0
+): FrameLayout.LayoutParams =
+    (if (gravity != -1) FrameLayout.LayoutParams(w, h, gravity) else FrameLayout.LayoutParams(w, h)).apply {
+        if (l != 0 || t != 0 || r != 0 || b != 0) setMargins(l, t, r, b)
+        if (s != 0) marginStart = s
+        if (e != 0) marginEnd = e
+    }
+
+internal inline fun Context.tv(
+    text: CharSequence = "", sp: Float = 0f, color: Int = 0,
+    bold: Boolean = false, mono: Boolean = false, singleLine: Boolean = false,
+    gravity: Int = -1, block: TextView.() -> Unit = {}
+): TextView = TextView(this).apply {
+    if (text.isNotEmpty()) this.text = text
+    if (sp > 0f) sp(sp)
+    if (color != 0) setTextColor(color)
+    if (bold) typeface = Typeface.DEFAULT_BOLD
+    if (mono) typeface = Typeface.MONOSPACE
+    if (singleLine) setSingleLine(true)
+    if (gravity != -1) this.gravity = gravity
+    block()
+}

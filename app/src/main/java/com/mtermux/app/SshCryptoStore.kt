@@ -20,8 +20,6 @@ object SshCryptoStore {
     private const val GCM_IV_LEN = 12
     private const val GCM_TAG_BITS = 128
 
-    private val PKG_NAME_REGEX = Regex("^[a-z0-9][a-z0-9.+_-]{0,127}$")
-
     private fun getOrCreateKey(): SecretKey? {
         return try {
             val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
@@ -74,24 +72,5 @@ object SshCryptoStore {
         } catch (_: Throwable) {
             ""
         }
-    }
-
-    fun isValidPackageName(name: String): Boolean = PKG_NAME_REGEX.matches(name)
-
-    fun isAllowedExternalUrl(url: String): Boolean {
-        val lower = url.trim().lowercase()
-        return lower.startsWith("https://") || lower.startsWith("http://")
-    }
-
-    fun sanitizeImportFileName(rawName: String?): String {
-        val base = (rawName ?: "")
-            .substringAfterLast('/')
-            .substringAfterLast('\\')
-            .replace("\u0000", "")
-            .trim()
-        if (base.isEmpty() || base == "." || base == ".." || base.contains("..")) {
-            return "imported_${System.currentTimeMillis()}"
-        }
-        return base
     }
 }

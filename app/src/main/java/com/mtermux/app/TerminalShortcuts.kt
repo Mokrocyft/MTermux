@@ -13,7 +13,6 @@ import android.view.KeyEvent
  * - Ctrl+0: Reset font zoom to 1.0x
  */
 internal object TerminalShortcuts {
-
     interface Host {
         fun onShortcutCopy()
         fun onShortcutPaste()

@@ -8,7 +8,6 @@ import java.util.Locale
  * using O(log N) binary search over compile-time sorted tables with zero JVM HashMap overhead.
  */
 object MTermuxI18n {
-
     data class LangOption(
         val index: Int,
         val code: String,

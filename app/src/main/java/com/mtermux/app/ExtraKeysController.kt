@@ -103,10 +103,7 @@ internal fun TermuxActivity.rebuildExtraKeysBar() {
             setBackgroundColor(0x00000000)
             clipChildren = false
             clipToPadding = false
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(41)
-            )
+            layoutParams = llp(MP, dp(41))
         }
 
         val buttons = ArrayList<TextView>(n)
@@ -149,11 +146,9 @@ internal fun TermuxActivity.rebuildExtraKeysBar() {
                     anim.start()
                 }
             )
-            if (actionSpec == "CTRL" || actionSpec == "ALT") {
-                modifierButtons.add(btn)
-            }
+            if (actionSpec == "CTRL" || actionSpec == "ALT") modifierButtons.add(btn)
             buttons.add(btn)
-            rowContainer.addView(btn, FrameLayout.LayoutParams(dp(44), keyHeightPx, Gravity.CENTER_VERTICAL))
+            rowContainer.addView(btn, flp(dp(44), keyHeightPx, Gravity.CENTER_VERTICAL))
         }
 
         val restXArr = FloatArray(n)
@@ -387,19 +382,11 @@ internal fun TermuxActivity.dispatchExtraKeyWithHoldSupport(actionSpec: String) 
         terminalSurface.resetScrollAndBlink()
         return
     }
-    if (ctrlLocked && (nativeGetModifierMask() and 1) == 0) {
-        nativeDispatchCustomKey("CTRL")
-    }
-    if (altLocked && (nativeGetModifierMask() and 2) == 0) {
-        nativeDispatchCustomKey("ALT")
-    }
+    if (ctrlLocked && (nativeGetModifierMask() and 1) == 0) nativeDispatchCustomKey("CTRL")
+    if (altLocked && (nativeGetModifierMask() and 2) == 0) nativeDispatchCustomKey("ALT")
     var mask = nativeDispatchCustomKey(actionSpec)
-    if (ctrlLocked && (mask and 1) == 0) {
-        mask = nativeDispatchCustomKey("CTRL")
-    }
-    if (altLocked && (mask and 2) == 0) {
-        mask = nativeDispatchCustomKey("ALT")
-    }
+    if (ctrlLocked && (mask and 1) == 0) mask = nativeDispatchCustomKey("CTRL")
+    if (altLocked && (mask and 2) == 0) mask = nativeDispatchCustomKey("ALT")
     syncModifierButtons(mask)
     terminalSurface.resetScrollAndBlink()
     terminalSurface.postDelayed({ terminalSurface.syncInputConnectionWithGrid() }, 25L)
@@ -407,12 +394,8 @@ internal fun TermuxActivity.dispatchExtraKeyWithHoldSupport(actionSpec: String) 
 
 internal fun TermuxActivity.rearmLockedModifiersIfNeeded() {
     var mask = nativeGetModifierMask()
-    if (ctrlLocked && (mask and 1) == 0) {
-        mask = nativeDispatchCustomKey("CTRL")
-    }
-    if (altLocked && (mask and 2) == 0) {
-        mask = nativeDispatchCustomKey("ALT")
-    }
+    if (ctrlLocked && (mask and 1) == 0) mask = nativeDispatchCustomKey("CTRL")
+    if (altLocked && (mask and 2) == 0) mask = nativeDispatchCustomKey("ALT")
     syncModifierButtons(mask)
 }
 
@@ -423,16 +406,9 @@ internal fun TermuxActivity.createExtraKeyButton(
     onPressStateChanged: (Boolean) -> Unit
 ): TextView {
     val isModifier = (actionSpec == "CTRL" || actionSpec == "ALT")
-    return TextView(this).apply {
-        text = displayLabel
+    return tv(displayLabel, sp = 12f, color = COLOR_TEXT_BRIGHT, bold = true, singleLine = true, gravity = Gravity.CENTER) {
         tag = actionSpec
-        gravity = Gravity.CENTER
-        setSingleLine(true)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        typeface = Typeface.DEFAULT_BOLD
-        setTextColor(COLOR_TEXT_BRIGHT)
         background = bgDrawable
-
         var holdTriggered = false
         var downTimeMs = 0L
         val releaseRunnable = Runnable {
@@ -473,7 +449,6 @@ internal fun TermuxActivity.createExtraKeyButton(
                 }
             }
         }
-
         setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -500,14 +475,10 @@ internal fun TermuxActivity.createExtraKeyButton(
                     if (isModifier && wasPressed && !holdTriggered && event.actionMasked == MotionEvent.ACTION_UP) {
                         if (actionSpec == "CTRL" && ctrlLocked) {
                             ctrlLocked = false
-                            if ((nativeGetModifierMask() and 1) != 0) {
-                                nativeDispatchCustomKey("CTRL")
-                            }
+                            if ((nativeGetModifierMask() and 1) != 0) nativeDispatchCustomKey("CTRL")
                         } else if (actionSpec == "ALT" && altLocked) {
                             altLocked = false
-                            if ((nativeGetModifierMask() and 2) != 0) {
-                                nativeDispatchCustomKey("ALT")
-                            }
+                            if ((nativeGetModifierMask() and 2) != 0) nativeDispatchCustomKey("ALT")
                         } else {
                             nativeDispatchCustomKey(actionSpec)
                         }

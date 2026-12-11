@@ -20,7 +20,6 @@ internal const val ACTION_TOGGLE_WAKELOCK = "com.mtermux.ACTION_TOGGLE_WAKELOCK"
 internal const val ACTION_REFRESH_STATUS = "com.mtermux.ACTION_REFRESH_STATUS"
 
 class KeepAliveService : Service() {
-
     private var wakeLock: PowerManager.WakeLock? = null
     private var powerSaveReceiverRegistered = false
     private val idleWakeHandler = Handler(Looper.getMainLooper())
@@ -59,10 +58,7 @@ class KeepAliveService : Service() {
     }
 
     private fun syncPowerSaveModeToNative() {
-        try {
-            TermuxActivity.nativeSetPowerSaveMode(isSystemPowerSaveMode())
-        } catch (_: Throwable) {
-        }
+        runCatching { TermuxActivity.nativeSetPowerSaveMode(isSystemPowerSaveMode()) }
     }
 
     private fun isWakeLockHeld(): Boolean {
@@ -131,18 +127,14 @@ class KeepAliveService : Service() {
         val wakePi = PendingIntent.getService(
             this,
             2,
-            Intent(this, KeepAliveService::class.java).apply {
-                action = ACTION_TOGGLE_WAKELOCK
-            },
+            Intent(this, KeepAliveService::class.java).apply { action = ACTION_TOGGLE_WAKELOCK },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
         val exitPi = PendingIntent.getService(
             this,
             1,
-            Intent(this, KeepAliveService::class.java).apply {
-                action = ACTION_EXIT_APP
-            },
+            Intent(this, KeepAliveService::class.java).apply { action = ACTION_EXIT_APP },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
@@ -201,20 +193,14 @@ class KeepAliveService : Service() {
 
     private fun unregisterPowerSaveReceiverSafely() {
         if (!powerSaveReceiverRegistered) return
-        try {
-            unregisterReceiver(powerSaveReceiver)
-        } catch (_: Throwable) {
-        }
+        runCatching { unregisterReceiver(powerSaveReceiver) }
         powerSaveReceiverRegistered = false
     }
 
     private fun shutdownServiceAndNotification() {
         releaseWakeLock()
         unregisterPowerSaveReceiverSafely()
-        try {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } catch (_: Throwable) {
-        }
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         try {
             val nm = getSystemService(NotificationManager::class.java)
             nm?.cancel(1)
@@ -236,10 +222,7 @@ class KeepAliveService : Service() {
             powerSaveReceiverRegistered = true
         } catch (_: Throwable) {
         }
-        try {
-            startForeground(1, buildMinimalNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } catch (_: Throwable) {
-        }
+        runCatching { startForeground(1, buildMinimalNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -248,20 +231,13 @@ class KeepAliveService : Service() {
             ACTION_EXIT_APP -> {
                 shutdownServiceAndNotification()
                 TermuxActivity.activeInstance?.exitAppCompletely() ?: run {
-                    try {
-                        TermuxActivity.nativeDestroyAll()
-                    } catch (_: Throwable) {
-                    }
+                    runCatching { TermuxActivity.nativeDestroyAll() }
                     kotlin.system.exitProcess(0)
                 }
                 return START_NOT_STICKY
             }
             ACTION_TOGGLE_WAKELOCK -> {
-                if (isWakeLockHeld()) {
-                    releaseWakeLock()
-                } else {
-                    acquireWakeLock()
-                }
+                if (isWakeLockHeld()) releaseWakeLock() else acquireWakeLock()
             }
         }
 
@@ -291,19 +267,14 @@ class KeepAliveService : Service() {
         } catch (_: Throwable) {
             0
         }
-        if (activeSessions <= 0) {
-            shutdownServiceAndNotification()
-        }
+        if (activeSessions <= 0) shutdownServiceAndNotification()
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
         releaseWakeLock()
         unregisterPowerSaveReceiverSafely()
-        try {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } catch (_: Throwable) {
-        }
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         try {
             val nm = getSystemService(NotificationManager::class.java)
             nm?.cancel(1)
@@ -319,19 +290,14 @@ class KeepAliveService : Service() {
 
         fun refreshStatus(context: Context) {
             try {
-                val intent = Intent(context, KeepAliveService::class.java).apply {
-                    action = ACTION_REFRESH_STATUS
-                }
+                val intent = Intent(context, KeepAliveService::class.java).apply { action = ACTION_REFRESH_STATUS }
                 context.startService(intent)
             } catch (_: Throwable) {
             }
         }
 
         fun stopCompletely(context: Context) {
-            try {
-                context.stopService(Intent(context, KeepAliveService::class.java))
-            } catch (_: Throwable) {
-            }
+            runCatching { context.stopService(Intent(context, KeepAliveService::class.java)) }
             try {
                 val nm = context.getSystemService(NotificationManager::class.java)
                 nm?.cancel(1)
