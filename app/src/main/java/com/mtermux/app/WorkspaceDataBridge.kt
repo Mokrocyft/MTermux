@@ -171,6 +171,6 @@ internal fun TermuxActivity.parseInstalledDpkgPackagesViaCpp26(): List<DpkgPacka
     return out
 }
 
-// Material 3 Expressive Workspace Hub: Servers | SFTP | Packages
-// (Borderless Tonal Design + Predictive Back + BakaSU Morphing Pull-to-Refresh)
+// Material 3 Workspace Hub: Servers | SFTP | Packages
+// (Borderless Tonal Design + Predictive Back + Morphing Pull-to-Refresh)
 internal val sftpRemoteDirCache = java.util.concurrent.ConcurrentHashMap<String, List<SftpItemEntry>>()

@@ -83,7 +83,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
     }
     pageRoot.addView(mainCol)
 
-    // Minimalist Top AppToolbar (No "Material 3 Expressive" subtitle!)
+    // Minimalist Top AppToolbar (No "Material 3" subtitle!)
     val toolbar = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -293,7 +293,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
     fun applyNewColorThemeEverywhere(animateSurface: Boolean = true) {
         val prevSurface = uiSurface
         val prevContainer = uiSurfaceContainer
-        refreshColorSpec2026FromCpp()
+        refreshThemePalette()
         val nextSurface = uiSurface
         val nextContainer = uiSurfaceContainer
         val backBtnBg = tonalBg(prevContainer, dp(20))
@@ -322,7 +322,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
         terminalSurface.postInvalidateOnAnimation()
     }
 
-    // Sub-page 1: Цвета и палитра (System Dynamic Monet by default + ColorBlendr 4 styles + Monochrome)
+    // Sub-page 1: Цвета и палитра (System Dynamic Monet by default + 4 styles + Monochrome)
     fun showColorsAndStylesPage() {
         fun populateColorsPage() {
             detailContainer.removeAllViews()
@@ -335,7 +335,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             val styleCardCurFill = IntArray(MONET_STYLES_2026.size)
             val styleCardCurTitleCol = IntArray(MONET_STYLES_2026.size)
             val styleCardCurSubCol = IntArray(MONET_STYLES_2026.size)
-            val swatchCanvases = ArrayList<Pair<Int, ColorPreviewCanvasView>>(COLORBLENDR_SEEDS.size)
+            val swatchCanvases = ArrayList<Pair<Int, ColorPreviewCanvasView>>(ACCENT_SEEDS.size)
             val swatchCardBg = segmentedCardBg(0, 1, uiSurfaceLow, 0, 24f, 5f)
             val seedSectionWrap = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -376,7 +376,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             }
 
             detailContainer.addView(
-                makeBakaSuSwitchCard(
+                makeSwitchCard(
                     icon = M3Icon.PALETTE,
                     title = tr("Системные цвета (По умолчанию)", "System dynamic colors (Default)"),
                     subtitle = tr("Использовать системную палитру обоев Android", "Use Android system wallpaper Monet colors"),
@@ -414,7 +414,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             }
             val (swatchScroll, swatchRow) = makeHorizontalChipRow()
 
-            for (seedOpt in COLORBLENDR_SEEDS) {
+            for (seedOpt in ACCENT_SEEDS) {
                 val previewTokens = nativeGenerateColorSpec2026Palette(seedOpt.seedArgb, monetStyleIndex)
                 val isSel = (colorSeedArgb == seedOpt.seedArgb)
                 val swatchCanvas = ColorPreviewCanvasView(
@@ -598,7 +598,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             detailContainer.addView(makeSectionLabel(tr("Шрифт и язык", "Font & language")))
 
             detailContainer.addView(
-                makeBakaSuChooseCard(
+                makeChooseCard(
                     icon = M3Icon.FONT,
                     title = tr("Шрифт терминала", "Terminal font"),
                     subtitle = tr("Системный шрифт Android, JetBrains Mono или свой .ttf/.otf", "System font, JetBrains Mono, or custom .ttf/.otf"),
@@ -627,7 +627,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
 
             val ligsOn = prefs.getBoolean(KEY_FONT_LIGATURES, false)
             detailContainer.addView(
-                makeBakaSuSwitchCard(
+                makeSwitchCard(
                     icon = M3Icon.TERMINAL,
                     title = tr("Лигатуры шрифта", "Font ligatures"),
                     subtitle = tr("Объединять операторы !=, ->, =>, :: в единые символы", "Combine operators !=, ->, =>, :: into single glyphs"),
@@ -641,7 +641,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             )
 
             detailContainer.addView(
-                makeBakaSuChooseCard(
+                makeChooseCard(
                     icon = M3Icon.HUB_GRID,
                     title = tr("Язык интерфейса", "App language"),
                     subtitle = tr("Язык всех меню, диалогов и уведомлений", "Language of all menus, dialogs, and notifications"),
@@ -726,7 +726,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             )
 
             detailContainer.addView(
-                makeBakaSuSwitchCard(
+                makeSwitchCard(
                     icon = M3Icon.COPY,
                     title = tr("Автокопирование при выделении", "Copy on select"),
                     subtitle = tr("Автоматически копировать выделенный текст в буфер обмена", "Automatically copy selected text to clipboard"),
@@ -740,7 +740,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             )
 
             detailContainer.addView(
-                makeBakaSuSwitchCard(
+                makeSwitchCard(
                     icon = M3Icon.EYE,
                     title = tr("Не выключать экран", "Keep screen on"),
                     subtitle = tr("Удерживать подсветку экрана во время работы терминала", "Prevent screen from sleeping while terminal is active"),
@@ -777,7 +777,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                 tr("Полый контур (Outline)", "Outline Block")
             )
             body@ detailContainer.addView(
-                makeBakaSuChooseCard(
+                makeChooseCard(
                     icon = M3Icon.CURSOR,
                     title = tr("Форма курсора", "Cursor shape"),
                     subtitle = tr("Геометрия отображения каретки в терминале", "Caret geometry in terminal"),
@@ -802,7 +802,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                 "Solid"
             )
             detailContainer.addView(
-                makeBakaSuChooseCard(
+                makeChooseCard(
                     icon = M3Icon.SLIDERS,
                     title = tr("Анимация мигания", "Cursor blinking style"),
                     subtitle = tr("Кривая затухания и пульсации каретки", "Caret fade and pulse curve"),
@@ -819,7 +819,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             )
 
             detailContainer.addView(
-                makeBakaSuSwitchCard(
+                makeSwitchCard(
                     icon = M3Icon.PING,
                     title = tr("Плавное скольжение (Smooth Caret)", "Smooth caret animation"),
                     subtitle = tr("Пружинная интерполяция движения каретки как в VS Code", "Spring interpolation between characters like VS Code"),
@@ -963,7 +963,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
 
             detailContainer.addView(makeSectionLabel(tr("Раскладка панели", "Extra keys layout")))
             detailContainer.addView(
-                makeBakaSuChooseCard(
+                makeChooseCard(
                     icon = M3Icon.KEYBOARD,
                     title = tr("Готовый профиль раскладки", "Layout preset"),
                     subtitle = tr("Выберите шаблон нижней панели клавиш", "Choose extra keys bar template"),
@@ -987,7 +987,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             )
 
             detailContainer.addView(
-                makeBakaSuChooseCard(
+                makeChooseCard(
                     icon = M3Icon.SLIDERS,
                     title = tr("Редактируемый ряд", "Edited row"),
                     subtitle = tr("Выберите ряд для настройки кнопок", "Select row to customize"),
@@ -1005,7 +1005,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             )
 
             detailContainer.addView(
-                makeBakaSuSwitchCard(
+                makeSwitchCard(
                     icon = M3Icon.EYE,
                     title = tr("Автоскрытие при прокрутке", "Auto-hide on scroll"),
                     subtitle = tr("Плавно скрывать панель клавиш при прокрутке истории вверх", "Smoothly hide extra keys bar when scrolling up into history"),
@@ -1261,7 +1261,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                 activeKeysCard.addView(dragGrid)
             }
 
-            // Balanced 3-button Material 3 Expressive connected action bar: [+ Своя клавиша | Очистить | Сброс]
+            // Balanced 3-button Material 3 connected action bar: [+ Своя клавиша | Очистить | Сброс]
             val actBarOuter = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1310,7 +1310,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                     weightVal = 1.35f,
                     marginEndDp = 2
                 ) {
-                    val (bindDlg, bindSheet) = createExpressiveDialog(420)
+                    val (bindDlg, bindSheet) = createSheetDialog(420)
                     bindSheet.addView(TextView(this).apply {
                         text = tr("Конструктор клавиши / макроса", "Custom Key & Macro Builder")
                         setTextColor(COLOR_TEXT_BRIGHT)
@@ -1461,8 +1461,8 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                         gravity = Gravity.END
                         setPadding(0, dp(12), 0, 0)
                     }
-                    btnBar.addView(makeExpressiveChip(tr("Отмена", "Cancel"), false) { bindDlg.dismiss() })
-                    btnBar.addView(makeExpressiveChip(tr("Добавить", "Add"), true) {
+                    btnBar.addView(makeChip(tr("Отмена", "Cancel"), false) { bindDlg.dismiss() })
+                    btnBar.addView(makeChip(tr("Добавить", "Add"), true) {
                         if (targetList.size >= MAX_EXTRA_KEYS_PER_ROW) {
                             Toast.makeText(
                                 this@showCategorizedSettingsDialog,
@@ -1470,7 +1470,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                                 Toast.LENGTH_SHORT
                             ).show()
                             bindDlg.dismiss()
-                            return@makeExpressiveChip
+                            return@makeChip
                         }
                         val l = lblEdit.text.toString().trim().replace("|", "")
                         val aRaw = actEdit.text.toString().trim().replace("|", "")
@@ -1671,7 +1671,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             detailContainer.removeAllViews()
 
             detailContainer.addView(
-                makeBakaSuSwitchCard(
+                makeSwitchCard(
                     icon = M3Icon.VIBRATION,
                     title = tr("Тактильный отклик", "Haptic feedback"),
                     subtitle = if (hapticEnabled) tr("Вибрация активна", "Haptics enabled") else tr("Вибрация отключена", "Haptics disabled"),
@@ -1693,7 +1693,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                 else -> 3
             }
             detailContainer.addView(
-                makeBakaSuChooseCard(
+                makeChooseCard(
                     icon = M3Icon.PING,
                     title = tr("Профиль вибрации", "Haptic profile"),
                     subtitle = tr("Характер тактильного отклика", "Tactile response preset"),

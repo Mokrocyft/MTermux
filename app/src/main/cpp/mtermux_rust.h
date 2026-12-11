@@ -12,7 +12,7 @@ extern "C" {
 void mtermux_rs_free_string(char* ptr);
 void mtermux_rs_free_i32_array(int32_t* ptr, size_t len);
 
-// EcoCore v2 Adaptive Power, Power-Saver & Smart EcoWake Governor
+// Adaptive power, power-saver and idle WakeLock policy
 typedef struct MtermuxPowerDecision {
     int32_t poll_timeout_ms;
     int32_t nice_level;
@@ -245,7 +245,7 @@ void mtermux_rs_compute_selection_geometry(
 );
 
 
-// Pure Rust Persistent Root Daemon, Static i18n, Zero-Copy Row Packer & Redirect Env Sanitizer
+// Pure Rust Persistent Root Daemon, Static i18n, Row Packer & Redirect Env Sanitizer
 char* mtermux_rs_shell_escape_single(const char* s_ptr);
 char* mtermux_rs_exec_root_shell(const char* shell_cmd_ptr, int32_t timeout_ms);
 void mtermux_rs_close_root_daemon(void);
@@ -267,6 +267,20 @@ int32_t mtermux_rs_pack_row_render(
 bool mtermux_rs_is_proot_or_chroot_exec(const char* target_path_ptr);
 bool mtermux_rs_is_dpkg_process(void);
 char* mtermux_rs_sanitize_env(const char* const* envp, const char* target_path_ptr);
+
+char* mtermux_rs_get_installed_packages(const char* prefix_ptr);
+char* mtermux_rs_list_remote_sftp_dir(
+    const char* host_ptr,
+    int32_t port,
+    const char* user_ptr,
+    int32_t auth_type,
+    const char* secret_ptr,
+    const char* jump_host_ptr,
+    const char* remote_dir_ptr,
+    bool show_hidden,
+    const char* search_query_ptr
+);
+char* mtermux_rs_stage_key_or_parse_filezilla(const char* input_ptr, bool is_filezilla_xml);
 
 #ifdef __cplusplus
 } // extern "C"

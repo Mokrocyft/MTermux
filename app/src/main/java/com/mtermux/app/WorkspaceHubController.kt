@@ -59,8 +59,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-import com.mtermux.app.TermuxActivity.BakaSuMorphingIndicatorView
-import com.mtermux.app.TermuxActivity.BakaSuPullToRefreshLayout
+import com.mtermux.app.TermuxActivity.MorphingIndicatorView
+import com.mtermux.app.TermuxActivity.PullToRefreshLayout
 import com.mtermux.app.TermuxActivity.Companion.nativeCalculateDirWeight
 import com.mtermux.app.TermuxActivity.Companion.nativeComputeLiquidPillStep
 import com.mtermux.app.TermuxActivity.Companion.nativeConvertChmodInfo
@@ -391,7 +391,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         }
     }
 
-    // Liquid Glass Capsule Tracker & Animator (shared by top tabs, source hotbar, hero icon hotbar, breadcrumbs & chmod):
+    // Capsule Capsule Tracker & Animator (shared by top tabs, source hotbar, hero icon hotbar, breadcrumbs & chmod):
     // Tracks live bounds of both `prevFromTab` and `currentTargetTab` on every frame and every layout pass
     // via OnLayoutChangeListener so the pill NEVER desyncs when adjacent views (like `termOuterFrame`) resize!
     class LiquidPillTrackerState(
@@ -544,7 +544,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         )
     }
     val hubSlidingPill = View(this).apply {
-        background = makeLiquidGlassPillDrawable(activePillColor, pillOuterR.roundToInt())
+        background = makePillDrawable(activePillColor, pillOuterR.roundToInt())
         layoutParams = FrameLayout.LayoutParams(0, pillInnerH)
     }
     hubTabsOuter.addView(hubSlidingPill)
@@ -1243,7 +1243,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                         }
                     }
                     val srcSlidingPill = View(this@showWorkspaceHubDialog).apply {
-                        background = makeLiquidGlassPillDrawable(activePillColor, pillOuterR.roundToInt())
+                        background = makePillDrawable(activePillColor, pillOuterR.roundToInt())
                         layoutParams = FrameLayout.LayoutParams(0, pillInnerH)
                     }
                     srcHotbarOuter.addView(srcSlidingPill)
@@ -1403,7 +1403,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                                             }
                                         } else {
                                             val curIdx = saved.indexOfFirst { it.id == activeSftpServer?.id }.coerceAtLeast(0)
-                                            showBakaSuChooseDialog(
+                                            showChooseDialog(
                                                 title = tr("Выберите SSH-сервер", "Select SSH Server"),
                                                 items = saved.map { it.label },
                                                 descriptions = saved.map { "${it.username}@${it.host}:${it.port}" },
@@ -1565,7 +1565,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         val expandedInnerW = (totalNavW - termOuterFrame.paddingLeft - termOuterFrame.paddingRight).coerceAtLeast(dp(200))
 
         if (animateMorph && prevMode > 0 && targetMode == 0 && termOuterFrame.childCount > 0 && startTermW > dp(140)) {
-            // Liquid Expressive Collapse: lock oldRow at its full expandedInnerW so its tabs never squish while closing!
+            // Animated Collapse: lock oldRow at its full expandedInnerW so its tabs never squish while closing!
             while (termOuterFrame.childCount > 1) {
                 termOuterFrame.removeViewAt(0)
             }
@@ -1703,7 +1703,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 start()
             }
         } else if (animateMorph && prevMode == 0 && targetMode > 0 && termOuterFrame.childCount > 0) {
-            // Liquid Expressive Expand: lock oldRow at its compact width and pre-layout newRow at expandedInnerW!
+            // Animated Expand: lock oldRow at its compact width and pre-layout newRow at expandedInnerW!
             while (termOuterFrame.childCount > 1) {
                 termOuterFrame.removeViewAt(0)
             }
@@ -2148,7 +2148,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         return when {
             lower.endsWith(".sh") || lower.endsWith(".bash") || lower.endsWith(".zsh") || lower == ".bashrc" || lower == ".profile" -> "Shell / Bash"
             lower.endsWith(".py") || lower.endsWith(".pyw") -> "Python"
-            lower.endsWith(".cpp") || lower.endsWith(".cc") || lower.endsWith(".cxx") || lower.endsWith(".hpp") || lower.endsWith(".h") || lower.endsWith(".c") -> "C / C++26"
+            lower.endsWith(".cpp") || lower.endsWith(".cc") || lower.endsWith(".cxx") || lower.endsWith(".hpp") || lower.endsWith(".h") || lower.endsWith(".c") -> "C / C++"
             lower.endsWith(".kt") || lower.endsWith(".kts") -> "Kotlin"
             lower.endsWith(".rs") -> "Rust"
             lower.endsWith(".go") -> "Go"
@@ -2163,7 +2163,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         }
     }
 
-    // Full-screen Sub-Page: Code Viewer & Editor with Native C++26 Syntax Highlighting
+    // Full-screen Sub-Page: Code Viewer & Editor with Native native Syntax Highlighting
     fun openCodeViewerAndEditorSubPage(
         fileName: String,
         fullPath: String,
@@ -2280,24 +2280,24 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 setPadding(dp(6), 0, dp(6), 0)
             }
-            topBar.addView(makeExpressiveChip("A-", false) {
+            topBar.addView(makeChip("A-", false) {
                 viewerFontScale = (viewerFontScale - 0.1f).coerceIn(0.6f, 2.2f)
                 editorEt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * viewerFontScale)
                 zoomLabel.text = "${(viewerFontScale * 100).roundToInt()}%"
             })
             topBar.addView(zoomLabel)
-            topBar.addView(makeExpressiveChip("A+", false) {
+            topBar.addView(makeChip("A+", false) {
                 viewerFontScale = (viewerFontScale + 0.1f).coerceIn(0.6f, 2.2f)
                 editorEt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * viewerFontScale)
                 zoomLabel.text = "${(viewerFontScale * 100).roundToInt()}%"
             })
-            topBar.addView(makeExpressiveChip(tr("Сохранить", "Save"), true) {
+            topBar.addView(makeChip(tr("Сохранить", "Save"), true) {
                 onSaveContent(editorEt.text.toString())
                 closeSubPage()
             })
             pageCol.addView(topBar)
 
-            // Sub-bar: C++26 Syntax Language Badge + Line/Char Counter + Syntax Toggle Chip
+            // Sub-bar: native Syntax Language Badge + Line/Char Counter + Syntax Toggle Chip
             val syntaxSubBar = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -2306,7 +2306,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             val langBadgeTv = TextView(this).apply {
                 val langName = detectSyntaxLanguageBadge(fileName)
                 val lineCnt = max(1, initialContent.count { it == '\n' } + 1)
-                text = "C++26 • $langName • $lineCnt ${tr("стр.", "lines")}"
+                text = "$langName • $lineCnt ${tr("стр.", "lines")}"
                 setTextColor(uiAccent)
                 typeface = Typeface.MONOSPACE
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f)
@@ -2315,7 +2315,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             syntaxSubBar.addView(langBadgeTv)
 
             var syntaxToggleChip: TextView? = null
-            syntaxToggleChip = makeExpressiveChip(
+            syntaxToggleChip = makeChip(
                 tr("Подсветка: ВКЛ", "Syntax: ON"),
                 true
             ) {
@@ -2334,7 +2334,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 val curText = editorEt.text?.toString().orEmpty()
                 val langName = detectSyntaxLanguageBadge(fileName)
                 val lineCnt = max(1, curText.count { it == '\n' } + 1)
-                langBadgeTv.text = "C++26 • $langName • $lineCnt ${tr("стр.", "lines")}"
+                langBadgeTv.text = "$langName • $lineCnt ${tr("стр.", "lines")}"
                 applyCpp26SyntaxHighlightNow()
             }
 
@@ -2440,12 +2440,12 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
 
             var canvasViewRef: View? = null
 
-            topBar.addView(makeExpressiveChip(tr("Поворот 90°", "Rotate 90°"), false) {
+            topBar.addView(makeChip(tr("Поворот 90°", "Rotate 90°"), false) {
                 rotationDeg = (rotationDeg + 90f) % 360f
                 canvasViewRef?.invalidate()
             })
             if (isSvg && onEditSvgCode != null) {
-                topBar.addView(makeExpressiveChip(tr("Код SVG", "SVG Code"), true) {
+                topBar.addView(makeChip(tr("Код SVG", "SVG Code"), true) {
                     closeSubPage()
                     onEditSvgCode()
                 })
@@ -2475,17 +2475,17 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             ctrlBar.addView(metaTv)
 
             var bgChip: TextView? = null
-            bgChip = makeExpressiveChip(tr("Фон: Сетка", "BG: Grid"), false) {
+            bgChip = makeChip(tr("Фон: Сетка", "BG: Grid"), false) {
                 bgMode = (bgMode + 1) % 3
                 bgChip?.text = when (bgMode) {
                     0 -> tr("Фон: Сетка", "BG: Grid")
-                    1 -> tr("Фон: AMOLED", "BG: AMOLED")
+                    1 -> tr("Фон: Чёрный", "BG: Black")
                     else -> tr("Фон: Светлый", "BG: Light")
                 }
                 canvasViewRef?.invalidate()
             }
             ctrlBar.addView(bgChip)
-            ctrlBar.addView(makeExpressiveChip(tr("Сброс 1:1", "Reset 1:1"), false) {
+            ctrlBar.addView(makeChip(tr("Сброс 1:1", "Reset 1:1"), false) {
                 zoomScale = 1.0f
                 panX = 0f
                 panY = 0f
@@ -2812,7 +2812,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             lateinit var rebuildVaultList: () -> Unit
 
             fun openGenerateKeySheet() {
-                val (gDlg, gSheet) = createExpressiveDialog(420)
+                val (gDlg, gSheet) = createSheetDialog(420)
                 var selectedAlgo = "ed25519"
 
                 val hero = FrameLayout(this).apply {
@@ -2955,8 +2955,8 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.END
                 }
-                btnRow.addView(makeExpressiveChip(tr("Отмена", "Cancel"), false) { gDlg.dismiss() })
-                btnRow.addView(makeExpressiveChip(tr("Создать ключ", "Generate key"), true) {
+                btnRow.addView(makeChip(tr("Отмена", "Cancel"), false) { gDlg.dismiss() })
+                btnRow.addView(makeChip(tr("Создать ключ", "Generate key"), true) {
                     val keyName = nameEt.text.toString().trim().ifEmpty {
                         if (selectedAlgo == "rsa") "id_rsa" else "id_ed25519"
                     }
@@ -2977,7 +2977,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             }
 
             fun openImportKeySheet() {
-                val (iDlg, iSheet) = createExpressiveDialog(430)
+                val (iDlg, iSheet) = createSheetDialog(430)
                 val hero = FrameLayout(this).apply {
                     background = tonalBg(uiAccentContainer, dp(18))
                     layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply {
@@ -3152,13 +3152,13 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.END
                 }
-                bRow.addView(makeExpressiveChip(tr("Отмена", "Cancel"), false) { iDlg.dismiss() })
-                bRow.addView(makeExpressiveChip(tr("Сохранить в хранилище", "Save to vault"), true) {
+                bRow.addView(makeChip(tr("Отмена", "Cancel"), false) { iDlg.dismiss() })
+                bRow.addView(makeChip(tr("Сохранить в хранилище", "Save to vault"), true) {
                     val pem = pemEt.text.toString().trim()
                     val kName = nameEt.text.toString().trim().replace("[^a-zA-Z0-9._-]".toRegex(), "_").ifEmpty { "imported_key" }
                     if (!pem.contains("PRIVATE KEY")) {
                         Toast.makeText(this, tr("Вставьте корректный приватный ключ", "Paste a valid private key"), Toast.LENGTH_SHORT).show()
-                        return@makeExpressiveChip
+                        return@makeChip
                     }
                     val dst = File(sshVaultDir, kName)
                     dst.writeText(if (pem.endsWith("\n")) pem else "$pem\n")
@@ -3176,7 +3176,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             rebuildVaultList = {
                 vaultCol.removeAllViews()
 
-                // Connected Material 3 Expressive Top Action Capsule: [ + Создать ключ | Импорт ключа ]
+                // Connected Material 3 Top Action Capsule: [ + Создать ключ | Импорт ключа ]
                 val topActionsGroup = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -3509,7 +3509,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             toolbar.addView(titleTv)
 
             lateinit var saveProfileAction: () -> Unit
-            val saveTopBtn = makeExpressiveChip(tr("Сохранить", "Save"), true) {
+            val saveTopBtn = makeChip(tr("Сохранить", "Save"), true) {
                 saveProfileAction()
             }
             toolbar.addView(saveTopBtn)
@@ -3691,7 +3691,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 val totalAuthCards = if (selectedAuth == 2) 5 else 6
                 authCardHolder.removeAllViews()
                 authCardHolder.addView(
-                    makeBakaSuChooseCard(
+                    makeChooseCard(
                         icon = M3Icon.KEY,
                         title = tr("Способ авторизации", "Authentication"),
                         subtitle = null,
@@ -3755,7 +3755,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                                 triggerHaptic(0.85f)
                                 val latestKeys = listSshVaultPrivateKeys()
                                 if (latestKeys.isEmpty()) {
-                                    showBakaSuChooseDialog(
+                                    showChooseDialog(
                                         title = tr("Хранилище ключей SSH", "SSH Key Vault"),
                                         items = listOf(
                                             tr("Создать ключ Ed25519 автоматически", "Auto-generate Ed25519 key"),
@@ -3791,7 +3791,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                                     val descs = latestKeys.map { it.absolutePath } +
                                         listOf(tr("Создать новый или импортировать ключ", "Create new or import key"))
                                     val selIdx = latestKeys.indexOfFirst { it.absolutePath == secretEt.text.toString().trim() }.coerceAtLeast(0)
-                                    showBakaSuChooseDialog(
+                                    showChooseDialog(
                                         title = tr("Выберите SSH-ключ", "Select SSH key"),
                                         items = titles,
                                         descriptions = descs,
@@ -3914,7 +3914,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             lBuilderCard.addView(lLocPortEt)
             lBuilderCard.addView(lRemHostEt)
             lBuilderCard.addView(lRemPortEt)
-            lBuilderCard.addView(makeExpressiveChip("+ -L", true) {
+            lBuilderCard.addView(makeChip("+ -L", true) {
                 val lp = lLocPortEt.text.toString().trim()
                 val rh = lRemHostEt.text.toString().trim().ifEmpty { "127.0.0.1" }
                 val rp = lRemPortEt.text.toString().trim().ifEmpty { lp }
@@ -3965,7 +3965,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 optionsContainer.removeAllViews()
                 val kaIdx = keepAliveValues.indexOfFirst { it == keepAliveSec }.let { if (it >= 0) it else 0 }
                 optionsContainer.addView(
-                    makeBakaSuChooseCard(
+                    makeChooseCard(
                         icon = M3Icon.REFRESH,
                         title = tr("Поддержка соединения (Keep-Alive)", "Keep-alive interval"),
                         subtitle = null,
@@ -3980,7 +3980,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     }
                 )
                 optionsContainer.addView(
-                    makeBakaSuSwitchCard(
+                    makeSwitchCard(
                         icon = M3Icon.SLIDERS,
                         title = tr("Сжатие трафика (-C)", "Traffic compression (-C)"),
                         subtitle = tr("Ускоряет передачу текста на медленных сетях", "Speeds up text transfer on slow networks"),
@@ -3993,7 +3993,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     }
                 )
                 optionsContainer.addView(
-                    makeBakaSuSwitchCard(
+                    makeSwitchCard(
                         icon = M3Icon.KEY,
                         title = tr("Проброс SSH-агента (-A)", "Forward SSH agent (-A)"),
                         subtitle = tr("Использовать локальные ключи на удалённом сервере", "Use local keys on remote server"),
@@ -4006,7 +4006,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     }
                 )
                 optionsContainer.addView(
-                    makeBakaSuSwitchCard(
+                    makeSwitchCard(
                         icon = M3Icon.TERMINAL,
                         title = tr("Только туннель портов (-N)", "Port forwarding only (-N)"),
                         subtitle = tr("Подключение для проброса портов без запуска оболочки", "Forward ports without opening remote shell"),
@@ -4019,7 +4019,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     }
                 )
                 optionsContainer.addView(
-                    makeBakaSuSwitchCard(
+                    makeSwitchCard(
                         icon = M3Icon.PING,
                         title = tr("Только IPv4 (-4)", "IPv4 only (-4)"),
                         subtitle = tr("Подключаться строго по протоколу IPv4", "Connect exclusively over IPv4"),
@@ -4041,7 +4041,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             form.addView(customFlagsCard)
             form.addView(startupCard)
 
-            importCard.addView(makeExpressiveChip(tr("Файл / Ключ", "File / Key"), false) {
+            importCard.addView(makeChip(tr("Файл / Ключ", "File / Key"), false) {
                 launchSystemFilePickerForImport { uri ->
                     Thread {
                         try {
@@ -4087,7 +4087,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     }.start()
                 }
             })
-            importCard.addView(makeExpressiveChip(tr("Разобрать", "Parse"), true) {
+            importCard.addView(makeChip(tr("Разобрать", "Parse"), true) {
                 val rawCmd = rawCmdEt.text.toString().trim()
                 if (rawCmd.isNotEmpty()) {
                     val parsed = nativeParseSshCommand(rawCmd).split("\t")
@@ -4214,7 +4214,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         }
         scroll.addView(listCol)
 
-        val ptrLayout = BakaSuPullToRefreshLayout(this, scroll) { finishPtr ->
+        val ptrLayout = PullToRefreshLayout(this, scroll) { finishPtr ->
             if (servers.isEmpty()) {
                 finishPtr()
             } else {
@@ -4380,7 +4380,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                         attachSmoothPressAnimation(this, 0.90f)
                         setOnClickListener {
                             triggerHaptic(0.85f)
-                            val (mDlg, mSheet) = createExpressiveDialog(390)
+                            val (mDlg, mSheet) = createSheetDialog(390)
                             mSheet.addView(TextView(this@showWorkspaceHubDialog).apply {
                                 text = srv.label
                                 setTextColor(COLOR_TEXT_BRIGHT)
@@ -4534,7 +4534,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 badgeScroll.addView(badgeRow)
                 bottomRow.addView(badgeScroll)
 
-                // Connected M3 Expressive Action Group for [Ping | Файлы]
+                // Connected Material 3 Action Group for [Ping | Файлы]
                 val actionsGroup = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -4607,7 +4607,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             }
         }
 
-        // Item 6 & Item 7: Unified Material 3 Expressive Floating Bottom Dock
+        // Item 6 & Item 7: Unified Material 3 Floating Bottom Dock
         // Eliminates the empty space at the top of the SSH tab and places
         // [ 📡 Пинг | 🔑 SSH-ключи | ＋ ] in a convenient centered floating capsule!
         val sshBottomDockWrap = LinearLayout(this).apply {
@@ -4830,7 +4830,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         return out
     }
 
-    // Ultra-fast single-pass remote SFTP directory listing powered by C++26 nativeListRemoteSftpDir
+    // single-pass remote SFTP directory listing powered by native nativeListRemoteSftpDir
     fun listRemoteSftpEntriesViaCpp26(
         server: SshServerProfile,
         remoteDir: String,
@@ -4923,7 +4923,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             clipToPadding = false
         }
         val bcSlidingPill = View(this).apply {
-            background = makeLiquidGlassPillDrawable(uiAccentContainer, dp(10))
+            background = makePillDrawable(uiAccentContainer, dp(10))
             layoutParams = FrameLayout.LayoutParams(0, 0)
         }
         val bcRow = LinearLayout(this).apply {
@@ -5010,7 +5010,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     setOnClickListener {
                         triggerHaptic(0.75f)
                         if (isLast) {
-                            val (pDlg, pSheet) = createExpressiveDialog(390)
+                            val (pDlg, pSheet) = createSheetDialog(390)
                             pSheet.addView(TextView(this@showWorkspaceHubDialog).apply {
                                 text = tr("Перейти по пути (поддерживается root /)", "Go to path (supports root /)")
                                 setTextColor(COLOR_TEXT_BRIGHT)
@@ -5033,8 +5033,8 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                                 gravity = Gravity.END
                                 setPadding(0, dp(12), 0, 0)
                             }
-                            bRow.addView(makeExpressiveChip(tr("Отмена", "Cancel"), false) { pDlg.dismiss() })
-                            bRow.addView(makeExpressiveChip(tr("Перейти", "Go"), true) {
+                            bRow.addView(makeChip(tr("Отмена", "Cancel"), false) { pDlg.dismiss() })
+                            bRow.addView(makeChip(tr("Перейти", "Go"), true) {
                                 val target = pathEt.text.toString().trim()
                                 if (target.isNotEmpty()) {
                                     sftpTransitionDir = 1
@@ -5116,7 +5116,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
         }
         listScroll.addView(rowsCol)
 
-        val ptrSftp = BakaSuPullToRefreshLayout(this, listScroll) { finishPtr ->
+        val ptrSftp = PullToRefreshLayout(this, listScroll) { finishPtr ->
             refreshSftpListInPlace(true, finishPtr)
         }.apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -5135,7 +5135,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
 
         fun openItemPropertiesDialog(item: SftpItemEntry) {
             val srv = activeSftpServer
-            val (pDlg, pSheet) = createExpressiveDialog(430)
+            val (pDlg, pSheet) = createSheetDialog(430)
 
             val hdrRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -5329,7 +5329,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 }
             }
             val presetSlidingPill = View(this).apply {
-                background = makeLiquidGlassPillDrawable(uiAccentContainer, dp(11))
+                background = makePillDrawable(uiAccentContainer, dp(11))
                 layoutParams = FrameLayout.LayoutParams(0, 0)
             }
             presetBarOuter.addView(presetSlidingPill)
@@ -5662,7 +5662,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
 
         fun openEntryMenu(item: SftpItemEntry) {
             val srv = activeSftpServer
-            val (mDlg, mSheet) = createExpressiveDialog(390)
+            val (mDlg, mSheet) = createSheetDialog(390)
             val hdrRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -5764,7 +5764,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 })
             }
             if (!item.isDirectory) {
-                actions.add(Triple(M3Icon.EDIT, tr("Изменить текст (C++26 Syntax)", "Edit text (C++26 Syntax)")) {
+                actions.add(Triple(M3Icon.EDIT, tr("Редактировать текст", "Edit text")) {
                     mDlg.dismiss()
                     if (srv == null) {
                         val f = File(item.path)
@@ -5857,7 +5857,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
 
             actions.add(Triple(M3Icon.EDIT, tr("Переименовать", "Rename")) {
                 mDlg.dismiss()
-                val (rDlg, rSheet) = createExpressiveDialog(380)
+                val (rDlg, rSheet) = createSheetDialog(380)
                 rSheet.addView(TextView(this@showWorkspaceHubDialog).apply {
                     text = tr("Переименовать", "Rename")
                     setTextColor(COLOR_TEXT_BRIGHT)
@@ -5880,8 +5880,8 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     gravity = Gravity.END
                     setPadding(0, dp(12), 0, 0)
                 }
-                bRow.addView(makeExpressiveChip(tr("Отмена", "Cancel"), false) { rDlg.dismiss() })
-                bRow.addView(makeExpressiveChip(tr("Сохранить", "Save"), true) {
+                bRow.addView(makeChip(tr("Отмена", "Cancel"), false) { rDlg.dismiss() })
+                bRow.addView(makeChip(tr("Сохранить", "Save"), true) {
                     val newName = rEt.text.toString().trim()
                     if (newName.isNotEmpty() && newName != item.name && !newName.contains("..") && !newName.contains("/")) {
                         val parentDir = item.path.substringBeforeLast('/').ifEmpty { "/" }
@@ -6274,7 +6274,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                         }
                     })
                     errCard.addView(
-                        makeExpressiveChip(
+                        makeChip(
                             title = tr("Повторить попытку", "Retry connection"),
                             selected = true
                         ) {
@@ -6631,7 +6631,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                 bottomMargin = dp(10)
                             }
                         }
-                        val morphView = BakaSuMorphingIndicatorView(this)
+                        val morphView = MorphingIndicatorView(this)
                         morphBadge.addView(morphView, FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER))
                         loadingAnim = ValueAnimator.ofFloat(0f, 6f).apply {
                             duration = 3900L
@@ -6686,7 +6686,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
         openMaterialCreateItemSheet = {
             val srv = activeSftpServer
             val activePathStr = currentActivePathStr()
-            val (cDlg, cSheet) = createExpressiveDialog(430)
+            val (cDlg, cSheet) = createSheetDialog(430)
             var createMode = 0 // 0 = Folder, 1 = File
             var selectedChmod = "755"
 
@@ -6705,7 +6705,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 }
             }
             val heroSlidingPill = View(this).apply {
-                background = makeLiquidGlassPillDrawable(uiAccentContainer, dp(18))
+                background = makePillDrawable(uiAccentContainer, dp(18))
                 layoutParams = FrameLayout.LayoutParams(0, 0)
             }
             heroHotbarOuter.addView(heroSlidingPill)
@@ -6829,7 +6829,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 }
             }
             val chmodIndicatorPill = View(this).apply {
-                background = makeLiquidGlassPillDrawable(uiAccentContainer, dp(10))
+                background = makePillDrawable(uiAccentContainer, dp(10))
                 layoutParams = FrameLayout.LayoutParams(0, 0)
             }
             chmodBarOuter.addView(chmodIndicatorPill)
@@ -7155,7 +7155,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
         openMaterialImportSheet = {
             val srv = activeSftpServer
             val activePathStr = currentActivePathStr()
-            val (uDlg, uSheet) = createExpressiveDialog(430)
+            val (uDlg, uSheet) = createSheetDialog(430)
 
             val heroBadge = FrameLayout(this).apply {
                 background = tonalBg(uiAccentContainer, dp(18))
@@ -7364,7 +7364,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             }
         }
 
-        // Search Filter & Sort Chips Bar (with C++26 liquid sliding segmented pill animation)
+        // Search Filter & Sort Chips Bar (with native liquid sliding segmented pill animation)
         val searchFiltersWrap = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -7392,7 +7392,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             )
         }
         val filterSlidingPill = View(this).apply {
-            background = makeLiquidGlassPillDrawable(uiAccentContainer, dp(14))
+            background = makePillDrawable(uiAccentContainer, dp(14))
             layoutParams = FrameLayout.LayoutParams(0, dp(28))
         }
         filterTabsOuter.addView(filterSlidingPill)
@@ -8275,7 +8275,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             }
         }
 
-        val ptrPackages = BakaSuPullToRefreshLayout(this, pkgScroll) { finishPtr ->
+        val ptrPackages = PullToRefreshLayout(this, pkgScroll) { finishPtr ->
             Thread {
                 val installed = parseInstalledDpkgPackagesViaCpp26()
                 safeRunOnUiThread {

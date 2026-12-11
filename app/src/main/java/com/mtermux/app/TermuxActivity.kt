@@ -88,7 +88,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-// Material 3 Expressive Subdued Dark AMOLED Palette
+// Material 3 Subdued Dark AMOLED Palette
 internal const val COLOR_AMOLED_BG = 0xFF000000.toInt()
 internal const val COLOR_SHEET_BG = 0xFF0B0E14.toInt()
 internal const val COLOR_CARD_BG = 0xFF11161F.toInt()
@@ -244,7 +244,7 @@ class TermuxActivity : Activity() {
     internal var appLangPref: Int = 0 // 0 = Auto, 1 = RU, 2 = UK, 3 = EN, 4..10 = DE/ES/FR/PL/PT/TR/ZH
     internal var copyOnSelect: Boolean = false
     internal var keepScreenOnPref: Boolean = false
-    internal var colorSeedArgb: Int = COLORBLENDR_SEEDS[0].seedArgb
+    internal var colorSeedArgb: Int = ACCENT_SEEDS[0].seedArgb
     internal var monetStyleIndex: Int = 0 // 0: Tonal Spot, 1: Neutral, 2: Vibrant, 3: Expressive
 
     internal fun activeLangCode(): String = MTermuxI18n.resolveLangCode(appLangPref)
@@ -257,7 +257,7 @@ class TermuxActivity : Activity() {
         return try {
             getColor(android.R.color.system_accent1_400)
         } catch (_: Throwable) {
-            COLORBLENDR_SEEDS[0].seedArgb
+            ACCENT_SEEDS[0].seedArgb
         }
     }
     internal var colorSpecTokens: IntArray = intArrayOf(
@@ -291,7 +291,7 @@ class TermuxActivity : Activity() {
     internal val uiOutlineVariant: Int get() = colorSpecTokens[12]
     internal val uiPreviewSquare: Int get() = colorSpecTokens[13]
 
-    internal fun refreshColorSpec2026FromCpp() {
+    internal fun refreshThemePalette() {
         try {
             val effectiveSeed = if (useSystemDynamicColor) getSystemDynamicSeedColor() else colorSeedArgb
             val generated = nativeGenerateColorSpec2026Palette(effectiveSeed, monetStyleIndex.coerceIn(0, 3))
@@ -338,7 +338,7 @@ class TermuxActivity : Activity() {
         autoHideExtraKeysOnScroll = prefs.getBoolean(KEY_AUTO_HIDE_EXTRA_KEYS, true)
         colorSeedArgb = prefs.getInt(KEY_COLOR_SEED_V2, getSystemDynamicSeedColor())
         monetStyleIndex = prefs.getInt(KEY_MONET_STYLE_V2, 0).coerceIn(0, 3)
-        refreshColorSpec2026FromCpp()
+        refreshThemePalette()
         hapticEnabled = prefs.getBoolean(KEY_HAPTIC_ENABLED, DEFAULT_HAPTIC_ENABLED)
         hapticAmplitude = prefs.getInt(KEY_HAPTIC_AMPLITUDE, DEFAULT_HAPTIC_AMPLITUDE).coerceIn(1, 255)
         hapticDurationMs = prefs.getInt(KEY_HAPTIC_DURATION_MS, DEFAULT_HAPTIC_DURATION_MS).coerceIn(1, 40)
@@ -468,7 +468,7 @@ class TermuxActivity : Activity() {
             clipToOutline = true
         }
         tabSlidingIndicator = View(this).apply {
-            background = makeLiquidGlassPillDrawable(uiAccentContainer, dp(15))
+            background = makePillDrawable(uiAccentContainer, dp(15))
             visibility = View.GONE
         }
         tabStrip = LinearLayout(this).apply {
@@ -740,7 +740,7 @@ class TermuxActivity : Activity() {
     }
 
     internal fun showStoragePermissionsModal(onCompleted: () -> Unit = {}) {
-        val (pDlg, pSheet) = createExpressiveDialog(430)
+        val (pDlg, pSheet) = createSheetDialog(430)
         val hdrBadge = FrameLayout(this).apply {
             background = tonalBg(uiAccentContainer, dp(16))
             layoutParams = LinearLayout.LayoutParams(dp(52), dp(52)).apply {
@@ -925,7 +925,7 @@ class TermuxActivity : Activity() {
             gravity = Gravity.END
             setPadding(0, dp(14), 0, 0)
         }
-        btnRow.addView(makeExpressiveChip(tr("Закрыть", "Close"), false) { pDlg.dismiss() })
+        btnRow.addView(makeChip(tr("Закрыть", "Close"), false) { pDlg.dismiss() })
         pSheet.addView(btnRow)
         pDlg.show()
     }
@@ -1057,8 +1057,8 @@ class TermuxActivity : Activity() {
     }
 
 
-    // Material 3 Expressive / ArchiveTune / BakaSU / ColorBlendr Design Engine
-    // (Borderless Surfaces + Predictive Back + BakaSU Morphing Indicator + EN/RU)
+    // Material 3 / Theme & UI helpers
+    // (Borderless Surfaces + Predictive Back + Morphing Indicator + EN/RU)
     internal fun blendColor(c1: Int, c2: Int, ratio: Float): Int {
         val t = ratio.coerceIn(0f, 1f)
         val inv = 1f - t
@@ -1095,9 +1095,9 @@ class TermuxActivity : Activity() {
     }
 
     /**
-     * Liquid Glass Capsule Drawable with translucent top specular highlight and subtle glass edge sheen.
+     * Capsule Capsule Drawable with translucent top specular highlight and subtle glass edge sheen.
      */
-    internal fun makeLiquidGlassPillDrawable(baseColor: Int, radiusPx: Int): GradientDrawable {
+    internal fun makePillDrawable(baseColor: Int, radiusPx: Int): GradientDrawable {
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radiusPx.toFloat()
@@ -1138,7 +1138,7 @@ class TermuxActivity : Activity() {
             .start()
     }
 
-    // MTermux Unified C++26 Animation Engine (`MTermuxAnimEngine`)
+    // MTermux Unified native Animation Engine (`MTermuxAnimEngine`)
     // Centralizes all spatial, spring, liquid-pill, accordion & press animations!
     internal inner class MTermuxAnimEngine {
         val spatialInterpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
@@ -1414,7 +1414,7 @@ class TermuxActivity : Activity() {
     }
 
     /**
-     * Borderless Material 3 Expressive Floating Toolbar / FAB Surface (BakaSU / ArchiveTune style).
+     * Borderless Material 3 Floating Toolbar / FAB Surface (Material 3 style).
      */
     internal fun makeM3FloatingSurfaceDrawable(
         radiusPx: Int,
@@ -1466,7 +1466,7 @@ class TermuxActivity : Activity() {
         }
     }
 
-    internal fun createExpressiveDialog(maxWidthDp: Int = 430): Pair<Dialog, LinearLayout> {
+    internal fun createSheetDialog(maxWidthDp: Int = 430): Pair<Dialog, LinearLayout> {
         val targetW = min(resources.displayMetrics.widthPixels - dp(28), dp(maxWidthDp))
         val dlg = Dialog(this)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -1495,10 +1495,10 @@ class TermuxActivity : Activity() {
     }
 
     /**
-     * BakaSU-style Material 3 Choose Dialog (`SettingsChooseDialogFrame` + `RadioButton` + `SegmentedColumn`)
+     * Material 3 Choose Dialog (`SettingsChooseDialogFrame` + `RadioButton` + `SegmentedColumn`)
      * with zero border outlines.
      */
-    internal fun showBakaSuChooseDialog(
+    internal fun showChooseDialog(
         title: String,
         items: List<String>,
         descriptions: List<String?> = emptyList(),
@@ -1506,7 +1506,7 @@ class TermuxActivity : Activity() {
         onSelected: (Int) -> Unit
     ) {
         if (items.isEmpty()) return
-        val (dlg, sheet) = createExpressiveDialog(430)
+        val (dlg, sheet) = createSheetDialog(430)
         sheet.setPadding(dp(22), dp(22), dp(22), dp(16))
 
         var currentIndex = safeClampInt(selectedIndex, 0, max(0, items.lastIndex))
@@ -1775,9 +1775,9 @@ class TermuxActivity : Activity() {
     }
 
     /**
-     * Material 3 Expressive Switch (`52dp x 32dp` borderless capsule track, expanding thumb with `✓` / `✕` icons).
+     * Material 3 Switch (`52dp x 32dp` borderless capsule track, expanding thumb with `✓` / `✕` icons).
      */
-    internal inner class M3ExpressiveSwitchView(
+    internal inner class ToggleSwitchView(
         context: Context,
         initialChecked: Boolean,
         private val onCheckedChange: ((Boolean) -> Unit)? = null
@@ -1881,9 +1881,9 @@ class TermuxActivity : Activity() {
     }
 
     /**
-     * BakaSU / ArchiveTune Material 3 Expressive Thick Split-Track Slider (`KeyPointSlider.kt`).
+     * Material 3 Material 3 Thick Split-Track Slider (`KeyPointSlider.kt`).
      */
-    internal inner class M3ExpressiveSliderView(
+    internal inner class StepSliderView(
         context: Context,
         initialProgress: Int,
         private val maxProgress: Int,
@@ -2219,7 +2219,7 @@ class TermuxActivity : Activity() {
         }
     }
 
-    internal fun makeExpressiveChip(
+    internal fun makeChip(
         title: String,
         selected: Boolean,
         accentColor: Int = uiAccent,
@@ -2341,7 +2341,7 @@ class TermuxActivity : Activity() {
             topRow.addView(valTv)
             addView(topRow)
 
-            val m3Slider = M3ExpressiveSliderView(
+            val m3Slider = StepSliderView(
                 this@TermuxActivity,
                 initialProgress = initialProgress,
                 maxProgress = maxProgress,
@@ -2361,7 +2361,7 @@ class TermuxActivity : Activity() {
         }
     }
 
-    internal fun makeBakaSuSwitchCard(
+    internal fun makeSwitchCard(
         icon: M3Icon,
         title: String,
         subtitle: String,
@@ -2490,7 +2490,7 @@ class TermuxActivity : Activity() {
                 }
             }
 
-            val sw = M3ExpressiveSwitchView(this@TermuxActivity, checked) { newVal ->
+            val sw = ToggleSwitchView(this@TermuxActivity, checked) { newVal ->
                 animateMasterCardColors(newVal)
                 onToggle(newVal)
             }.apply {
@@ -2507,7 +2507,7 @@ class TermuxActivity : Activity() {
         }
     }
 
-    internal fun makeBakaSuChooseCard(
+    internal fun makeChooseCard(
         icon: M3Icon,
         title: String,
         subtitle: String?,
@@ -2583,7 +2583,7 @@ class TermuxActivity : Activity() {
             attachSmoothPressAnimation(this, 0.98f)
             setOnClickListener {
                 triggerHaptic(0.85f)
-                showBakaSuChooseDialog(
+                showChooseDialog(
                     title = title,
                     items = items,
                     descriptions = descriptions,
@@ -2601,7 +2601,7 @@ class TermuxActivity : Activity() {
     // Full-Screen AOSP Material 3 Settings Page with Predictive Back Gesture
     // (Two-layer Stage: Home Menu underneath + Sub-page on top for live preview!)
 
-    // Safe WindowInsets, BakaSU Morphing LoadingIndicator & Material 3 Icons
+    // Safe WindowInsets, Morphing LoadingIndicator & Material 3 Icons
     internal fun applySafeWindowInsets(
         targetView: View,
         extraLeftDp: Int = 0,
@@ -2858,12 +2858,12 @@ class TermuxActivity : Activity() {
     }
 
     /**
-     * Exact Material 3 Expressive LoadingIndicator morphing shape view
+     * Exact Material 3 LoadingIndicator morphing shape view
      * matching video #2 & user screenshots (image_89a9a8.png .. image_89a967.png).
      * Morphs between 10-star SoftBurst, 9-wavy Cookie9Sided, flat-edged Pentagon,
      * 4-lobed Cookie4Sided, tilted Oval/Pill, and rotated Sunny star!
      */
-    internal inner class BakaSuMorphingIndicatorView(context: Context) : View(context) {
+    internal inner class MorphingIndicatorView(context: Context) : View(context) {
         var morphPhase: Float = 0f
             set(value) {
                 field = value
@@ -2893,7 +2893,7 @@ class TermuxActivity : Activity() {
             val baseR = min(cx, cy) * 0.94f
             if (baseR <= 1f) return
 
-            // Compute exact C++26 Tangent-Fillet RoundedPolygon vertices matching video #2 (120 vertices):
+            // Compute exact native Tangent-Fillet RoundedPolygon vertices matching video #2 (120 vertices):
             // 0: SoftBurst (10-star, image_89a9a8.png) -> 1: Cookie9Sided (9-cookie, image_89a9a2.png)
             // -> 2: Pentagon (5-gon, image_89a988.png) -> 3: Cookie4Sided (4-clover, image_89a984.png)
             // -> 4: Oval/Pill (image_89a981.png) -> 5: Sunny (10-star rotated, image_89a967.png)
@@ -2917,7 +2917,7 @@ class TermuxActivity : Activity() {
         }
     }
 
-    internal inner class BakaSuPullToRefreshLayout(
+    internal inner class PullToRefreshLayout(
         context: Context,
         val scrollView: ScrollView,
         private val onRefreshTriggered: (() -> Unit) -> Unit
@@ -2945,7 +2945,7 @@ class TermuxActivity : Activity() {
         private var spinAnimator: ValueAnimator? = null
 
         private val indicatorBadge: FrameLayout
-        private val morphIndicator: BakaSuMorphingIndicatorView
+        private val morphIndicator: MorphingIndicatorView
 
         init {
             clipChildren = false
@@ -2955,7 +2955,7 @@ class TermuxActivity : Activity() {
                 LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             )
 
-            morphIndicator = BakaSuMorphingIndicatorView(context).apply {
+            morphIndicator = MorphingIndicatorView(context).apply {
                 isIndeterminateRefreshing = false
                 pullProgress = 0f
             }
@@ -3333,7 +3333,7 @@ class TermuxActivity : Activity() {
     }
 
     /**
-     * Material 3 Expressive Segmented Shape (ListItemDefaults.segmentedShapes):
+     * Material 3 Segmented Shape (ListItemDefaults.segmentedShapes):
      * Top item: 22dp top corners, 4dp bottom corners.
      * Middle item: 4dp all corners.
      * Bottom item: 4dp top corners, 22dp bottom corners.
@@ -4135,7 +4135,7 @@ class TermuxActivity : Activity() {
                     val cardLeft = cx - cardW * 0.5f
                     val cardTop = cy - cardH * 0.5f
 
-                    // Material 3 Expressive Elevated Card
+                    // Material 3 Elevated Card
                     bgPaint.style = Paint.Style.FILL
                     bgPaint.color = uiSurfaceLow
                     cursorRectF.set(cardLeft, cardTop, cardLeft + cardW, cardTop + cardH)
@@ -4147,7 +4147,7 @@ class TermuxActivity : Activity() {
                     canvas.drawRoundRect(cursorRectF, dpF(32f), dpF(32f), bgPaint)
                     bgPaint.style = Paint.Style.FILL
 
-                    // Animated C++26 Material 3 Morphing Polygon Emblem
+                    // Animated native Material 3 Morphing Polygon Emblem
                     val nowMs = SystemClock.uptimeMillis()
                     val morphPhase = ((nowMs % 3900L).toFloat() / 650f)
                     val badgeCy = cardTop + dpF(58f)
@@ -4201,13 +4201,13 @@ class TermuxActivity : Activity() {
                     textPaint.textSize = dpF(12f)
                     textPaint.color = COLOR_TEXT_DIM
                     canvas.drawText(
-                        tr("Распаковка окружения Linux (C++26)…", "Extracting Linux environment (C++26)…"),
+                        tr("Распаковка окружения Linux…", "Extracting Linux environment…"),
                         cx,
                         cardTop + dpF(146f),
                         textPaint
                     )
 
-                    // Material 3 Expressive Liquid Pill Progress Track
+                    // Material 3 Pill Progress Track
                     val trackW = cardW - dpF(56f)
                     val trackH = dpF(6f)
                     val trackLeft = cx - trackW * 0.5f
@@ -4343,7 +4343,7 @@ class TermuxActivity : Activity() {
                 drawPaneCursorSimple(canvas, splitBottomSessionIdx, botPaneTop, splitBotRows, botFocused)
                 canvas.restore()
 
-                // 2.5. Material 3 Expressive Left Active Pane Indicator Pill (with liquid glide & ambient halo)
+                // 2.5. Material 3 Left Active Pane Indicator Pill (with liquid glide & ambient halo)
                 val topCurState = nativeGetSessionCursorState(splitTopSessionIdx)
                 val botCurState = nativeGetSessionCursorState(splitBottomSessionIdx)
                 val topCurRow = if (topCurState >= 0) ((topCurState ushr 16) and 0x1FFF).coerceIn(0, max(0, splitTopRows - 1)) else 0
@@ -4397,12 +4397,12 @@ class TermuxActivity : Activity() {
                 cursorRectF.set(dpF(1.0f), curPillTop - dpF(2.5f), dpF(7.2f), curPillBot + dpF(2.5f))
                 canvas.drawRoundRect(cursorRectF, dpF(99f), dpF(99f), bgPaint)
 
-                // Crisp M3 Expressive active capsule
+                // Crisp Material 3 active capsule
                 bgPaint.color = activeIndCol
                 cursorRectF.set(dpF(2.3f), curPillTop, dpF(5.9f), curPillBot)
                 canvas.drawRoundRect(cursorRectF, dpF(99f), dpF(99f), bgPaint)
 
-                // 3. Render Material 3 Expressive Split Divider Bar & Connected Segmented Capsules
+                // 3. Render Material 3 Split Divider Bar & Connected Segmented Capsules
                 val divCy = (divTop + divBot) * 0.5f
 
                 // Helper to draw a rounded rectangle with asymmetric left & right corner radii
@@ -4560,7 +4560,7 @@ class TermuxActivity : Activity() {
                 textPaint.color = seg2TxtCol
                 canvas.drawText(botTxt, seg2StartX + dpF(15.7f), txtBaseY, textPaint)
 
-                // B) Center Material 3 Expressive Drag Handle Capsule
+                // B) Center Material 3 Drag Handle Capsule
                 val draggingHandle = isDraggingSplitDivider && splitDividerDownAction == 0
                 val handleOuterW = if (draggingHandle) dpF(62f) else dpF(50f)
                 val handleOuterH = dpF(22f)

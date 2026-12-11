@@ -1,9 +1,9 @@
-//! EcoCore v2 — Adaptive Power, Thermal, Power-Saver & EcoWake Governor for MTermux.
+//! Adaptive power, thermal and idle WakeLock policy for MTermux.
 //!
 //! - Eliminates idle CPU wakeups (4 Hz -> 0 Hz via infinite `poll(-1)` when idle)
 //! - Suppresses 100% of background JNI/UI redraw storms
 //! - Shifts background PTY threads to Android efficiency tier (`nice +10`, or `nice +15` in Power Saver)
-//! - Tracks live PTY I/O timestamps for Smart EcoWake auto-release (auto-drops forgotten WakeLock
+//! - Tracks live PTY I/O timestamps for idle WakeLock auto-release (auto-drops forgotten WakeLock
 //!   after 10 minutes of zero PTY activity in background)
 
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -12,7 +12,7 @@ static APP_IN_BACKGROUND: AtomicBool = AtomicBool::new(false);
 static POWER_SAVE_MODE: AtomicBool = AtomicBool::new(false);
 static LAST_PTY_ACTIVITY_MS: AtomicI64 = AtomicI64::new(0);
 
-/// 10 minutes of zero PTY activity in background triggers automatic EcoWake release.
+/// 10 minutes of zero PTY activity in background triggers automatic idle WakeLock release.
 const ECOWAKE_IDLE_RELEASE_MS: i64 = 10 * 60 * 1000;
 
 #[repr(C)]
@@ -52,7 +52,7 @@ pub fn last_pty_activity_ms() -> i64 {
     LAST_PTY_ACTIVITY_MS.load(Ordering::Acquire)
 }
 
-/// Returns `true` when EcoWake should automatically release a held Partial WakeLock
+/// Returns `true` when idle WakeLock should automatically release a held Partial WakeLock
 /// (either all sessions closed, or background + zero PTY activity for >= 10 minutes).
 pub fn should_auto_release_wakelock(now_ms: i64, active_sessions: i32) -> bool {
     if active_sessions <= 0 {
@@ -91,7 +91,7 @@ pub fn decide_power_policy(
                 notify_ui: 0,
             }
         } else {
-            // Standard EcoCore background mode:
+            // Standard power policy background mode:
             PowerDecision {
                 poll_timeout_ms: if sync_output { 64 } else { -1 },
                 nice_level: 10,

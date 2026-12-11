@@ -7,13 +7,13 @@ import android.graphics.RectF
 import android.text.style.ReplacementSpan
 import kotlin.math.roundToInt
 
-// ColorBlendr Basic Seed Swatches (ColorSpec 2026)
+// Basic Seed Swatches (OKLCH)
 internal data class SeedColorOption(
     val name: String,
     val seedArgb: Int
 )
 
-internal val COLORBLENDR_SEEDS = arrayOf(
+internal val ACCENT_SEEDS = arrayOf(
     SeedColorOption("Monochrome", 0xFF8E9199.toInt()),
     SeedColorOption("Ocean Blue", 0xFF5179A9.toInt()),
     SeedColorOption("Emerald Mint", 0xFF34846F.toInt()),
@@ -26,7 +26,7 @@ internal val COLORBLENDR_SEEDS = arrayOf(
     SeedColorOption("OrchidPlum", 0xFF9B6593.toInt())
 )
 
-// Only the 4 requested Material 3 ColorSpec 2026 Palette Styles
+// Only the 4 requested Material 3 OKLCH Palette Styles
 internal data class MonetStyleOption(
     val index: Int,
     val title: String,
@@ -60,7 +60,7 @@ internal const val KEY_SSH_SERVERS_V2 = "ssh_servers_v2"
 internal const val KEY_SSH_SERVERS_V1 = "ssh_servers_v1"
 internal const val KEY_LOCAL_STARTUP_CMD = "local_startup_cmd_v1"
 
-internal const val COLOR_EXPRESSIVE_PILL_BG = 0xFF141821.toInt()
+internal const val COLOR_PILL_BG = 0xFF141821.toInt()
 internal const val COLOR_PING_GOOD = 0xFF4CAF50.toInt()
 internal const val COLOR_PING_WARN = 0xFFFFB74D.toInt()
 

@@ -1137,7 +1137,7 @@ fn run_telemetry() -> io::Result<()> {
     let now_utc = sh_out("date -u '+%Y-%m-%d %H:%M:%S UTC'");
     let md = format!(
         "# ✦ MTermux Release — Build & Dependency Telemetry\n\n\
-         > **Material 3 Expressive Edition (`com.mtermux`, Hybrid Rust + C++26 Core)** • Built on `{now_utc}`\n\n\
+         > **Material 3 Edition (`com.mtermux`, Hybrid Rust + C++26 Core)** • Built on `{now_utc}`\n\n\
          ## 1. Выходные артефакты (Release Artifacts)\n\
          | Файл | Размер | SHA-256 / Статус |\n\
          | :--- | :--- | :--- |\n\

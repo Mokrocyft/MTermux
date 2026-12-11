@@ -321,7 +321,7 @@ static bool zlibInflateRawCallback(
 }
 
 // Delegated to pure Rust (`bootstrap_installer.rs`)
-static bool extractBootstrapInCpp26(const uint8_t* zipData, size_t zipSize) noexcept {
+static bool extractBootstrapArchive(const uint8_t* zipData, size_t zipSize) noexcept {
     return mtermux_rs_extract_bootstrap_zip(zipData, zipSize, &zlibInflateRawCallback);
 }
 
@@ -344,7 +344,7 @@ static bool isWordChar(uint32_t cp) noexcept {
     return mtermux_rs_is_word_char(cp);
 }
 
-class NeoTerminalEngine {
+class TerminalEngine {
 public:
     mutable pthread_mutex_t mMutex;
     int mRows;
@@ -418,7 +418,7 @@ public:
     pthread_t mReaderThread{};
     bool mThreadStarted = false;
 
-    NeoTerminalEngine(int rows, int cols, int maxScrollback, bool isRoot)
+    TerminalEngine(int rows, int cols, int maxScrollback, bool isRoot)
         : mRows(std::max(2, rows)),
           mCols(std::max(4, cols)),
           mMaxScrollback(std::max(100, maxScrollback)),
@@ -436,7 +436,7 @@ public:
         mScrollback.reserve(256);
     }
 
-    ~NeoTerminalEngine() {
+    ~TerminalEngine() {
         stopSession();
         pthread_mutex_destroy(&mMutex);
     }
@@ -1527,7 +1527,7 @@ public:
     }
 
     static void* readerThreadEntry(void* arg) {
-        static_cast<NeoTerminalEngine*>(arg)->readerLoop();
+        static_cast<TerminalEngine*>(arg)->readerLoop();
         return nullptr;
     }
 
@@ -1699,7 +1699,7 @@ public:
 };
 
 static bool startSessionProcess(
-    NeoTerminalEngine* engine,
+    TerminalEngine* engine,
     const char* nativeLibDir,
     int rows,
     int cols,
@@ -1888,13 +1888,13 @@ static bool startSessionProcess(
     engine->mShellPid = static_cast<int>(pid);
     engine->mRunning.store(true, std::memory_order_release);
 
-    if (pthread_create(&engine->mReaderThread, nullptr, &NeoTerminalEngine::readerThreadEntry, engine) == 0) {
+    if (pthread_create(&engine->mReaderThread, nullptr, &TerminalEngine::readerThreadEntry, engine) == 0) {
         engine->mThreadStarted = true;
     }
     return true;
 }
 
-static void restartEngineIfExited(NeoTerminalEngine* engine, const char* nativeLibDir) noexcept {
+static void restartEngineIfExited(TerminalEngine* engine, const char* nativeLibDir) noexcept {
     if (!engine || engine->mRunning.load(std::memory_order_acquire)) return;
     engine->stopSession();
     engine->lock();
@@ -1908,28 +1908,28 @@ static void restartEngineIfExited(NeoTerminalEngine* engine, const char* nativeL
 }
 
 static pthread_mutex_t gGlobalMutex = PTHREAD_MUTEX_INITIALIZER;
-static std::vector<std::shared_ptr<NeoTerminalEngine>> gSessions;
+static std::vector<std::shared_ptr<TerminalEngine>> gSessions;
 static int gActiveIdx = -1;
 static std::string gNativeLibDir;
 static std::atomic<int> gBootstrapState{0};
 static bool gCtrlArmed = false;
 static bool gAltArmed  = false;
 
-static std::shared_ptr<NeoTerminalEngine> activeEngineLocked() noexcept {
+static std::shared_ptr<TerminalEngine> activeEngineLocked() noexcept {
     if (gActiveIdx >= 0 && gActiveIdx < static_cast<int>(gSessions.size())) {
         return gSessions[static_cast<size_t>(gActiveIdx)];
     }
     return nullptr;
 }
 
-static std::shared_ptr<NeoTerminalEngine> getActiveEngineSafe() noexcept {
+static std::shared_ptr<TerminalEngine> getActiveEngineSafe() noexcept {
     pthread_mutex_lock(&gGlobalMutex);
     auto eng = activeEngineLocked();
     pthread_mutex_unlock(&gGlobalMutex);
     return eng;
 }
 
-static bool sendKeyCodeInternal(NeoTerminalEngine* engine, int keyCode, int metaState) noexcept {
+static bool sendKeyCodeInternal(TerminalEngine* engine, int keyCode, int metaState) noexcept {
     if (!engine) return false;
     bool appCursor = (engine->mModes.load(std::memory_order_relaxed) & MODE_APP_CURSOR_KEYS) != 0;
     uint8_t buf[32];
@@ -1941,7 +1941,7 @@ static bool sendKeyCodeInternal(NeoTerminalEngine* engine, int keyCode, int meta
     return false;
 }
 
-static void sendCodepointInternal(NeoTerminalEngine* engine, int codepoint, bool ctrlDown, bool altDown) noexcept {
+static void sendCodepointInternal(TerminalEngine* engine, int codepoint, bool ctrlDown, bool altDown) noexcept {
     if (!engine) return;
     uint8_t buf[16];
     size_t n = mtermux_rs_encode_codepoint(static_cast<uint32_t>(codepoint), ctrlDown, altDown, buf, sizeof(buf));
@@ -1958,7 +1958,7 @@ static void* bootstrapWorkerThread(void* /*arg*/) {
                    (lstat("/data/data/com.mtermux/file/usr/bin/.mtermux-real/bash", &realBashSt) == 0);
     bool hasDpkgStatus = (access("/data/data/com.mtermux/file/usr/var/lib/dpkg/status", R_OK) == 0);
     if ((!hasBash || !hasDpkgStatus) && blob_size > 0) {
-        extracted = extractBootstrapInCpp26(
+        extracted = extractBootstrapArchive(
             reinterpret_cast<const uint8_t*>(blob),
             static_cast<size_t>(blob_size)
         );
@@ -2032,7 +2032,7 @@ JNIEXPORT jint JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeNewSession(
     JNIEnv* /*env*/, jclass /*clazz*/, jboolean asRoot, jint rows, jint cols, jint cellW, jint cellH) {
     pthread_mutex_lock(&gGlobalMutex);
-    auto engine = std::make_shared<NeoTerminalEngine>(rows, cols, gDefaultMaxScrollback, asRoot == JNI_TRUE);
+    auto engine = std::make_shared<TerminalEngine>(rows, cols, gDefaultMaxScrollback, asRoot == JNI_TRUE);
     std::string libDir = gNativeLibDir;
     gSessions.push_back(engine);
     gActiveIdx = static_cast<int>(gSessions.size()) - 1;
@@ -2057,7 +2057,7 @@ Java_com_mtermux_app_TermuxActivity_nativeSwitchSession(JNIEnv* /*env*/, jclass 
 
 JNIEXPORT jint JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeCloseSession(JNIEnv* /*env*/, jclass /*clazz*/, jint index) {
-    std::shared_ptr<NeoTerminalEngine> toClose;
+    std::shared_ptr<TerminalEngine> toClose;
     pthread_mutex_lock(&gGlobalMutex);
     if (index >= 0 && index < static_cast<int>(gSessions.size())) {
         toClose = gSessions[static_cast<size_t>(index)];
@@ -2085,7 +2085,7 @@ Java_com_mtermux_app_TermuxActivity_nativeCloseSession(JNIEnv* /*env*/, jclass /
 
 JNIEXPORT void JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeDestroyAll(JNIEnv* /*env*/, jclass /*clazz*/) {
-    std::vector<std::shared_ptr<NeoTerminalEngine>> oldSessions;
+    std::vector<std::shared_ptr<TerminalEngine>> oldSessions;
     pthread_mutex_lock(&gGlobalMutex);
     oldSessions.swap(gSessions);
     gActiveIdx = -1;
@@ -2115,7 +2115,7 @@ Java_com_mtermux_app_TermuxActivity_nativeGetActiveIndex(JNIEnv* /*env*/, jclass
 JNIEXPORT jboolean JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeIsSessionRoot(JNIEnv* /*env*/, jclass /*clazz*/, jint index) {
     pthread_mutex_lock(&gGlobalMutex);
-    std::shared_ptr<NeoTerminalEngine> eng =
+    std::shared_ptr<TerminalEngine> eng =
         (index >= 0 && index < static_cast<int>(gSessions.size())) ? gSessions[static_cast<size_t>(index)] : nullptr;
     pthread_mutex_unlock(&gGlobalMutex);
     bool r = (eng != nullptr) && eng->isCurrentlyRootOrSu();
@@ -2274,7 +2274,7 @@ Java_com_mtermux_app_TermuxActivity_nativeDispatchCustomKey(JNIEnv* env, jclass 
     std::string label(utf);
     env->ReleaseStringUTFChars(keyLabel, utf);
 
-    std::shared_ptr<NeoTerminalEngine> eng;
+    std::shared_ptr<TerminalEngine> eng;
     std::string libDir;
     bool ctrl = false;
     bool alt = false;
@@ -2486,7 +2486,7 @@ static int findPromptEndColOnRow(const Row& row, int cursorCol) noexcept {
 
 static jint packEngineRowRenderViaRust(
     JNIEnv* env,
-    const std::shared_ptr<NeoTerminalEngine>& engine,
+    const std::shared_ptr<TerminalEngine>& engine,
     jint screenRow,
     jint scrollOffset,
     jintArray outBgRuns,
@@ -2549,7 +2549,7 @@ static jint packEngineRowRenderViaRust(
 
 JNIEXPORT jint JNICALL
 Java_com_mtermux_app_TermuxActivity_nativePackRowRender(
-    JNIEnv* env, jclass /*clazz*/, jint screenRow, jint scrollOffset, jintArray outBgRuns, jintArray outGlyphs) {
+    JNIEnv* env, jclass /*clazz*/, jint scrollOffset, jint screenRow, jintArray outBgRuns, jintArray outGlyphs) {
     return packEngineRowRenderViaRust(env, getActiveEngineSafe(), screenRow, scrollOffset, outBgRuns, outGlyphs);
 }
 
@@ -2649,7 +2649,7 @@ static std::string trimCpp(const std::string& s) {
 }
 
 // Delegated to pure Rust (`ssh_net.rs`): 0600 atomic key staging & TOCTOU-safe one-shot AskPass
-[[nodiscard]] static std::string stagePrivateKeySecureCpp26(const std::string& rawInput) {
+[[nodiscard]] static std::string stagePrivateKeySecure(const std::string& rawInput) {
     char* staged = mtermux_rs_stage_private_key_secure(rawInput.c_str());
     std::string out = staged ? std::string(staged) : std::string();
     mtermux_rs_free_string(staged);
@@ -2712,7 +2712,7 @@ Java_com_mtermux_app_TermuxActivity_nativeBuildSshCommand(
         std::string trimmedKey = trimCpp(secret);
         keyToUse = trimmedKey;
         if (withAskPass || trimmedKey.rfind("/sdcard", 0) == 0 || trimmedKey.rfind("/storage", 0) == 0 || access(trimmedKey.c_str(), R_OK) != 0) {
-            std::string staged = stagePrivateKeySecureCpp26(trimmedKey);
+            std::string staged = stagePrivateKeySecure(trimmedKey);
             if (!staged.empty()) keyToUse = staged;
         }
     }
@@ -2805,7 +2805,7 @@ Java_com_mtermux_app_TermuxActivity_nativeListLocalDir(
 }
 
 // Delegated to pure Rust (`ssh_net.rs`): direct argv OpenSSH runner (zero sh -c, 14s watchdog)
-static bool runRemoteSftpCommandInternalCpp26(
+static bool runRemoteSftpCommandInternal(
     const std::string& host,
     int port,
     const std::string& user,
@@ -2849,7 +2849,7 @@ Java_com_mtermux_app_TermuxActivity_nativeExecRemoteSftp(
     std::string remoteSh = jstringToStdString(env, jRemoteShCmd);
 
     std::string res;
-    bool ok = runRemoteSftpCommandInternalCpp26(
+    bool ok = runRemoteSftpCommandInternal(
         host, static_cast<int>(port), user, static_cast<int>(authType), secret, jumpHost, remoteSh, res
     );
     std::string finalOut = (ok ? "OK\n" : "ERR\n") + res;
@@ -2869,70 +2869,24 @@ Java_com_mtermux_app_TermuxActivity_nativeListRemoteSftpDir(
     jstring jRemoteDir,
     jboolean showHidden,
     jstring jSearchQuery) {
-
-    std::string host = trimCpp(jstringToStdString(env, jHost));
-    std::string user = trimCpp(jstringToStdString(env, jUser));
+    std::string host = jstringToStdString(env, jHost);
+    std::string user = jstringToStdString(env, jUser);
     std::string secret = jstringToStdString(env, jSecret);
-    std::string jumpHost = trimCpp(jstringToStdString(env, jJumpHost));
-    std::string remoteDir = trimCpp(jstringToStdString(env, jRemoteDir));
-    if (remoteDir.empty()) remoteDir = "/";
-    std::string query = trimCpp(jstringToStdString(env, jSearchQuery));
-    for (char& c : query) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-
-    // Build POSIX-compliant remote listing wrapped in /bin/sh -c WITHOUT subshell around `cd`!
-    // Uses fast single-pass batch `stat -L -c` first (1 process for the whole directory!), with fallback loop for BSD/BusyBox.
-    std::string pattern = showHidden ? "* .*" : "*";
-    std::string innerPosixScript =
-        "if ! cd -- " + shellEscapeSingleCpp(remoteDir) + " 2>/dev/null; then cd -- \"$HOME\" 2>/dev/null || cd /; fi; "
-        "printf '@@PWD@@%s\\n' \"$(pwd)\"; "
-        "if stat -c '%F' . >/dev/null 2>&1; then "
-        "stat -L -c '@@E@@%F|%s|%Y|%A|%n' -- " + pattern + " 2>/dev/null; "
-        "stat -c '@@E@@%F|%s|%Y|%A|%n' -- " + pattern + " 2>/dev/null; "
-        "else "
-        "for f in " + pattern + "; do " +
-        std::string(R"sh([ "$f" = "." ] || [ "$f" = ".." ] || [ "$f" = "*" ] || [ "$f" = ".*" ] && continue; [ -e "$f" ] || [ -L "$f" ] || continue; stat -L -f '@@E@@%HT|%z|%m|%Sp|%N' -- "$f" 2>/dev/null || stat -f '@@E@@%HT|%z|%m|%Sp|%N' -- "$f" 2>/dev/null || (if [ -d "$f" ]; then printf '@@E@@directory|0|0|drwxr-xr-x|%s\n' "$f"; else printf '@@E@@file|0|0|-rw-r--r--|%s\n' "$f"; fi); done; )sh") +
-        "fi; true";
-    std::string remoteScript = "sh -c " + shellEscapeSingleCpp(innerPosixScript);
-
-    std::string rawOut;
-    if (!runRemoteSftpCommandInternalCpp26(
-            host, static_cast<int>(port), user, static_cast<int>(authType), secret, jumpHost, remoteScript, rawOut)) {
-        std::string errOut = "ERR\n" + rawOut;
-        return toJStringSafe(env, errOut);
-    }
-
-    char* parsed = mtermux_rs_parse_sftp_listing(
-        rawOut.data(),
-        rawOut.size(),
-        remoteDir.c_str(),
-        query.c_str());
-    std::string out = parsed ? std::string(parsed) : ("OK\n" + remoteDir + "\n");
-    mtermux_rs_free_string(parsed);
+    std::string jumpHost = jstringToStdString(env, jJumpHost);
+    std::string remoteDir = jstringToStdString(env, jRemoteDir);
+    std::string query = jstringToStdString(env, jSearchQuery);
+    char* res = mtermux_rs_list_remote_sftp_dir(
+        host.c_str(), static_cast<int32_t>(port), user.c_str(),
+        static_cast<int32_t>(authType), secret.c_str(), jumpHost.c_str(),
+        remoteDir.c_str(), showHidden == JNI_TRUE, query.c_str());
+    std::string out = res ? std::string(res) : std::string("ERR\n");
+    mtermux_rs_free_string(res);
     return toJStringSafe(env, out);
 }
 
 JNIEXPORT jstring JNICALL
 Java_com_mtermux_app_TermuxActivity_nativeGetInstalledPackages(JNIEnv* env, jclass /*clazz*/) {
-    std::string statusPath = std::string(PREFIX_PATH) + "/var/lib/dpkg/status";
-    int fd = open(statusPath.c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return toJStringSafe(env, std::string(""));
-
-    struct stat st{};
-    if (fstat(fd, &st) != 0 || st.st_size <= 0) {
-        close(fd);
-        return toJStringSafe(env, std::string(""));
-    }
-    std::string content(static_cast<size_t>(st.st_size), '\0');
-    size_t totalRead = 0;
-    while (totalRead < content.size()) {
-        ssize_t r = read(fd, content.data() + totalRead, content.size() - totalRead);
-        if (r <= 0) break;
-        totalRead += static_cast<size_t>(r);
-    }
-    close(fd);
-    content.resize(totalRead);
-
-    char* parsed = mtermux_rs_parse_dpkg_status(content.data(), content.size());
+    char* parsed = mtermux_rs_get_installed_packages(PREFIX_PATH);
     std::string out = parsed ? std::string(parsed) : std::string();
     mtermux_rs_free_string(parsed);
     return toJStringSafe(env, out);
@@ -3117,54 +3071,14 @@ Java_com_mtermux_app_TermuxActivity_nativeStageKeyOrParseFileZillaXml(
     jboolean isFileZillaXml
 ) {
     std::string input = jstringToStdString(env, jInput);
-    if (!isFileZillaXml) {
-        std::string staged = stagePrivateKeySecureCpp26(input);
-        return toJStringSafe(env, staged);
-    }
-
-    // Parse FileZilla <Server>...</Server> blocks via Rust core (`rust/mtermux-core-rs/src/ssh.rs`)
-    char* rawRows = mtermux_rs_parse_filezilla_xml_raw(input.c_str());
-    std::string rawStr = rawRows ? std::string(rawRows) : std::string();
-    mtermux_rs_free_string(rawRows);
-
-    std::string out;
-    size_t pos = 0;
-    while (pos < rawStr.size()) {
-        size_t nl = rawStr.find('\n', pos);
-        if (nl == std::string::npos) nl = rawStr.size();
-        std::string_view line(rawStr.data() + pos, nl - pos);
-        pos = nl + 1;
-        if (line.empty()) continue;
-
-        std::vector<std::string> cols;
-        size_t cpos = 0;
-        for (int k = 0; k < 6; ++k) {
-            size_t tab = line.find('\t', cpos);
-            if (tab == std::string_view::npos) {
-                cols.emplace_back(line.substr(cpos));
-                break;
-            }
-            cols.emplace_back(line.substr(cpos, tab - cpos));
-            cpos = tab + 1;
-        }
-        if (cols.size() >= 6) {
-            const std::string& name = cols[0];
-            const std::string& host = cols[1];
-            const std::string& port = cols[2];
-            const std::string& user = cols[3];
-            const std::string& keyfile = cols[4];
-            const std::string& pass = cols[5];
-            std::string stagedKey = !keyfile.empty() ? stagePrivateKeySecureCpp26(keyfile) : "";
-            std::string authType = (!stagedKey.empty() || !keyfile.empty()) ? "1" : "0";
-            std::string secret = !stagedKey.empty() ? stagedKey : (!keyfile.empty() ? keyfile : pass);
-            out += name + "\t" + host + "\t" + port + "\t" + user + "\t" + authType + "\t" + secret + "\n";
-        }
-    }
+    char* res = mtermux_rs_stage_key_or_parse_filezilla(input.c_str(), isFileZillaXml == JNI_TRUE);
+    std::string out = res ? std::string(res) : std::string();
+    mtermux_rs_free_string(res);
     return toJStringSafe(env, out);
 }
 
 // ============================================================================
-// Unified Animation Engine, Liquid Geometry, Chmod & Directory Weight
+// Unified Animation Engine, Geometry, Chmod & Directory Weight
 // Delegated to memory-safe Rust core (`rust/mtermux-core-rs/src/{anim,fs_utils}.rs`).
 // ============================================================================
 JNIEXPORT jfloat JNICALL
@@ -3236,9 +3150,9 @@ Java_com_mtermux_app_TermuxActivity_nativeConvertChmodInfo(
 // ============================================================================
 // Dual-Pane / Split-Screen Session-Indexed C++26 JNI Methods
 // ============================================================================
-static std::shared_ptr<NeoTerminalEngine> getEngineAtIndexSafe(int index) {
+static std::shared_ptr<TerminalEngine> getEngineAtIndexSafe(int index) {
     pthread_mutex_lock(&gGlobalMutex);
-    std::shared_ptr<NeoTerminalEngine> eng =
+    std::shared_ptr<TerminalEngine> eng =
         (index >= 0 && index < static_cast<int>(gSessions.size()))
             ? gSessions[static_cast<size_t>(index)]
             : nullptr;
@@ -3257,7 +3171,7 @@ Java_com_mtermux_app_TermuxActivity_nativeResizeSessionAt(
     jint cellH
 ) {
     pthread_mutex_lock(&gGlobalMutex);
-    std::shared_ptr<NeoTerminalEngine> eng =
+    std::shared_ptr<TerminalEngine> eng =
         (index >= 0 && index < static_cast<int>(gSessions.size()))
             ? gSessions[static_cast<size_t>(index)]
             : nullptr;
@@ -3301,7 +3215,7 @@ Java_com_mtermux_app_TermuxActivity_nativeGetSessionCursorState(
 
 JNIEXPORT jint JNICALL
 Java_com_mtermux_app_TermuxActivity_nativePackSessionRowRender(
-    JNIEnv* env, jclass /*clazz*/, jint index, jint screenRow, jint scrollOffset, jintArray outBgRuns, jintArray outGlyphs) {
+    JNIEnv* env, jclass /*clazz*/, jint index, jint scrollOffset, jint screenRow, jintArray outBgRuns, jintArray outGlyphs) {
     return packEngineRowRenderViaRust(env, getEngineAtIndexSafe(static_cast<int>(index)), screenRow, scrollOffset, outBgRuns, outGlyphs);
 }
 

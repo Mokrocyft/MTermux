@@ -1,4 +1,4 @@
-//! HyperSSH 2026 — Pure Rust Native SSH / SFTP Networking Stack for MTermux (`com.mtermux`).
+//! SSH / SFTP networking for MTermux (`com.mtermux`).
 //!
 //! - Direct `argv` execution via `std::process::Command` (zero `sh -c` shell injection)
 //! - Deterministic FNV-1a 64-bit ControlMaster mux path (safe within Android's 108-byte `sun_path`)
@@ -584,4 +584,107 @@ pub fn run_remote_sftp_command(
         &safe_jump,
         remote_sh,
     )
+}
+
+/// Lists a remote directory over SSH using a single-pass POSIX `stat` command
+/// (with BSD/BusyBox fallback) and returns the parsed `OK\n<dir>\n...` or `ERR\n<msg>` payload.
+pub fn list_remote_sftp_dir(
+    host: &str,
+    port: i32,
+    user: &str,
+    auth_type: i32,
+    secret: &str,
+    jump_host: &str,
+    remote_dir: &str,
+    show_hidden: bool,
+    search_query: &str,
+) -> String {
+    let host_t = host.trim();
+    let user_t = user.trim();
+    let jump_t = jump_host.trim();
+    let dir_t = {
+        let d = remote_dir.trim();
+        if d.is_empty() { "/" } else { d }
+    };
+    let query_lower = search_query.trim().to_ascii_lowercase();
+    let pattern = if show_hidden { "* .*" } else { "*" };
+    let esc_dir = crate::ssh::shell_escape_single(dir_t);
+
+    let inner_posix = format!(
+        concat!(
+            "if ! cd -- {} 2>/dev/null; then cd -- \"$HOME\" 2>/dev/null || cd /; fi; ",
+            "printf '@@PWD@@%s\\n' \"$(pwd)\"; ",
+            "if stat -c '%F' . >/dev/null 2>&1; then ",
+            "stat -L -c '@@E@@%F|%s|%Y|%A|%n' -- {} 2>/dev/null; ",
+            "stat -c '@@E@@%F|%s|%Y|%A|%n' -- {} 2>/dev/null; ",
+            "else ",
+            "for f in {}; do ",
+            "[ \"$f\" = \".\" ] || [ \"$f\" = \"..\" ] || [ \"$f\" = \"*\" ] || [ \"$f\" = \".*\" ] && continue; ",
+            "[ -e \"$f\" ] || [ -L \"$f\" ] || continue; ",
+            "stat -L -f '@@E@@%HT|%z|%m|%Sp|%N' -- \"$f\" 2>/dev/null || ",
+            "stat -f '@@E@@%HT|%z|%m|%Sp|%N' -- \"$f\" 2>/dev/null || ",
+            "(if [ -d \"$f\" ]; then printf '@@E@@directory|0|0|drwxr-xr-x|%s\\n' \"$f\"; ",
+            "else printf '@@E@@file|0|0|-rw-r--r--|%s\\n' \"$f\"; fi); done; ",
+            "fi; true"
+        ),
+        esc_dir, pattern, pattern, pattern
+    );
+    let remote_script = format!("sh -c {}", crate::ssh::shell_escape_single(&inner_posix));
+
+    let (ok, raw_out) = run_remote_sftp_command(host_t, port, user_t, auth_type, secret, jump_t, &remote_script);
+    if ok {
+        crate::fs_utils::parse_sftp_listing(&raw_out, dir_t, &query_lower)
+    } else {
+        format!("ERR\n{}", raw_out)
+    }
+}
+
+/// Stages a single private key (when `is_filezilla_xml == false`) or parses a FileZilla XML
+/// export and stages each referenced private key securely, returning TSV rows.
+pub fn stage_key_or_parse_filezilla(input: &str, is_filezilla_xml: bool) -> String {
+    if !is_filezilla_xml {
+        return stage_private_key_secure(input);
+    }
+    let raw = crate::ssh::parse_filezilla_xml_raw(input);
+    let mut out = String::with_capacity(raw.len());
+    for line in raw.lines() {
+        if line.is_empty() {
+            continue;
+        }
+        let cols: Vec<&str> = line.splitn(6, '\t').collect();
+        if cols.len() >= 6 {
+            let name = cols[0];
+            let host = cols[1];
+            let port = cols[2];
+            let user = cols[3];
+            let keyfile = cols[4];
+            let pass = cols[5];
+            let staged_key = if !keyfile.is_empty() {
+                stage_private_key_secure(keyfile)
+            } else {
+                String::new()
+            };
+            let auth_type = if !staged_key.is_empty() || !keyfile.is_empty() { "1" } else { "0" };
+            let secret = if !staged_key.is_empty() {
+                staged_key.as_str()
+            } else if !keyfile.is_empty() {
+                keyfile
+            } else {
+                pass
+            };
+            out.push_str(name);
+            out.push('\t');
+            out.push_str(host);
+            out.push('\t');
+            out.push_str(port);
+            out.push('\t');
+            out.push_str(user);
+            out.push('\t');
+            out.push_str(auth_type);
+            out.push('\t');
+            out.push_str(secret);
+            out.push('\n');
+        }
+    }
+    out
 }

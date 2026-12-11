@@ -1,4 +1,4 @@
-//! HyperNet 2026 — Pure Rust RFC 8305 Happy Eyeballs v2 Engine with
+//! RFC 8305 Happy Eyeballs v2 networking with
 //! TTL DNS/Winning-IP Cache, IPv6/IPv4 Interleaving, and Lock-Free Early Winner Cancel.
 
 use std::collections::HashMap;

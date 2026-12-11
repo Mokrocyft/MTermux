@@ -1,4 +1,4 @@
-//! Pure Rust Zero-Allocation UI Localization Engine (RU / UK / EN / DE / ES / FR / PL / PT / TR / ZH).
+//! Pure Rust UI Localization Engine (RU / UK / EN / DE / ES / FR / PL / PT / TR / ZH).
 //! Uses compile-time sorted static slice tables with `binary_search_by_key` for O(log N) lookups
 //! and zero JVM HashMap/Pair startup overhead.
 

@@ -1,4 +1,4 @@
-//! Material 3 Expressive ColorSpec 2026 Perceptual OKLCH Dynamic Scheme Engine.
+//! Material 3 OKLCH Perceptual OKLCH Dynamic Scheme Engine.
 //! Supports styles: 0 = Tonal Spot, 1 = Neutral, 2 = Vibrant, 3 = Expressive.
 
 use std::f32::consts::PI;

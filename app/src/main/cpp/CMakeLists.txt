@@ -74,7 +74,7 @@ target_compile_options(mtermux-redirect PRIVATE
 )
 
 # Use ARMv8.2-A with NEON/DotProd/FP16/Crypto instead of SVE2 to prevent SIGILL
-# on Qualcomm Oryon (Snapdragon 8 Elite / Gen 5) and other ARM64 SoCs without SVE2.
+# on ARM64 SoCs without SVE2.
 check_cxx_compiler_flag("-march=armv8.2-a+crypto+dotprod+fp16" HAS_ARMV8_2)
 if(HAS_ARMV8_2)
     target_compile_options(mtermux-core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-march=armv8.2-a+crypto+dotprod+fp16>)

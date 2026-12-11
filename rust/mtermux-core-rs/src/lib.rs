@@ -69,7 +69,7 @@ pub unsafe extern "C" fn mtermux_rs_free_i32_array(ptr: *mut i32, len: usize) {
     }
 }
 
-/// Generates 14 ARGB Material 3 ColorSpec 2026 OKLCH tokens into `out_tokens[0..14]`.
+/// Generates 14 ARGB Material 3 OKLCH OKLCH tokens into `out_tokens[0..14]`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mtermux_rs_generate_colorspec2026_palette(
     seed_argb: u32,
@@ -85,7 +85,7 @@ pub unsafe extern "C" fn mtermux_rs_generate_colorspec2026_palette(
     }
 }
 
-/// Computes 120 (x, y) pairs (240 floats) for the Material 3 Expressive LoadingIndicator polygon.
+/// Computes 120 (x, y) pairs (240 floats) for the Material 3 LoadingIndicator polygon.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mtermux_rs_compute_m3_loading_polygon(
     phase: f32,
@@ -104,13 +104,13 @@ pub unsafe extern "C" fn mtermux_rs_compute_m3_loading_polygon(
     }
 }
 
-/// Evaluates a Material 3 Expressive animation curve (`0..=5`).
+/// Evaluates a Material 3 animation curve (`0..=5`).
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_eval_anim_curve(curve_type: i32, raw_t: f32) -> f32 {
     anim::eval_anim_curve(curve_type, raw_t)
 }
 
-/// Computes `[clampedLeft, curW, scaleY]` for the Liquid Pill physics engine.
+/// Computes `[clampedLeft, curW, scaleY]` for the tab pill physics engine.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn mtermux_rs_compute_liquid_pill_step(
@@ -393,7 +393,7 @@ pub unsafe extern "C" fn mtermux_rs_is_safe_zip_entry(entry_ptr: *const c_char) 
 
 
 // ============================================================================
-// EcoCore Adaptive Power, VT Keys/Codepoint, Procedural Box-Drawing & Base64
+// power policy Adaptive Power, VT Keys/Codepoint, Procedural Box-Drawing & Base64
 // ============================================================================
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_power_set_background(in_background: bool) {
@@ -608,19 +608,19 @@ pub unsafe extern "C" fn mtermux_rs_parse_local_stat_lines(
 }
 
 
-/// Sets Android Power Saver mode in EcoCore v2.
+/// Sets Android Power Saver mode in power policy.
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_power_set_power_save(power_save: bool) {
     power::set_power_save_mode(power_save);
 }
 
-/// Records the latest monotonic timestamp (ms) of live PTY I/O activity for Smart EcoWake.
+/// Records the latest monotonic timestamp (ms) of live PTY I/O activity for idle WakeLock.
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_power_record_activity_ms(now_ms: i64) {
     power::record_pty_activity_ms(now_ms);
 }
 
-/// Returns true when Smart EcoWake should automatically release a held Partial WakeLock.
+/// Returns true when idle WakeLock should automatically release a held Partial WakeLock.
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_power_should_auto_release_wakelock(
     now_ms: i64,
@@ -957,6 +957,51 @@ pub unsafe extern "C" fn mtermux_rs_sanitize_env(
     into_c_string_ptr(joined)
 }
 
+
+/// Reads `<prefix>/var/lib/dpkg/status` and returns parsed TSV package rows.
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_get_installed_packages(prefix_ptr: *const c_char) -> *mut c_char {
+    let prefix = unsafe { c_str_or_empty(prefix_ptr) };
+    into_c_string_ptr(dpkg::get_installed_packages_from_prefix(prefix))
+}
+
+/// Lists a remote SFTP directory via SSH in a single pass and parses entries.
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_list_remote_sftp_dir(
+    host_ptr: *const c_char,
+    port: i32,
+    user_ptr: *const c_char,
+    auth_type: i32,
+    secret_ptr: *const c_char,
+    jump_host_ptr: *const c_char,
+    remote_dir_ptr: *const c_char,
+    show_hidden: bool,
+    search_query_ptr: *const c_char,
+) -> *mut c_char {
+    let out = ssh_net::list_remote_sftp_dir(
+        unsafe { c_str_or_empty(host_ptr) },
+        port,
+        unsafe { c_str_or_empty(user_ptr) },
+        auth_type,
+        unsafe { c_str_or_empty(secret_ptr) },
+        unsafe { c_str_or_empty(jump_host_ptr) },
+        unsafe { c_str_or_empty(remote_dir_ptr) },
+        show_hidden,
+        unsafe { c_str_or_empty(search_query_ptr) },
+    );
+    into_c_string_ptr(out)
+}
+
+/// Stages a private key or parses a FileZilla XML export and stages all referenced keys.
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_stage_key_or_parse_filezilla(
+    input_ptr: *const c_char,
+    is_filezilla_xml: bool,
+) -> *mut c_char {
+    let out = ssh_net::stage_key_or_parse_filezilla(unsafe { c_str_or_empty(input_ptr) }, is_filezilla_xml);
+    into_c_string_ptr(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1166,7 +1211,7 @@ Description: Fast grep alternative
     }
 
     #[test]
-    fn ecocore_power_governor_policies() {
+    fn power_governor_policies() {
         let fg_idle = power::decide_power_policy(false, false, false);
         assert_eq!(fg_idle.poll_timeout_ms, -1); // 0 Hz idle wakeup!
         assert_eq!(fg_idle.nice_level, 0);
@@ -1223,7 +1268,7 @@ Description: Fast grep alternative
     }
 
     #[test]
-    fn ecocore_v2_power_saver_and_ecowake() {
+    fn power_saver_and_idle_wakelock() {
         power::set_power_save_mode(true);
         let ultra = power::decide_power_policy(true, true, true);
         assert_eq!(ultra.nice_level, 15);
@@ -1234,7 +1279,7 @@ Description: Fast grep alternative
         let fg_saver = power::decide_power_policy(false, false, false);
         assert_eq!(fg_saver.nice_level, 2);
 
-        // Smart EcoWake idle auto-release
+        // idle WakeLock idle auto-release
         power::set_background_mode(true);
         power::record_pty_activity_ms(1_000);
         assert!(power::should_auto_release_wakelock(2_000, 0)); // 0 sessions -> drop
@@ -1270,7 +1315,7 @@ Description: Fast grep alternative
     }
 
     #[test]
-    fn hypernet_rfc8305_and_hyperssh_2026() {
+    fn rfc8305_and_ssh_net() {
         use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
         let addrs = vec![
@@ -1469,5 +1514,15 @@ Description: Fast grep alternative
         assert_eq!(gl_cnt, 3); // '$', 'l', 's'
         assert_eq!(bg[0], 2);
         assert_eq!(bg[1], 4);
+    }
+
+    #[test]
+    fn dpkg_prefix_and_filezilla_staging() {
+        // Non-existent prefix returns empty string safely
+        assert!(dpkg::get_installed_packages_from_prefix("/nonexistent_mtermux_test_dir").is_empty());
+        // FileZilla XML with password entry produces 6-column TSV with auth_type=0
+        let xml = "<FileZilla3><Servers><Server><Name>Prod</Name><Host>10.0.0.1</Host><Port>2222</Port><User>root</User></Server></Servers></FileZilla3>";
+        let rows = ssh_net::stage_key_or_parse_filezilla(xml, true);
+        assert_eq!(rows, "Prod\t10.0.0.1\t2222\troot\t0\t\n");
     }
 }

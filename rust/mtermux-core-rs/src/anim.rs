@@ -1,4 +1,4 @@
-//! Unified Animation Engine & Liquid Pill Physics (Material 3 Expressive).
+//! Unified Animation Engine & tab pill Physics (Material 3).
 
 use std::f32::consts::PI;
 

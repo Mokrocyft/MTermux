@@ -1,4 +1,4 @@
-//! Material 3 Expressive LoadingIndicator 6-Shape Tangent-Fillet RoundedPolygon Morphing Engine.
+//! Material 3 LoadingIndicator 6-Shape Tangent-Fillet RoundedPolygon Morphing Engine.
 
 use std::f32::consts::PI;
 use std::sync::OnceLock;

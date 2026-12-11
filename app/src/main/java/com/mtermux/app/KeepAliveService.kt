@@ -23,9 +23,9 @@ class KeepAliveService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var powerSaveReceiverRegistered = false
-    private val ecoWakeHandler = Handler(Looper.getMainLooper())
+    private val idleWakeHandler = Handler(Looper.getMainLooper())
 
-    private val ecoWakeCheckRunnable = object : Runnable {
+    private val idleWakeCheckRunnable = object : Runnable {
         override fun run() {
             if (!isWakeLockHeld()) return
             val shouldDrop = try {
@@ -34,10 +34,10 @@ class KeepAliveService : Service() {
                 false
             }
             if (shouldDrop) {
-                releaseSmartWakeLock()
+                releaseWakeLock()
                 updateNotificationSafely()
             } else {
-                ecoWakeHandler.postDelayed(this, ECOWAKE_POLL_INTERVAL_MS)
+                idleWakeHandler.postDelayed(this, IDLE_WAKELOCK_POLL_MS)
             }
         }
     }
@@ -73,24 +73,24 @@ class KeepAliveService : Service() {
         }
     }
 
-    private fun acquireSmartWakeLock() {
+    private fun acquireWakeLock() {
         try {
             if (isWakeLockHeld()) return
             val pm = getSystemService(PowerManager::class.java) ?: return
-            val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MTermux::EcoWakeLock").apply {
+            val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MTermux::WakeLock").apply {
                 setReferenceCounted(false)
-                // 4-hour hard safety ceiling; Smart EcoWake auto-drops much earlier if PTY is idle
+                // 4-hour hard safety ceiling; Idle WakeLock auto-drops much earlier if PTY is idle
                 acquire(4L * 60L * 60L * 1000L)
             }
             wakeLock = wl
-            ecoWakeHandler.removeCallbacks(ecoWakeCheckRunnable)
-            ecoWakeHandler.postDelayed(ecoWakeCheckRunnable, ECOWAKE_POLL_INTERVAL_MS)
+            idleWakeHandler.removeCallbacks(idleWakeCheckRunnable)
+            idleWakeHandler.postDelayed(idleWakeCheckRunnable, IDLE_WAKELOCK_POLL_MS)
         } catch (_: Throwable) {
         }
     }
 
-    private fun releaseSmartWakeLock() {
-        ecoWakeHandler.removeCallbacks(ecoWakeCheckRunnable)
+    private fun releaseWakeLock() {
+        idleWakeHandler.removeCallbacks(idleWakeCheckRunnable)
         try {
             wakeLock?.let { wl ->
                 if (wl.isHeld) wl.release()
@@ -159,16 +159,16 @@ class KeepAliveService : Service() {
         val wlHeld = isWakeLockHeld()
         val powerSave = isSystemPowerSaveMode()
         val wakeLabel = if (wlHeld) {
-            MTermuxI18n.translate(langCode, "EcoWake: ВКЛ", "EcoWake: ON", "EcoWake: УВІМК")
+            MTermuxI18n.translate(langCode, "WakeLock: ВКЛ", "WakeLock: ON", "WakeLock: УВІМК")
         } else {
-            MTermuxI18n.translate(langCode, "EcoWake: ВЫКЛ", "EcoWake: OFF", "EcoWake: ВИМК")
+            MTermuxI18n.translate(langCode, "WakeLock: ВЫКЛ", "WakeLock: OFF", "WakeLock: ВИМК")
         }
         val statusText = when {
             wlHeld -> MTermuxI18n.translate(
                 langCode,
-                "Сессий: $sessions · EcoWake (автосброс в простое)",
-                "Sessions: $sessions · EcoWake (auto-release on idle)",
-                "Сесій: $sessions · EcoWake (автоскидання у простої)"
+                "Сессий: $sessions · WakeLock (автосброс)",
+                "Sessions: $sessions · WakeLock (auto-release)",
+                "Сесій: $sessions · WakeLock (автоскидання)"
             )
             powerSave -> MTermuxI18n.translate(
                 langCode,
@@ -178,9 +178,9 @@ class KeepAliveService : Service() {
             )
             else -> MTermuxI18n.translate(
                 langCode,
-                "Сессий: $sessions · EcoCore (0 Гц в простое)",
-                "Sessions: $sessions · EcoCore (0 Hz idle)",
-                "Сесій: $sessions · EcoCore (0 Гц у простої)"
+                "Сессий: $sessions · Фоновый режим",
+                "Sessions: $sessions · Background",
+                "Сесій: $sessions · Фоновий режим"
             )
         }
 
@@ -209,7 +209,7 @@ class KeepAliveService : Service() {
     }
 
     private fun shutdownServiceAndNotification() {
-        releaseSmartWakeLock()
+        releaseWakeLock()
         unregisterPowerSaveReceiverSafely()
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -258,9 +258,9 @@ class KeepAliveService : Service() {
             }
             ACTION_TOGGLE_WAKELOCK -> {
                 if (isWakeLockHeld()) {
-                    releaseSmartWakeLock()
+                    releaseWakeLock()
                 } else {
-                    acquireSmartWakeLock()
+                    acquireWakeLock()
                 }
             }
         }
@@ -298,7 +298,7 @@ class KeepAliveService : Service() {
     }
 
     override fun onDestroy() {
-        releaseSmartWakeLock()
+        releaseWakeLock()
         unregisterPowerSaveReceiverSafely()
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -315,7 +315,7 @@ class KeepAliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
-        private const val ECOWAKE_POLL_INTERVAL_MS = 60_000L
+        private const val IDLE_WAKELOCK_POLL_MS = 60_000L
 
         fun refreshStatus(context: Context) {
             try {

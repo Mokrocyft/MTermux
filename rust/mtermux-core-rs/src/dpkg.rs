@@ -87,3 +87,12 @@ pub fn parse_dpkg_status(content: &str) -> String {
     }
     out
 }
+
+/// Reads `<prefix>/var/lib/dpkg/status` and returns parsed TSV package rows.
+pub fn get_installed_packages_from_prefix(prefix: &str) -> String {
+    let status_path = format!("{}/var/lib/dpkg/status", prefix.trim_end_matches('/'));
+    match std::fs::read_to_string(&status_path) {
+        Ok(content) if !content.is_empty() => parse_dpkg_status(&content),
+        _ => String::new(),
+    }
+}

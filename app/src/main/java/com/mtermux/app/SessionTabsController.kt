@@ -200,7 +200,7 @@ internal fun TermuxActivity.showTabContextMenu(tabIndex: Int) {
         rebuildTabs()
         terminalSurface.invalidateAllRows()
     }
-    val (mDlg, mSheet) = createExpressiveDialog(360)
+    val (mDlg, mSheet) = createSheetDialog(360)
     mSheet.addView(TextView(this).apply {
         text = tr("Сессия ${tabIndex + 1}", "Session ${tabIndex + 1}")
         setTextColor(COLOR_TEXT_BRIGHT)
