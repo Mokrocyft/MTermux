@@ -348,6 +348,59 @@ char* mtermux_rs_vt_get_transcript_text(const MTermuxVtEngine* ptr);
 void mtermux_rs_vt_set_max_scrollback(MTermuxVtEngine* ptr, int32_t max_lines);
 void mtermux_rs_vt_clear_sync_output(MTermuxVtEngine* ptr);
 
+
+// Pure Rust Session Manager, PTY & Core Dispatcher (`session_mgr.rs`)
+typedef void (*MtermuxSurfaceNotifyFn)(void);
+typedef bool (*MtermuxInflateRawFn)(const uint8_t* comp_ptr, size_t comp_len, uint8_t* out_ptr, size_t out_len);
+
+void mtermux_rs_mgr_set_callbacks(MtermuxSurfaceNotifyFn notify_cb, MtermuxInflateRawFn inflate_cb);
+int32_t mtermux_rs_mgr_init_and_poll_bootstrap(const char* native_lib_dir, const uint8_t* blob_ptr, size_t blob_len);
+int32_t mtermux_rs_mgr_new_session(bool as_root, int32_t rows, int32_t cols, int32_t cell_w, int32_t cell_h);
+void mtermux_rs_mgr_switch_session(int32_t index);
+int32_t mtermux_rs_mgr_close_session(int32_t index);
+void mtermux_rs_mgr_destroy_all(void);
+int32_t mtermux_rs_mgr_session_count(void);
+int32_t mtermux_rs_mgr_active_index(void);
+bool mtermux_rs_mgr_is_session_root(int32_t index);
+void mtermux_rs_mgr_resize_active(int32_t rows, int32_t cols, int32_t cell_w, int32_t cell_h);
+void mtermux_rs_mgr_resize_session_at(int32_t index, int32_t rows, int32_t cols, int32_t cell_w, int32_t cell_h);
+bool mtermux_rs_mgr_consume_frame_dirty(int32_t index);
+char* mtermux_rs_mgr_consume_osc52(void);
+void mtermux_rs_mgr_start_selection(int32_t scroll_offset, int32_t screen_col, int32_t screen_row);
+int32_t mtermux_rs_mgr_on_selection_touch(int32_t action, int32_t scroll_offset, float touch_x, float touch_y, float cell_w, float cell_h, float view_w, float view_h, float radius_px);
+bool mtermux_rs_mgr_get_selection_geom(int32_t scroll_offset, float cell_w, float cell_h, float view_w, float view_h, float radius_px, float* out_geom);
+bool mtermux_rs_mgr_stop_selection(void);
+bool mtermux_rs_mgr_is_selecting(void);
+void mtermux_rs_mgr_select_all(int32_t scroll_offset);
+char* mtermux_rs_mgr_get_selected_text(void);
+int32_t mtermux_rs_mgr_dispatch_custom_key(const char* label_ptr);
+int32_t mtermux_rs_mgr_modifier_mask(void);
+void mtermux_rs_mgr_send_text(const char* text_ptr, bool is_paste);
+int32_t mtermux_rs_mgr_send_key_event(int32_t key_code, int32_t unicode_char, int32_t meta_state);
+void mtermux_rs_mgr_send_mouse(int32_t button, int32_t col, int32_t row, bool pressed);
+int32_t mtermux_rs_mgr_get_scrollback(void);
+bool mtermux_rs_mgr_is_row_dirty(int32_t screen_row);
+void mtermux_rs_mgr_clear_dirty_flags(void);
+int32_t mtermux_rs_mgr_pack_row_render(int32_t index, int32_t scroll_offset, int32_t screen_row, int32_t* out_bg, size_t bg_cap, int32_t* out_gl, size_t gl_cap);
+void mtermux_rs_mgr_set_default_cursor_shape(int32_t shape);
+void mtermux_rs_mgr_set_max_scrollback(int32_t max_lines);
+void mtermux_rs_mgr_set_pre_delete_count(int32_t count);
+char* mtermux_rs_mgr_get_input_line_before_cursor(void);
+int32_t mtermux_rs_mgr_get_cursor_state(int32_t index);
+int32_t mtermux_rs_mgr_get_modes_mask(void);
+char* mtermux_rs_mgr_get_transcript_text(void);
+bool mtermux_rs_mgr_should_auto_release_wakelock(void);
+char* mtermux_rs_mgr_search_terminal(const char* query_ptr, int32_t max_matches);
+char* mtermux_rs_mgr_get_url_at_cell(int32_t scroll_offset, int32_t screen_row, int32_t col);
+char* mtermux_rs_mgr_list_local_dir_full(const char* dir_path_ptr, bool show_hidden, const char* query_ptr);
+char* mtermux_rs_mgr_build_ssh_command_full(
+    const char* host_ptr, int32_t port, const char* user_ptr, int32_t auth_type,
+    const char* secret_ptr, const char* local_fwds_ptr, const char* remote_fwds_ptr,
+    const char* dynamic_port_ptr, const char* jump_host_ptr, int32_t keep_alive_sec,
+    bool tunnel_only_n, bool compression, bool forward_agent, bool ipv4_only,
+    const char* custom_flags_ptr, const char* startup_cmd_ptr, bool with_askpass
+);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

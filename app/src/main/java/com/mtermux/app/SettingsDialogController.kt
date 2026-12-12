@@ -1696,7 +1696,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                 subtitle = tr("Спец. доступ ко всем файлам и обычное разрешение хранилища", "All files special access and standard storage permission"),
                 icon = M3Icon.STORAGE,
                 index = 0,
-                total = 2
+                total = 3
             ) { showStoragePermissionsModal { rebuildHomeMenu() } }
         )
 
@@ -1708,9 +1708,93 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                 else tr("Разрешить работу в фоне без ограничений батареи", "Allow background activity without battery restrictions"),
                 icon = M3Icon.PING,
                 index = 1,
-                total = 2
+                total = 3
             ) {
                 requestIgnoreBatteryOptimizationsPermission()
+            }
+        )
+
+        homeContainer.addView(
+            makeMainSettingsNavCard(
+                title = tr("Бэкап и восстановление (JSON)", "Backup & restore (JSON)"),
+                subtitle = tr("Экспорт и импорт настроек, клавиш и SSH-профилей", "Export and import settings, extra keys, and SSH profiles"),
+                icon = M3Icon.DOWNLOAD,
+                index = 2,
+                total = 3
+            ) {
+                val (bDlg, bSheet) = createSheetDialog(360)
+                val backupFile = run {
+                    val pub = java.io.File("/sdcard/Download/mtermux_backup.json")
+                    if (pub.parentFile?.canWrite() == true) pub
+                    else java.io.File(getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: filesDir, "mtermux_backup.json")
+                }
+                bSheet.addView(tv(tr("Резервная копия настроек", "Settings backup"), sp = 17f, color = COLOR_TEXT_BRIGHT, bold = true) {
+                    setPadding(dp(4), 0, dp(4), dp(6))
+                })
+                bSheet.addView(tv(backupFile.absolutePath, sp = 11.5f, color = COLOR_TEXT_DIM, mono = true) {
+                    setPadding(dp(4), 0, dp(4), dp(12))
+                })
+                val expBtn = tv(tr("Экспортировать в JSON", "Export to JSON"), sp = 13.5f, color = uiOnAccent, bold = true, gravity = Gravity.CENTER) {
+                    setPadding(dp(16), dp(12), dp(16), dp(12))
+                    background = tonalBg(uiAccent, dp(16))
+                    layoutParams = llp(b = dp(8))
+                    setOnClickListener {
+                        triggerHaptic(0.9f)
+                        runCatching {
+                            val root = org.json.JSONObject()
+                            for ((k, v) in prefs.all) {
+                                val entry = org.json.JSONObject()
+                                when (v) {
+                                    is Boolean -> { entry.put("t", "b"); entry.put("v", v) }
+                                    is Int -> { entry.put("t", "i"); entry.put("v", v) }
+                                    is Float -> { entry.put("t", "f"); entry.put("v", v.toDouble()) }
+                                    is Long -> { entry.put("t", "l"); entry.put("v", v) }
+                                    is String -> { entry.put("t", "s"); entry.put("v", v) }
+                                }
+                                if (entry.has("t")) root.put(k, entry)
+                            }
+                            backupFile.parentFile?.mkdirs()
+                            backupFile.writeText(root.toString(2))
+                            toast(tr("Сохранено: ${backupFile.name}", "Saved: ${backupFile.name}"), true)
+                            bDlg.dismiss()
+                        }.onFailure { toast(tr("Ошибка экспорта: ${it.message}", "Export failed: ${it.message}"), true) }
+                    }
+                }
+                val impBtn = tv(tr("Импортировать из JSON", "Import from JSON"), sp = 13.5f, color = COLOR_TEXT_BRIGHT, bold = true, gravity = Gravity.CENTER) {
+                    setPadding(dp(16), dp(12), dp(16), dp(12))
+                    background = tonalBg(uiSurfaceHigh, dp(16))
+                    setOnClickListener {
+                        triggerHaptic(0.9f)
+                        if (!backupFile.exists()) {
+                            toast(tr("Файл бэкапа не найден", "Backup file not found"), true)
+                            return@setOnClickListener
+                        }
+                        runCatching {
+                            val root = org.json.JSONObject(backupFile.readText())
+                            val ed = prefs.edit()
+                            val keys = root.keys()
+                            while (keys.hasNext()) {
+                                val k = keys.next()
+                                val entry = root.optJSONObject(k) ?: continue
+                                when (entry.optString("t")) {
+                                    "b" -> ed.putBoolean(k, entry.optBoolean("v"))
+                                    "i" -> ed.putInt(k, entry.optInt("v"))
+                                    "f" -> ed.putFloat(k, entry.optDouble("v").toFloat())
+                                    "l" -> ed.putLong(k, entry.optLong("v"))
+                                    "s" -> ed.putString(k, entry.optString("v"))
+                                }
+                            }
+                            ed.apply()
+                            toast(tr("Настройки восстановлены — перезапуск…", "Settings restored — reloading…"), true)
+                            bDlg.dismiss()
+                            dlg.dismiss()
+                            recreate()
+                        }.onFailure { toast(tr("Ошибка импорта: ${it.message}", "Import failed: ${it.message}"), true) }
+                    }
+                }
+                bSheet.addView(expBtn)
+                bSheet.addView(impBtn)
+                bDlg.show()
             }
         )
     }

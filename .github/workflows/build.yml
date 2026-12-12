@@ -16,6 +16,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  rust-check:
+    name: Rust Tests & Clippy
+    runs-on: ubuntu-26.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@main
+
+      - name: Restore Rust Cargo & Target Cache
+        uses: actions/cache@main
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: mtermux-rust-check-v1-${{ runner.os }}-${{ hashFiles('rust/Cargo.toml', 'rust/**/Cargo.toml', 'rust/**/*.rs') }}
+          restore-keys: |
+            mtermux-rust-check-v1-${{ runner.os }}-
+
+      - name: Run Rust Unit Tests & Clippy
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable --component clippy
+          else
+            rustup component add clippy 2>/dev/null || true
+          fi
+          RUSTFLAGS="-D warnings" cargo test --manifest-path rust/Cargo.toml --workspace -- --nocapture
+          cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
+
   build:
     name: Build APK
     runs-on: ubuntu-26.04

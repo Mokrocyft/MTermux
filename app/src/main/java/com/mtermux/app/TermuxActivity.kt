@@ -65,6 +65,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.SurroundingText
 import android.view.inputmethod.TextAttribute
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.OverScroller
@@ -1307,193 +1308,6 @@ class TermuxActivity : Activity() {
      * Material 3 Choose Dialog (`SettingsChooseDialogFrame` + `RadioButton` + `SegmentedColumn`)
      * with zero border outlines.
      */
-    internal fun showChooseDialog(
-        title: String,
-        items: List<String>,
-        descriptions: List<String?> = emptyList(),
-        selectedIndex: Int,
-        onSelected: (Int) -> Unit
-    ) {
-        if (items.isEmpty()) return
-        val (dlg, sheet) = createSheetDialog(430)
-        sheet.setPadding(dp(22), dp(22), dp(22), dp(16))
-
-        var currentIndex = safeClampInt(selectedIndex, 0, max(0, items.lastIndex))
-
-        sheet.addView(tv(title, sp = 18.5f, color = COLOR_TEXT_BRIGHT, bold = true, gravity = Gravity.CENTER) {
-            setPadding(dp(8), 0, dp(8), dp(16))
-        })
-
-        val scroll = ScrollView(this).apply {
-            isVerticalScrollBarEnabled = false
-            layoutParams = llp()
-        }
-        val segCol = col {
-        }
-        scroll.addView(segCol)
-        sheet.addView(scroll)
-
-        class ChooseRowRef(
-            val index: Int,
-            val row: LinearLayout,
-            val bgDrawable: GradientDrawable,
-            val radioView: M3RadioButtonView,
-            val titleTv: TextView,
-            val descTv: TextView?
-        ) {
-            var morphAnim: ValueAnimator? = null
-
-            fun setSelectionAnimated(selected: Boolean) {
-                morphAnim?.cancel()
-                val startFill = (row.tag as? Int) ?: if (selected) uiSurfaceLow else uiAccentContainer
-                val targetFill = if (selected) uiAccentContainer else uiSurfaceLow
-                val startTextCol = titleTv.currentTextColor
-                val targetTextCol = if (selected) uiOnAccentContainer else COLOR_TEXT_BRIGHT
-                val startDescCol = descTv?.currentTextColor ?: COLOR_TEXT_DIM
-                val targetDescCol = if (selected) withAlpha(uiOnAccentContainer, 200) else COLOR_TEXT_DIM
-                titleTv.typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-
-                radioView.setCheckedAnimated(selected)
-
-                val outer = dpF(20f)
-                val activeOuter = dpF(22f)
-                val inner = dpF(5f)
-                val topR = if (index <= 0) outer else inner
-                val botR = if (index >= items.size - 1) outer else inner
-                val unselectedRadii = floatArrayOf(topR, topR, topR, topR, botR, botR, botR, botR)
-                val selectedRadii = floatArrayOf(activeOuter, activeOuter, activeOuter, activeOuter, activeOuter, activeOuter, activeOuter, activeOuter)
-
-                val startRadii = FloatArray(8)
-                val curR = bgDrawable.cornerRadii
-                if (curR != null && curR.size == 8) {
-                    System.arraycopy(curR, 0, startRadii, 0, 8)
-                } else {
-                    val defaultRad = if (selected) unselectedRadii else selectedRadii
-                    System.arraycopy(defaultRad, 0, startRadii, 0, 8)
-                }
-                val destRadii = if (selected) selectedRadii else unselectedRadii
-
-                morphAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-                    duration = 250L
-                    interpolator = aosp17SpatialInterpolator
-                    addUpdateListener { va ->
-                        val f = (va.animatedValue as Float).coerceIn(0f, 1f)
-                        val curColor = blendColor(startFill, targetFill, f)
-                        row.tag = curColor
-                        val curRadii = FloatArray(8) { rIdx ->
-                            startRadii[rIdx] + (destRadii[rIdx] - startRadii[rIdx]) * f
-                        }
-                        bgDrawable.cornerRadii = curRadii
-                        bgDrawable.setColor(curColor)
-                        titleTv.setTextColor(blendColor(startTextCol, targetTextCol, f))
-                        descTv?.setTextColor(blendColor(startDescCol, targetDescCol, f))
-                    }
-                    addListener(object : android.animation.AnimatorListenerAdapter() {
-                        private var isCancelled = false
-                        override fun onAnimationCancel(animation: android.animation.Animator) {
-                            isCancelled = true
-                        }
-                        override fun onAnimationEnd(animation: android.animation.Animator) {
-                            if (isCancelled) return
-                            row.tag = targetFill
-                            bgDrawable.cornerRadii = destRadii
-                            bgDrawable.setColor(targetFill)
-                            titleTv.setTextColor(targetTextCol)
-                            descTv?.setTextColor(targetDescCol)
-                        }
-                    })
-                    start()
-                }
-            }
-        }
-
-        val rowRefs = ArrayList<ChooseRowRef>()
-        for (i in items.indices) {
-            val isSel = (currentIndex == i)
-            val outer = dpF(18f)
-            val inner = dpF(5f)
-            val topR = if (i <= 0) outer else inner
-            val botR = if (i >= items.size - 1) outer else inner
-            val initialRadii = if (isSel) {
-                floatArrayOf(outer, outer, outer, outer, outer, outer, outer, outer)
-            } else {
-                floatArrayOf(topR, topR, topR, topR, botR, botR, botR, botR)
-            }
-            val initialFill = if (isSel) uiAccentContainer else uiSurfaceLow
-            val bg = GradientDrawable().apply {
-                setColor(initialFill)
-                cornerRadii = initialRadii
-            }
-            val row = row(Gravity.CENTER_VERTICAL) {
-                setPadding(dp(16), dp(14), dp(16), dp(14))
-                background = bg
-                tag = initialFill
-                layoutParams = llp(b = if (i < items.lastIndex) dp(2) else 0)
-                attachSmoothPressAnimation(this, 0.98f)
-            }
-
-            val radio = M3RadioButtonView(this, checked = isSel).apply {
-                layoutParams = llp(dp(24), dp(24), e = dp(14))
-            }
-            row.addView(radio)
-
-            val textCol = col {
-                layoutParams = llp(0, WC, 1f)
-            }
-            val titleTv = tv(items[i], sp = 14.5f) {
-                setTextColor(if (isSel) uiOnAccentContainer else COLOR_TEXT_BRIGHT)
-                typeface = if (isSel) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            }
-            textCol.addView(titleTv)
-
-            var descTv: TextView? = null
-            val desc = descriptions.getOrNull(i)
-            if (!desc.isNullOrBlank()) {
-                descTv = tv(desc, sp = 11.5f) {
-                    setTextColor(if (isSel) withAlpha(uiOnAccentContainer, 200) else COLOR_TEXT_DIM)
-                    setPadding(0, dp(2), 0, 0)
-                }
-                textCol.addView(descTv)
-            }
-            row.addView(textCol)
-
-            val ref = ChooseRowRef(i, row, bg, radio, titleTv, descTv)
-            rowRefs.add(ref)
-
-            row.setOnClickListener {
-                if (currentIndex == i) return@setOnClickListener
-                triggerHaptic(0.85f)
-                val oldIdx = currentIndex
-                currentIndex = i
-                rowRefs.getOrNull(oldIdx)?.setSelectionAnimated(false)
-                rowRefs.getOrNull(i)?.setSelectionAnimated(true)
-            }
-            segCol.addView(row)
-        }
-
-        val footer = row(Gravity.END or Gravity.CENTER_VERTICAL) { setPadding(0, dp(14), 0, 0) }
-        footer.addView(tv(tr("Отмена", "Cancel"), sp = 13.5f, color = uiAccent, bold = true) {
-            setPadding(dp(16), dp(10), dp(16), dp(10))
-            attachSmoothPressAnimation(this, 0.93f)
-            setOnClickListener {
-                triggerHaptic(0.75f)
-                dlg.dismiss()
-            }
-        })
-        footer.addView(tv(tr("ОК", "OK"), sp = 13.5f, color = uiOnAccent, bold = true) {
-            background = tonalBg(uiAccent, dp(18))
-            setPadding(dp(20), dp(9), dp(20), dp(9))
-            layoutParams = llp(WC, WC, s = dp(6))
-            attachSmoothPressAnimation(this, 0.93f)
-            setOnClickListener {
-                triggerHaptic(0.9f)
-                dlg.dismiss()
-                onSelected(currentIndex)
-            }
-        })
-        sheet.addView(footer)
-        dlg.show()
-    }
 
     internal inner class M3RadioButtonView(
         context: Context,
@@ -2071,193 +1885,7 @@ class TermuxActivity : Activity() {
         }
     }
 
-    internal fun makeSwitchCard(
-        icon: M3Icon,
-        title: String,
-        subtitle: String,
-        checked: Boolean,
-        index: Int = 0,
-        total: Int = 1,
-        isMasterSwitch: Boolean = false,
-        checkedSubtitle: String? = null,
-        uncheckedSubtitle: String? = null,
-        onToggle: (Boolean) -> Unit
-    ): LinearLayout {
-        return row(Gravity.CENTER_VERTICAL) {
-            setPadding(dp(18), dp(15), dp(18), dp(15))
-            val cardBgDrawable = if (isMasterSwitch) {
-                tonalBg(if (checked) uiAccentContainer else uiSurfaceLow, dp(28))
-            } else {
-                segmentedCardBg(index, total, uiSurfaceLow, 0, 22f, 5f)
-            }
-            background = cardBgDrawable
-            layoutParams = llp(b = if (isMasterSwitch) dp(12) else if (index < total - 1) dp(2) else dp(8))
 
-            val iconBoxBg = tonalBg(if (isMasterSwitch && checked) uiAccent else uiAccentContainer, dp(12))
-            val iconView = MaterialIconView(
-                this@TermuxActivity,
-                icon,
-                if (isMasterSwitch && checked) uiOnAccent else uiAccent,
-                20.5f,
-                2.05f
-            )
-            val iconBox = FrameLayout(this@TermuxActivity).apply {
-                background = iconBoxBg
-                layoutParams = llp(dp(40), dp(40), e = dp(14))
-                addView(iconView)
-            }
-            addView(iconBox)
-
-            val col = this@TermuxActivity.col {
-                layoutParams = llp(0, WC, 1f, e = dp(12))
-            }
-            val titleTv = this@TermuxActivity.tv(title, sp = 15.5f, bold = true) {
-                setTextColor(if (isMasterSwitch && checked) uiOnAccentContainer else COLOR_TEXT_BRIGHT)
-            }
-            val subTv = this@TermuxActivity.tv(subtitle, sp = 12.8f) {
-                setTextColor(if (isMasterSwitch && checked) withAlpha(uiOnAccentContainer, 215) else COLOR_TEXT_DIM)
-                typeface = mediumTypeface
-                setPadding(0, dp(2), 0, 0)
-            }
-            col.addView(titleTv)
-            col.addView(subTv)
-            addView(col)
-
-            var curColorProg = if (checked) 1f else 0f
-            var activeCardAnim: ValueAnimator? = null
-
-            fun animateMasterCardColors(toChecked: Boolean) {
-                if (checkedSubtitle != null && uncheckedSubtitle != null) {
-                    subTv.text = if (toChecked) checkedSubtitle else uncheckedSubtitle
-                }
-                activeCardAnim?.cancel()
-                val startP = curColorProg
-                val targetP = if (toChecked) 1f else 0f
-                val rotSign = if (toChecked) 1f else -1f
-                val startCardCol = if (toChecked) uiSurfaceLow else uiAccentContainer
-                val startIconBoxCol = if (toChecked) uiAccentContainer else uiAccent
-                val startIconTint = if (toChecked) uiAccent else uiOnAccent
-                val startTitleCol = if (toChecked) COLOR_TEXT_BRIGHT else uiOnAccentContainer
-                val startSubCol = if (toChecked) COLOR_TEXT_DIM else withAlpha(uiOnAccentContainer, 215)
-
-                activeCardAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-                    duration = 380L
-                    interpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
-                    addUpdateListener { va ->
-                        val t = safeClamp(va.animatedValue as Float, 0f, 1f)
-                        val p = startP + (targetP - startP) * t
-                        curColorProg = p
-                        // Smooth, gentle single-wave glide on the icon (never fast/jerky!)
-                        val wave = kotlin.math.sin(t * Math.PI.toFloat())
-                        iconBox.scaleX = 1f + 0.08f * wave
-                        iconBox.scaleY = 1f + 0.08f * wave
-                        iconView.rotation = rotSign * 14f * wave
-                        if (isMasterSwitch) {
-                            val endCardCol = if (toChecked) uiAccentContainer else uiSurfaceLow
-                            val endIconBoxCol = if (toChecked) uiAccent else uiAccentContainer
-                            val endIconTint = if (toChecked) uiOnAccent else uiAccent
-                            val endTitleCol = if (toChecked) uiOnAccentContainer else COLOR_TEXT_BRIGHT
-                            val endSubCol = if (toChecked) withAlpha(uiOnAccentContainer, 215) else COLOR_TEXT_DIM
-                            cardBgDrawable.setColor(blendColor(startCardCol, endCardCol, t))
-                            iconBoxBg.setColor(blendColor(startIconBoxCol, endIconBoxCol, t))
-                            iconView.tintColor = blendColor(startIconTint, endIconTint, t)
-                            iconView.invalidate()
-                            titleTv.setTextColor(blendColor(startTitleCol, endTitleCol, t))
-                            subTv.setTextColor(blendColor(startSubCol, endSubCol, t))
-                        }
-                    }
-                    addListener(object : android.animation.AnimatorListenerAdapter() {
-                        override fun onAnimationEnd(animation: android.animation.Animator) {
-                            iconBox.scaleX = 1f
-                            iconBox.scaleY = 1f
-                            iconView.rotation = 0f
-                        }
-                    })
-                    start()
-                }
-            }
-
-            val sw = ToggleSwitchView(this@TermuxActivity, checked) { newVal ->
-                animateMasterCardColors(newVal)
-                onToggle(newVal)
-            }.apply { layoutParams = llp(dp(52), dp(32)) }
-            addView(sw)
-
-            attachSmoothPressAnimation(this, 0.98f)
-            setOnClickListener {
-                triggerHaptic(0.85f)
-                val next = !sw.isCheckedState
-                sw.setCheckedAnimated(next, invokeCallback = true)
-            }
-        }
-    }
-
-    internal fun makeChooseCard(
-        icon: M3Icon,
-        title: String,
-        subtitle: String?,
-        items: List<String>,
-        descriptions: List<String?> = emptyList(),
-        selectedIndex: Int,
-        index: Int = 0,
-        total: Int = 1,
-        onSelected: (Int) -> Unit
-    ): LinearLayout {
-        var curSelIdx = selectedIndex
-        val currentValText = items.getOrNull(curSelIdx) ?: ""
-        return row(Gravity.CENTER_VERTICAL) {
-            setPadding(dp(18), dp(15), dp(18), dp(15))
-            background = segmentedCardBg(index, total, uiSurfaceLow, 0, 22f, 5f)
-            layoutParams = llp(b = if (index < total - 1) dp(2) else dp(8))
-
-            addView(
-                FrameLayout(this@TermuxActivity).apply {
-                    background = tonalBg(uiAccentContainer, dp(12))
-                    layoutParams = llp(dp(40), dp(40), e = dp(14))
-                    addView(MaterialIconView(this@TermuxActivity, icon, uiAccent, 20.5f, 2.05f))
-                }
-            )
-
-            val col = this@TermuxActivity.col {
-                layoutParams = llp(0, WC, 1f, e = dp(10))
-            }
-            col.addView(this@TermuxActivity.tv(title, sp = 15.5f, color = COLOR_TEXT_BRIGHT, bold = true))
-            if (!subtitle.isNullOrBlank()) {
-                col.addView(this@TermuxActivity.tv(subtitle, sp = 12.5f, color = COLOR_TEXT_DIM) {
-                    typeface = mediumTypeface
-                    setPadding(0, dp(2), 0, 0)
-                })
-            }
-            val valLabelTv = this@TermuxActivity.tv(currentValText, sp = 13f, color = uiAccent, bold = true) {
-                setPadding(0, dp(4), 0, 0)
-                visibility = if (currentValText.isNotBlank()) View.VISIBLE else View.GONE
-            }
-            col.addView(valLabelTv)
-            addView(col)
-
-            addView(
-                MaterialIconView(this@TermuxActivity, M3Icon.CHEVRON_RIGHT, COLOR_TEXT_DIM, 20f, 2.0f).apply {
-                    layoutParams = llp(dp(22), dp(22))
-                }
-            )
-
-            attachSmoothPressAnimation(this, 0.98f)
-            setOnClickListener {
-                triggerHaptic(0.85f)
-                showChooseDialog(
-                    title = title,
-                    items = items,
-                    descriptions = descriptions,
-                    selectedIndex = curSelIdx,
-                    onSelected = { chosen ->
-                        curSelIdx = chosen
-                        valLabelTv.text = items.getOrNull(chosen) ?: ""
-                        onSelected(chosen)
-                    }
-                )
-            }
-        }
-    }
 
     // Full-Screen AOSP Material 3 Settings Page with Predictive Back Gesture
     // (Two-layer Stage: Home Menu underneath + Sub-page on top for live preview!)
@@ -3196,6 +2824,7 @@ class TermuxActivity : Activity() {
                         val effTopY = computeEffectiveRow0Y()
                         val col = (e.x / cellWidth).toInt().coerceIn(0, max(0, cols - 1))
                         val row = kotlin.math.floor(((e.y - effTopY) / cellHeight).toDouble()).toInt()
+                        detectedSelectionUrl = nativeGetUrlAtCell(scrollOffset, row, col)
                         nativeStartTextSelection(scrollOffset, col, row)
                         if (copyOnSelect) {
                             val selTxt = nativeGetSelectedText()
@@ -3381,11 +3010,89 @@ class TermuxActivity : Activity() {
                 .show()
         }
 
+        private var detectedSelectionUrl: String = ""
+
+        internal fun showTerminalSearchDialog() {
+            val (dlg, sheet) = createSheetDialog(380)
+            sheet.addView(tv(tr("Поиск в терминале", "Search in terminal"), sp = 17f, color = COLOR_TEXT_BRIGHT, bold = true) {
+                setPadding(dp(4), 0, dp(4), dp(10))
+            })
+            val statusTv = tv(tr("Введите текст для поиска по буферу", "Enter text to search scrollback"), sp = 12f, color = COLOR_TEXT_DIM) {
+                setPadding(dp(4), 0, dp(4), dp(8))
+            }
+            val input = EditText(this@TermuxActivity).apply {
+                hint = tr("Поиск…", "Search…")
+                setHintTextColor(COLOR_TEXT_DIM)
+                setTextColor(COLOR_TEXT_BRIGHT)
+                sp(14f)
+                setSingleLine(true)
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                background = tonalBg(uiSurfaceHigh, dp(14))
+                layoutParams = llp(b = dp(10))
+            }
+            sheet.addView(input)
+            sheet.addView(statusTv)
+
+            var matches: List<Triple<Int, Int, Int>> = emptyList()
+            var matchIdx = 0
+
+            fun jumpToMatch(idx: Int) {
+                if (matches.isEmpty()) return
+                matchIdx = ((idx % matches.size) + matches.size) % matches.size
+                val (logicalY, col, _) = matches[matchIdx]
+                val maxSb = nativeGetActiveScrollback()
+                val targetOff = (-(logicalY - (rows / 3))).coerceIn(0, max(0, maxSb))
+                scrollOffset = targetOff
+                val screenRow = (logicalY + scrollOffset).coerceIn(0, max(0, rows - 1))
+                nativeStartTextSelection(scrollOffset, col, screenRow)
+                invalidateAllRows()
+                statusTv.text = tr("Совпадение ${matchIdx + 1} из ${matches.size}", "Match ${matchIdx + 1} of ${matches.size}")
+            }
+
+            fun runSearch() {
+                val q = input.text?.toString()?.trim().orEmpty()
+                if (q.isEmpty()) {
+                    matches = emptyList()
+                    statusTv.text = tr("Введите текст для поиска", "Enter search query")
+                    return
+                }
+                val raw = nativeSearchTerminal(q, 200)
+                matches = raw.lineSequence().mapNotNull { line ->
+                    val p = line.split('	')
+                    if (p.size >= 3) Triple(p[0].toIntOrNull() ?: 0, p[1].toIntOrNull() ?: 0, p[2].toIntOrNull() ?: 1) else null
+                }.toList()
+                if (matches.isEmpty()) {
+                    statusTv.text = tr("Ничего не найдено", "No matches found")
+                } else {
+                    jumpToMatch(0)
+                }
+            }
+
+            val btnRow = row(Gravity.END) { layoutParams = llp(t = dp(4)) }
+            fun addBtn(label: String, accent: Boolean = false, onClick: () -> Unit) {
+                btnRow.addView(tv(label, sp = 13f, color = if (accent) uiOnAccent else COLOR_TEXT_BRIGHT, bold = true) {
+                    setPadding(dp(14), dp(9), dp(14), dp(9))
+                    background = tonalBg(if (accent) uiAccent else uiSurfaceHigh, dp(14))
+                    layoutParams = llp(WC, WC, s = dp(8))
+                    setOnClickListener { triggerHaptic(0.8f); onClick() }
+                })
+            }
+            addBtn(tr("Назад", "Prev")) { if (matches.isEmpty()) runSearch() else jumpToMatch(matchIdx + 1) }
+            addBtn(tr("Вперёд", "Next")) { if (matches.isEmpty()) runSearch() else jumpToMatch(matchIdx - 1) }
+            addBtn(tr("Найти", "Find"), true) { runSearch() }
+            sheet.addView(btnRow)
+            dlg.show()
+            input.requestFocus()
+        }
+
         private fun showColorOsFloatingActionMode() {
             actionMode?.finish()
             val callback = object : ActionMode.Callback2() {
                 override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
                     val show = MenuItem.SHOW_AS_ACTION_IF_ROOM or MenuItem.SHOW_AS_ACTION_WITH_TEXT
+                    if (detectedSelectionUrl.isNotEmpty()) {
+                        menu.add(Menu.NONE, 5, Menu.NONE, tr("Открыть URL", "Open URL")).setShowAsAction(show)
+                    }
                     menu.add(Menu.NONE, ITEM_COPY, Menu.NONE, tr("Копировать", "Copy")).setShowAsAction(show)
                     menu.add(Menu.NONE, ITEM_PASTE, Menu.NONE, tr("Вставить", "Paste"))
                         .setEnabled(hasClipboardText())
@@ -3415,6 +3122,14 @@ class TermuxActivity : Activity() {
                             nativeSelectAll(scrollOffset)
                             invalidateAllRows()
                             actionMode?.invalidateContentRect()
+                        }
+                        5 -> {
+                            val url = detectedSelectionUrl
+                            stopTextSelection()
+                            if (url.startsWith("http://") || url.startsWith("https://")) {
+                                runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+                                    .onFailure { toast(tr("Не удалось открыть ссылку", "Cannot open URL")) }
+                            }
                         }
                         ITEM_SHARE -> {
                             val selected = nativeGetSelectedText()
@@ -5503,6 +5218,8 @@ class TermuxActivity : Activity() {
         @JvmStatic external fun nativeGetCursorState(): Int
         @JvmStatic external fun nativeGetModesMask(): Int
         @JvmStatic external fun nativeGetTranscriptText(): String
+        @JvmStatic external fun nativeSearchTerminal(query: String, maxMatches: Int): String
+        @JvmStatic external fun nativeGetUrlAtCell(scrollOffset: Int, screenRow: Int, col: Int): String
         @JvmStatic external fun nativeStartTextSelection(scrollOffset: Int, screenCol: Int, screenRow: Int)
         @JvmStatic external fun nativeOnSelectionTouchPx(
             action: Int,

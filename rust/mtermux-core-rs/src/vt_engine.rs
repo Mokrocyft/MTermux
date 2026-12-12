@@ -1716,4 +1716,288 @@ impl VtEngine {
         self.modes &= !MODE_SYNC_OUTPUT;
         self.frame_dirty = true;
     }
+
+    /// Case-insensitive substring search across scrollback and active screen.
+    /// Returns matches newest-first as `(logical_row, start_col, match_len)`.
+    pub fn search_text(&self, query: &str, max_matches: usize) -> Vec<(i32, i32, i32)> {
+        let q: Vec<char> = query.chars().flat_map(|c| c.to_lowercase()).collect();
+        if q.is_empty() || max_matches == 0 {
+            return Vec::new();
+        }
+        let sb_count = self.get_scrollback_count();
+        let mut results = Vec::new();
+        let mut row_chars: Vec<char> = Vec::with_capacity(self.cols as usize);
+        let mut row_cols: Vec<i32> = Vec::with_capacity(self.cols as usize);
+
+        for logical_y in ((-sb_count)..self.rows).rev() {
+            let row = self.get_row_by_logical_y(logical_y);
+            row_chars.clear();
+            row_cols.clear();
+            for (c_idx, cell) in row.cells.iter().enumerate() {
+                if (cell.flags & FLAG_WIDE_TRAIL) != 0 {
+                    continue;
+                }
+                let ch = char::from_u32(cell.codepoint).unwrap_or(' ');
+                for lc in ch.to_lowercase() {
+                    row_chars.push(lc);
+                    row_cols.push(c_idx as i32);
+                }
+            }
+            if row_chars.len() < q.len() {
+                continue;
+            }
+            let mut pos = row_chars.len() - q.len();
+            loop {
+                if row_chars[pos..pos + q.len()] == q[..] {
+                    let start_col = row_cols[pos];
+                    let end_col = row_cols[pos + q.len() - 1];
+                    let span = (end_col - start_col + 1).max(1);
+                    results.push((logical_y, start_col, span));
+                    if results.len() >= max_matches {
+                        return results;
+                    }
+                    if pos < q.len() {
+                        break;
+                    }
+                    pos -= q.len();
+                } else {
+                    if pos == 0 {
+                        break;
+                    }
+                    pos -= 1;
+                }
+            }
+        }
+        results
+    }
+
+    /// Extracts an `http://` or `https://` URL covering `(scroll_offset, screen_row, col)`,
+    /// automatically joining soft-wrapped continuation rows and stripping trailing punctuation.
+    pub fn url_at_cell(&self, scroll_offset: i32, screen_row: i32, col: i32) -> Option<String> {
+        if screen_row < 0 || screen_row >= self.rows || col < 0 || col >= self.cols {
+            return None;
+        }
+        let sb_count = self.get_scrollback_count();
+        let clamped_off = if self.is_alt() { 0 } else { scroll_offset.clamp(0, sb_count) };
+        let target_y = screen_row - clamped_off;
+
+        // Walk back to first row of a soft-wrapped line (up to 4 rows)
+        let mut start_y = target_y;
+        let mut steps = 0;
+        while start_y > -sb_count && steps < 4 {
+            let prev = self.get_row_by_logical_y(start_y - 1);
+            if !prev.wrapped {
+                break;
+            }
+            start_y -= 1;
+            steps += 1;
+        }
+
+        // Walk forward through wrapped continuation rows (up to 8 rows total)
+        let mut full = String::new();
+        let mut target_byte_idx: Option<usize> = None;
+        let mut y = start_y;
+        let max_y = (start_y + 8).min(self.rows);
+        while y < max_y {
+            let row = self.get_row_by_logical_y(y);
+            for (c_idx, cell) in row.cells.iter().enumerate() {
+                if y == target_y && c_idx as i32 == col {
+                    target_byte_idx = Some(full.len());
+                }
+                if (cell.flags & FLAG_WIDE_TRAIL) != 0 {
+                    continue;
+                }
+                let ch = char::from_u32(cell.codepoint).unwrap_or(' ');
+                full.push(ch);
+            }
+            if !row.wrapped {
+                break;
+            }
+            y += 1;
+        }
+
+        let hit = target_byte_idx?;
+        if hit >= full.len() {
+            return None;
+        }
+
+        // Scan all http:// and https:// tokens in `full`
+        let bytes = full.as_bytes();
+        let mut scan = 0usize;
+        while scan < bytes.len() {
+            let rest = &full[scan..];
+            let rel = match (rest.find("https://"), rest.find("http://")) {
+                (Some(a), Some(b)) => a.min(b),
+                (Some(a), None) => a,
+                (None, Some(b)) => b,
+                (None, None) => break,
+            };
+            let url_start = scan + rel;
+            let mut url_end = url_start;
+            while url_end < bytes.len() {
+                let b = bytes[url_end];
+                if b <= 0x20 || b == b'<' || b == b'>' || b == b'"' || b == b'\'' || b == b'`' {
+                    break;
+                }
+                url_end += 1;
+            }
+            // Strip common trailing punctuation not part of URLs
+            while url_end > url_start {
+                let last = bytes[url_end - 1];
+                if matches!(last, b'.' | b',' | b';' | b':' | b'!' | b'?' | b')' | b']' | b'}') {
+                    url_end -= 1;
+                } else {
+                    break;
+                }
+            }
+            if hit >= url_start && hit < url_end && url_end - url_start >= 10 {
+                return Some(full[url_start..url_end].to_string());
+            }
+            scan = url_end.max(url_start + 1);
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vt_core::{FLAG_BOLD, FLAG_ITALIC, FLAG_UNDERLINE};
+
+    fn row_text(vt: &VtEngine, logical_y: i32) -> String {
+        let r = vt.get_row_by_logical_y(logical_y);
+        let mut s = String::new();
+        for c in &r.cells {
+            if (c.flags & FLAG_WIDE_TRAIL) != 0 {
+                continue;
+            }
+            if let Some(ch) = char::from_u32(c.codepoint) {
+                s.push(ch);
+            }
+        }
+        s.trim_end().to_string()
+    }
+
+    #[test]
+    fn ascii_and_cursor_positioning() {
+        let mut vt = VtEngine::new(5, 20, 100, 0);
+        vt.process_stream(b"Hello\r\nWorld\x1b[1;7HMTermux");
+        assert_eq!(row_text(&vt, 0), "Hello MTermux");
+        assert_eq!(row_text(&vt, 1), "World");
+        assert_eq!(vt.cursor_row, 0);
+        assert_eq!(vt.cursor_col, 13);
+    }
+
+    #[test]
+    fn wide_cjk_and_emoji_overwrite() {
+        let mut vt = VtEngine::new(4, 10, 100, 0);
+        vt.process_stream("A界B🚀C".as_bytes());
+        assert_eq!(row_text(&vt, 0), "A界B🚀C");
+        assert_eq!(vt.cursor_col, 7);
+        // Overwrite trailing half of wide char '界' at col 2
+        vt.process_stream(b"\x1b[1;3HX");
+        let r = vt.get_row_by_logical_y(0);
+        assert_eq!(r.cells[1].codepoint, ' ' as u32);
+        assert_eq!(r.cells[2].codepoint, 'X' as u32);
+    }
+
+    #[test]
+    fn scrollback_and_resize_preserve_lines() {
+        let mut vt = VtEngine::new(3, 12, 50, 0);
+        for i in 0..8 {
+            vt.process_stream(format!("line_{}\r\n", i).as_bytes());
+        }
+        assert!(vt.get_scrollback_count() >= 5);
+        assert_eq!(row_text(&vt, -1), "line_5");
+        vt.resize(4, 16, 16, 32);
+        assert_eq!(vt.rows, 4);
+        assert_eq!(vt.cols, 16);
+        let tr = vt.get_transcript_text();
+        assert!(tr.contains("line_0"));
+        assert!(tr.contains("line_7"));
+    }
+
+    #[test]
+    fn alternate_screen_buffer_isolation() {
+        let mut vt = VtEngine::new(4, 16, 100, 0);
+        vt.process_stream(b"PRIMARY_TEXT");
+        vt.process_stream(b"\x1b[?1049hALT_SCREEN_VIM");
+        assert!(vt.is_alt());
+        assert_eq!(row_text(&vt, 0), "ALT_SCREEN_VIM");
+        vt.process_stream(b"\x1b[?1049l");
+        assert!(!vt.is_alt());
+        assert_eq!(row_text(&vt, 0), "PRIMARY_TEXT");
+    }
+
+    #[test]
+    fn sgr_truecolor_and_256_color_and_attributes() {
+        let mut vt = VtEngine::new(3, 20, 100, 0);
+        vt.process_stream(b"\x1b[1;3;4;38;2;18;52;86;48;5;196mZ\x1b[0m");
+        let cell = vt.get_row_by_logical_y(0).cells[0];
+        assert_eq!(cell.codepoint, 'Z' as u32);
+        assert_eq!(cell.fg, 0xFF123456);
+        assert_ne!(cell.bg, 0);
+        assert_ne!(cell.flags & FLAG_BOLD, 0);
+        assert_ne!(cell.flags & FLAG_ITALIC, 0);
+        assert_ne!(cell.flags & FLAG_UNDERLINE, 0);
+    }
+
+    #[test]
+    fn split_utf8_and_csi_across_chunks() {
+        let mut vt = VtEngine::new(4, 20, 100, 0);
+        // Cyrillic 'П' is [0xD0, 0x9F]; split across two process_stream calls
+        vt.process_stream(&[0xD0]);
+        vt.process_stream(&[0x9F, 0x1b]);
+        vt.process_stream(b"[1;5HOK");
+        assert_eq!(row_text(&vt, 0), "П   OK");
+    }
+
+    #[test]
+    fn osc_title_and_osc52_clipboard() {
+        let mut vt = VtEngine::new(4, 20, 100, 0);
+        // "hello" in base64 = "aGVsbG8="
+        vt.process_stream(b"\x1b]0;MyTerm\x07\x1b]52;c;aGVsbG8=\x07");
+        assert_eq!(vt.window_title, "MyTerm");
+        assert!(vt.title_changed);
+        assert_eq!(vt.consume_osc52_clipboard().as_deref(), Some("hello"));
+        assert_eq!(vt.consume_osc52_clipboard(), None);
+    }
+
+    #[test]
+    fn search_text_across_scrollback_and_screen() {
+        let mut vt = VtEngine::new(3, 24, 100, 0);
+        vt.process_stream(b"alpha error one\r\n");
+        vt.process_stream(b"normal line\r\n");
+        vt.process_stream(b"second ERROR here\r\n");
+        vt.process_stream(b"tail Error final");
+        let hits = vt.search_text("error", 10);
+        assert_eq!(hits.len(), 3);
+        // Newest-first order
+        assert!(hits[0].0 > hits[1].0 && hits[1].0 > hits[2].0);
+        assert_eq!(hits[0].2, 5);
+    }
+
+    #[test]
+    fn url_detection_with_trailing_punctuation() {
+        let mut vt = VtEngine::new(4, 60, 100, 0);
+        vt.process_stream(b"Visit (https://github.com/rust-lang/rust). Thanks!");
+        // Col 10 is inside "https://github.com/rust-lang/rust"
+        let url = vt.url_at_cell(0, 0, 10);
+        assert_eq!(url.as_deref(), Some("https://github.com/rust-lang/rust"));
+        // Col 0 is "Visit", not a URL
+        assert_eq!(vt.url_at_cell(0, 0, 0), None);
+    }
+
+    #[test]
+    fn selection_visible_page_and_clear() {
+        let mut vt = VtEngine::new(3, 12, 100, 0);
+        vt.process_stream(b"row1\r\nrow2\r\nrow3");
+        vt.select_visible_page(0);
+        assert!(vt.sel_active);
+        let sel = vt.extract_selected_text();
+        assert!(sel.contains("row1"));
+        assert!(sel.contains("row3"));
+        vt.stop_selection();
+        assert!(!vt.sel_active);
+    }
 }

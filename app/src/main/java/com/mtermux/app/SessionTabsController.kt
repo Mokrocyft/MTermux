@@ -201,6 +201,7 @@ internal fun TermuxActivity.showTabContextMenu(tabIndex: Int) {
         )
     }
     actions.add(Triple(M3Icon.COPY, tr("Вставить из буфера", "Paste from clipboard")) { pasteFromClipboard() })
+    actions.add(Triple(M3Icon.SEARCH, tr("Поиск в терминале", "Search in terminal")) { terminalSurface.showTerminalSearchDialog() })
     actions.add(Triple(M3Icon.FILE, tr("История вывода", "Transcript history")) { terminalSurface.showTranscriptCopyDialog() })
     actions.add(Triple(M3Icon.REFRESH, tr("Очистить экран (Ctrl+L)", "Clear screen (Ctrl+L)")) { dispatchExtraKeyWithHoldSupport("CTRL+L") })
     actions.add(Triple(M3Icon.TRASH, tr("Закрыть сессию", "Close session")) { closeCurrentSession() })

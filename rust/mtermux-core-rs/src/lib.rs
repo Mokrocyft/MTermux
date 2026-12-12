@@ -20,6 +20,7 @@ pub mod ssh_net;
 pub mod syntax;
 pub mod vt_core;
 pub mod vt_engine;
+pub mod session_mgr;
 pub mod vt_graphics;
 pub mod vt_helpers;
 pub mod vt_keys;
