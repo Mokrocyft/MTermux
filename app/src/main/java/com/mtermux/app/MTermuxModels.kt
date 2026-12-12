@@ -293,3 +293,5 @@ internal inline fun Context.tv(
     if (gravity != -1) this.gravity = gravity
     block()
 }
+
+internal inline fun ignoreErr(block: () -> Unit) { try { block() } catch (_: Throwable) {} }

@@ -4,10 +4,7 @@ package com.mtermux.app
 
 import android.app.Dialog
 import android.content.Context
-import android.graphics.Canvas
-import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -19,15 +16,12 @@ import android.os.SystemClock
 import android.text.Editable
 import android.text.InputType
 import android.text.Selection
-import android.util.TypedValue
 import android.animation.ValueAnimator
 import android.view.ViewConfiguration
 import android.view.animation.PathInterpolator
-import android.view.GestureDetector
 import android.view.Gravity
 import android.view.Menu
 import android.view.MotionEvent
-import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -42,7 +36,6 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import android.window.BackEvent
 import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedDispatcher
@@ -56,7 +49,6 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.exp
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 import com.mtermux.app.TermuxActivity.MorphingIndicatorView
@@ -71,7 +63,6 @@ import com.mtermux.app.TermuxActivity.Companion.nativeParseSshCommand
 import com.mtermux.app.TermuxActivity.Companion.nativePingHostMs
 import com.mtermux.app.TermuxActivity.Companion.nativeSendText
 import com.mtermux.app.TermuxActivity.Companion.nativeStageKeyOrParseFileZillaXml
-import com.mtermux.app.TermuxActivity.Companion.nativeTokenizeCodeSyntax
 
 internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
     val dlg = Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar)
@@ -272,7 +263,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 val relNames = targetPaths.map { it.substringAfterLast('/') }.filter { it.isNotEmpty() }
                 val joinedArgs = relNames.joinToString(" ") { shellEscapeSingle(it) }
                 val zipCmd = "cd -- ${shellEscapeSingle(baseDirStr)} && (zip -rq ${shellEscapeSingle(outZipPath)} -- $joinedArgs || python3 -m zipfile -c ${shellEscapeSingle(outZipPath)} $joinedArgs)"
-                val (ok, _) = runRemoteSftpViaCpp26(srv, zipCmd)
+                val (ok, _) = runRemoteSftp(srv, zipCmd)
                 safeRunOnUiThread { onFinished(ok, outZipPath.substringAfterLast('/')) }
             }
         }
@@ -964,7 +955,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                                     if (srv != null) {
                                         for (p in targets) {
                                             try {
-                                                runRemoteSftpViaCpp26(srv, "rm -rf -- ${shellEscapeSingle(p)}")
+                                                runRemoteSftp(srv, "rm -rf -- ${shellEscapeSingle(p)}")
                                             } catch (_: Throwable) {}
                                         }
                                     } else {
@@ -1955,7 +1946,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
     // SSH Key Vault Helper & Full-Screen Sub-Page (Item 6)
     val sshVaultDir = File(appRootDir, "home/.ssh").apply {
         if (!exists()) mkdirs()
-        runCatching { Runtime.getRuntime().exec(arrayOf("/system/bin/chmod", "700", absolutePath)).waitFor() }
+        ignoreErr { Runtime.getRuntime().exec(arrayOf("/system/bin/chmod", "700", absolutePath)).waitFor() }
     }
 
 
@@ -2316,7 +2307,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     }
                     val dst = File(sshVaultDir, kName)
                     dst.writeText(if (pem.endsWith("\n")) pem else "$pem\n")
-                    runCatching { Runtime.getRuntime().exec(arrayOf("/system/bin/chmod", "600", dst.absolutePath)).waitFor() }
+                    ignoreErr { Runtime.getRuntime().exec(arrayOf("/system/bin/chmod", "600", dst.absolutePath)).waitFor() }
                     iDlg.dismiss()
                     toast(tr("Ключ сохранён: ${dst.name}", "Saved key: ${dst.name}"))
                     rebuildVaultList()
@@ -3124,7 +3115,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             updateLivePreview = {
                 val draft = buildDraftProfile()
                 val shownHost = draft.host.ifEmpty { "ip" }
-                previewTv.text = buildSshCommandViaCpp26(draft.copy(host = shownHost), withAskPass = false)
+                previewTv.text = buildSshCommand(draft.copy(host = shownHost), withAskPass = false)
             }
             updateLivePreview()
 
@@ -3303,7 +3294,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                             mSheet.addView(this@showWorkspaceHubDialog.tv(srv.label, sp = 16.5f, color = COLOR_TEXT_BRIGHT, bold = true) {
                                 setPadding(dp(4), 0, dp(4), dp(2))
                             })
-                            mSheet.addView(this@showWorkspaceHubDialog.tv(buildSshCommandViaCpp26(srv, withAskPass = false), sp = 11.5f, color = uiAccent, mono = true) {
+                            mSheet.addView(this@showWorkspaceHubDialog.tv(buildSshCommand(srv, withAskPass = false), sp = 11.5f, color = uiAccent, mono = true) {
                                 setPadding(dp(4), 0, dp(4), dp(10))
                             })
                             val actions = listOf(
@@ -3324,7 +3315,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                                     pingServerAsync(srv, pingTv)
                                 },
                                 Triple(M3Icon.COPY, tr("Скопировать команду", "Copy command")) {
-                                    copyToClipboard(buildSshCommandViaCpp26(srv, withAskPass = false), true)
+                                    copyToClipboard(buildSshCommand(srv, withAskPass = false), true)
                                 },
                                 Triple(M3Icon.TRASH, tr("Удалить сервер", "Delete server")) {
                                     val updated = loadSshServers().filter { it.id != srv.id }
@@ -3633,7 +3624,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
     }
 
     // TAB 1: High-Speed Asynchronous SFTP & File Explorer
-    fun listLocalEntriesViaCpp26(dir: File, depth: Int = 0): List<SftpItemEntry> {
+    fun listLocalEntriesNative(dir: File, depth: Int = 0): List<SftpItemEntry> {
         val raw = nativeListLocalDir(dir.absolutePath, sftpShowHidden, "")
         if (raw.isEmpty()) return emptyList()
         val out = ArrayList<SftpItemEntry>()
@@ -3660,14 +3651,14 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                         isExpanded = isExp
                     )
                 )
-                if (isExp && depth < 5) out.addAll(listLocalEntriesViaCpp26(File(fullPath), depth + 1))
+                if (isExp && depth < 5) out.addAll(listLocalEntriesNative(File(fullPath), depth + 1))
             }
         }
         return out
     }
 
     // single-pass remote SFTP directory listing powered by native nativeListRemoteSftpDir
-    fun listRemoteSftpEntriesViaCpp26(
+    fun listRemoteSftpEntriesNative(
         server: SshServerProfile,
         remoteDir: String,
         showHiddenFlag: Boolean,
@@ -4001,7 +3992,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                         totalBytes = res.getOrElse(0) { 0L }
                         countItems = res.getOrElse(1) { 0L }
                     } else {
-                        val (ok, duOut) = runRemoteSftpViaCpp26(srv, "du -sb -- ${shellEscapeSingle(item.path)}")
+                        val (ok, duOut) = runRemoteSftp(srv, "du -sb -- ${shellEscapeSingle(item.path)}")
                         if (ok) {
                             totalBytes = duOut.trim().substringBefore('\t').substringBefore(' ').toLongOrNull() ?: 0L
                         }
@@ -4195,7 +4186,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                         }
                     } else {
                         bg {
-                            runRemoteSftpViaCpp26(srv, "chmod $octal -- ${shellEscapeSingle(item.path)}")
+                            runRemoteSftp(srv, "chmod $octal -- ${shellEscapeSingle(item.path)}")
                             safeRunOnUiThread {
                                 toast("chmod $octal: ${item.name}")
                                 refreshSftpListInPlace(true, null)
@@ -4273,7 +4264,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     } else {
                         toast(tr("Скачивание ${item.name}…", "Downloading ${item.name}…"))
                         bg {
-                            val (ok, out) = runRemoteSftpViaCpp26(srv, "base64 -- ${shellEscapeSingle(item.path)}")
+                            val (ok, out) = runRemoteSftp(srv, "base64 -- ${shellEscapeSingle(item.path)}")
                             safeRunOnUiThread {
                                 if (ok) {
                                     try {
@@ -4390,7 +4381,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 } else {
                     toast(tr("Загрузка изображения…", "Loading image…"))
                     bg {
-                        val (ok, rawB64) = runRemoteSftpViaCpp26(srv, "head -c 12582912 -- ${shellEscapeSingle(targetItem.path)} | base64")
+                        val (ok, rawB64) = runRemoteSftp(srv, "head -c 12582912 -- ${shellEscapeSingle(targetItem.path)} | base64")
                         val bytes = if (ok) {
                             try { android.util.Base64.decode(rawB64.trim(), android.util.Base64.DEFAULT) } catch (_: Throwable) { ByteArray(0) }
                         } else ByteArray(0)
@@ -4457,14 +4448,14 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     } else {
                         toast(tr("Загрузка файла…", "Loading file…"))
                         bg {
-                            val (ok, content) = runRemoteSftpViaCpp26(srv, "head -c 262144 -- ${shellEscapeSingle(item.path)}")
+                            val (ok, content) = runRemoteSftp(srv, "head -c 262144 -- ${shellEscapeSingle(item.path)}")
                             safeRunOnUiThread {
                                 if (ok) {
                                     openCodeViewerAndEditorSubPage(item.name, "${srv.label}:${item.path}", content) { updated ->
                                         toast(tr("Сохранение…", "Saving…"))
                                         Thread {
                                             val b64 = android.util.Base64.encodeToString(updated.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
-                                            val (sOk, sErr) = runRemoteSftpViaCpp26(
+                                            val (sOk, sErr) = runRemoteSftp(
                                                 srv,
                                                 "printf '%s' ${shellEscapeSingle(b64)} | base64 -d > ${shellEscapeSingle(item.path)}"
                                             )
@@ -4540,7 +4531,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                             }
                         } else {
                             bg {
-                                runRemoteSftpViaCpp26(srv, "mv -- ${shellEscapeSingle(item.path)} ${shellEscapeSingle(newTarget)}")
+                                runRemoteSftp(srv, "mv -- ${shellEscapeSingle(item.path)} ${shellEscapeSingle(newTarget)}")
                                 safeRunOnUiThread { refreshSftpListInPlace(true, null) }
                             }
                         }
@@ -4575,7 +4566,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                         if (srv == null) {
                             nativeExecLocalRootCmd(extractCmd)
                         } else {
-                            runRemoteSftpViaCpp26(srv, extractCmd)
+                            runRemoteSftp(srv, extractCmd)
                         }
                         safeRunOnUiThread {
                             toast(tr("Распаковано: ${item.name}", "Extracted: ${item.name}"))
@@ -4604,7 +4595,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     }
                 } else {
                     bg {
-                        runRemoteSftpViaCpp26(srv, "rm -rf -- ${shellEscapeSingle(item.path)}")
+                        runRemoteSftp(srv, "rm -rf -- ${shellEscapeSingle(item.path)}")
                         safeRunOnUiThread { refreshSftpListInPlace(true, null) }
                     }
                 }
@@ -5126,7 +5117,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     pathStr.startsWith("/apex")
                 val directRead = !isRootSystemPath && targetDir.exists() && targetDir.canRead()
                 if (directRead) {
-                    val list = listLocalEntriesViaCpp26(targetDir, 0)
+                    val list = listLocalEntriesNative(targetDir, 0)
                     populateEntriesIntoRowsCol(null, list)
                     onDone?.invoke()
                 } else {
@@ -5137,7 +5128,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                         onDone?.invoke()
                     } else {
                         bg {
-                            val entries = listLocalEntriesViaCpp26(targetDir, 0)
+                            val entries = listLocalEntriesNative(targetDir, 0)
                             if (entries.isNotEmpty()) sftpRemoteDirCache[rootCacheKey] = entries
                             safeRunOnUiThread {
                                 if (reqGen == sftpRequestGeneration && activeTab == 1 && activeSftpServer == null && localCurrentDir.absolutePath == pathStr) {
@@ -5184,7 +5175,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     }
 
                     bg {
-                        val (err, resolvedPath, remoteEntries) = listRemoteSftpEntriesViaCpp26(
+                        val (err, resolvedPath, remoteEntries) = listRemoteSftpEntriesNative(
                             srv,
                             requestedPath,
                             showHiddenSnap,
@@ -5516,12 +5507,12 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                         cDlg.dismiss()
                         bg {
                             if (isFolder) {
-                                runRemoteSftpViaCpp26(srv, "mkdir -p -- ${shellEscapeSingle(fullRemote)} && chmod $selectedChmod -- ${shellEscapeSingle(fullRemote)}")
+                                runRemoteSftp(srv, "mkdir -p -- ${shellEscapeSingle(fullRemote)} && chmod $selectedChmod -- ${shellEscapeSingle(fullRemote)}")
                             } else if (initTxt.isEmpty()) {
-                                runRemoteSftpViaCpp26(srv, "touch -- ${shellEscapeSingle(fullRemote)} && chmod $selectedChmod -- ${shellEscapeSingle(fullRemote)}")
+                                runRemoteSftp(srv, "touch -- ${shellEscapeSingle(fullRemote)} && chmod $selectedChmod -- ${shellEscapeSingle(fullRemote)}")
                             } else {
                                 val b64 = android.util.Base64.encodeToString(initTxt.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
-                                runRemoteSftpViaCpp26(srv, "printf '%s' ${shellEscapeSingle(b64)} | base64 -d > ${shellEscapeSingle(fullRemote)} && chmod $selectedChmod -- ${shellEscapeSingle(fullRemote)}")
+                                runRemoteSftp(srv, "printf '%s' ${shellEscapeSingle(b64)} | base64 -d > ${shellEscapeSingle(fullRemote)} && chmod $selectedChmod -- ${shellEscapeSingle(fullRemote)}")
                             }
                             safeRunOnUiThread { refreshSftpListInPlace(true, null) }
                         }
@@ -5580,7 +5571,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 bg {
                     val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
                     val remoteTarget = if (remoteCurrentPath == "/") "/$fileName" else "$remoteCurrentPath/$fileName"
-                    val (ok, err) = runRemoteSftpViaCpp26(
+                    val (ok, err) = runRemoteSftp(
                         srv,
                         "printf '%s' ${shellEscapeSingle(b64)} | base64 -d > ${shellEscapeSingle(remoteTarget)}"
                     )
@@ -6495,7 +6486,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
         }
 
         populatePackagesInPlace = {
-            val installed = parseInstalledDpkgPackagesViaCpp26()
+            val installed = parseInstalledDpkgPackages()
             val totalKb = installed.sumOf { it.sizeKb }
             val userPackages = installed.filter { !it.isCore }
             val corePackages = installed.filter { it.isCore }
@@ -6530,7 +6521,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
 
         val ptrPackages = PullToRefreshLayout(this, pkgScroll) { finishPtr ->
             bg {
-                val installed = parseInstalledDpkgPackagesViaCpp26()
+                val installed = parseInstalledDpkgPackages()
                 safeRunOnUiThread {
                     populatePackagesInPlace()
                     finishPtr()

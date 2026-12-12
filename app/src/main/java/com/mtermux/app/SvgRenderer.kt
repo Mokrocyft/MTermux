@@ -2,7 +2,6 @@ package com.mtermux.app
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -10,167 +9,44 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Lightweight standalone native SVG vector graphics parser & renderer for File Explorer previews.
+ * Native SVG preview renderer (path & color parsing runs in Rust `svg.rs`).
  */
 object SvgRenderer {
-    // Lightweight Native SVG Vector Graphics Renderer for File Explorer Preview
-    fun parseSvgColor(raw: String?, fallback: Int): Int {
-        val s = raw?.trim()?.lowercase().orEmpty()
-        if (s.isEmpty() || s == "none" || s == "transparent") return 0
-        if (s == "currentcolor" || s == "white" || s == "#fff") return 0xFFFFFFFF.toInt()
-        if (s == "black" || s == "#000") return 0xFF000000.toInt()
-        return try {
-            if (s.startsWith("#") && s.length == 4) {
-                val r = s[1]; val g = s[2]; val b = s[3]
-                Color.parseColor("#$r$r$g$g$b$b")
-            } else {
-                Color.parseColor(s)
-            }
-        } catch (_: Throwable) {
-            fallback
-        }
-    }
+    fun parseSvgColor(raw: String?, fallback: Int): Int =
+        TermuxActivity.nativeParseSvgColor(raw.orEmpty(), fallback)
 
     fun parseSvgPathData(d: String): Path {
         val path = Path()
+        val cmds = TermuxActivity.nativeParseSvgPath(d)
         var i = 0
-        val n = d.length
-        var curX = 0f
-        var curY = 0f
-        var startX = 0f
-        var startY = 0f
-        var lastCtrlX = 0f
-        var lastCtrlY = 0f
-        var cmd = ' '
-
-        fun skipSep() {
-            while (i < n && (d[i] <= ' ' || d[i] == ',')) i++
-        }
-        fun hasNextNumber(): Boolean {
-            skipSep()
-            if (i >= n) return false
-            val c = d[i]
-            return (c in '0'..'9') || c == '-' || c == '+' || c == '.'
-        }
-        fun nextFloat(): Float {
-            skipSep()
-            val start = i
-            if (i < n && (d[i] == '-' || d[i] == '+')) i++
-            var seenDot = false
-            while (i < n) {
-                val c = d[i]
-                if (c in '0'..'9') {
-                    i++
-                } else if (c == '.' && !seenDot) {
-                    seenDot = true
-                    i++
-                } else if ((c == 'e' || c == 'E') && i + 1 < n) {
-                    i++
-                    if (d[i] == '-' || d[i] == '+') i++
-                } else {
-                    break
-                }
-            }
-            return d.substring(start, i).toFloatOrNull() ?: 0f
-        }
-
+        val n = cmds.size
         while (i < n) {
-            skipSep()
-            if (i >= n) break
-            val ch = d[i]
-            if (ch.isLetter()) {
-                cmd = ch
-                i++
-            }
-            when (cmd) {
-                'M', 'm' -> {
-                    val x = nextFloat()
-                    val y = nextFloat()
-                    curX = if (cmd == 'm') curX + x else x
-                    curY = if (cmd == 'm') curY + y else y
-                    path.moveTo(curX, curY)
-                    startX = curX; startY = curY
-                    lastCtrlX = curX; lastCtrlY = curY
-                    cmd = if (cmd == 'm') 'l' else 'L'
+            when (cmds[i].toInt()) {
+                0 -> {
+                    if (i + 2 < n) path.moveTo(cmds[i + 1], cmds[i + 2])
+                    i += 3
                 }
-                'L', 'l' -> {
-                    while (hasNextNumber()) {
-                        val x = nextFloat()
-                        val y = nextFloat()
-                        curX = if (cmd == 'l') curX + x else x
-                        curY = if (cmd == 'l') curY + y else y
-                        path.lineTo(curX, curY)
-                        lastCtrlX = curX; lastCtrlY = curY
-                    }
+                1 -> {
+                    if (i + 2 < n) path.lineTo(cmds[i + 1], cmds[i + 2])
+                    i += 3
                 }
-                'H', 'h' -> {
-                    while (hasNextNumber()) {
-                        val x = nextFloat()
-                        curX = if (cmd == 'h') curX + x else x
-                        path.lineTo(curX, curY)
-                        lastCtrlX = curX; lastCtrlY = curY
-                    }
+                2 -> {
+                    if (i + 6 < n) path.cubicTo(
+                        cmds[i + 1], cmds[i + 2],
+                        cmds[i + 3], cmds[i + 4],
+                        cmds[i + 5], cmds[i + 6],
+                    )
+                    i += 7
                 }
-                'V', 'v' -> {
-                    while (hasNextNumber()) {
-                        val y = nextFloat()
-                        curY = if (cmd == 'v') curY + y else y
-                        path.lineTo(curX, curY)
-                        lastCtrlX = curX; lastCtrlY = curY
-                    }
+                3 -> {
+                    if (i + 4 < n) path.quadTo(cmds[i + 1], cmds[i + 2], cmds[i + 3], cmds[i + 4])
+                    i += 5
                 }
-                'C', 'c' -> {
-                    while (hasNextNumber()) {
-                        val x1 = nextFloat(); val y1 = nextFloat()
-                        val x2 = nextFloat(); val y2 = nextFloat()
-                        val x = nextFloat(); val y = nextFloat()
-                        val ax1 = if (cmd == 'c') curX + x1 else x1
-                        val ay1 = if (cmd == 'c') curY + y1 else y1
-                        val ax2 = if (cmd == 'c') curX + x2 else x2
-                        val ay2 = if (cmd == 'c') curY + y2 else y2
-                        val ax = if (cmd == 'c') curX + x else x
-                        val ay = if (cmd == 'c') curY + y else y
-                        path.cubicTo(ax1, ay1, ax2, ay2, ax, ay)
-                        lastCtrlX = ax2; lastCtrlY = ay2
-                        curX = ax; curY = ay
-                    }
-                }
-                'S', 's' -> {
-                    while (hasNextNumber()) {
-                        val x2 = nextFloat(); val y2 = nextFloat()
-                        val x = nextFloat(); val y = nextFloat()
-                        val ax1 = 2f * curX - lastCtrlX
-                        val ay1 = 2f * curY - lastCtrlY
-                        val ax2 = if (cmd == 's') curX + x2 else x2
-                        val ay2 = if (cmd == 's') curY + y2 else y2
-                        val ax = if (cmd == 's') curX + x else x
-                        val ay = if (cmd == 's') curY + y else y
-                        path.cubicTo(ax1, ay1, ax2, ay2, ax, ay)
-                        lastCtrlX = ax2; lastCtrlY = ay2
-                        curX = ax; curY = ay
-                    }
-                }
-                'Q', 'q' -> {
-                    while (hasNextNumber()) {
-                        val x1 = nextFloat(); val y1 = nextFloat()
-                        val x = nextFloat(); val y = nextFloat()
-                        val ax1 = if (cmd == 'q') curX + x1 else x1
-                        val ay1 = if (cmd == 'q') curY + y1 else y1
-                        val ax = if (cmd == 'q') curX + x else x
-                        val ay = if (cmd == 'q') curY + y else y
-                        path.quadTo(ax1, ay1, ax, ay)
-                        lastCtrlX = ax1; lastCtrlY = ay1
-                        curX = ax; curY = ay
-                    }
-                }
-                'Z', 'z' -> {
+                4 -> {
                     path.close()
-                    curX = startX; curY = startY
-                    lastCtrlX = curX; lastCtrlY = curY
+                    i += 1
                 }
-                else -> {
-                    if (hasNextNumber()) nextFloat() else i++
-                }
+                else -> break
             }
         }
         return path
@@ -203,9 +79,9 @@ object SvgRenderer {
             strokeJoin = Paint.Join.ROUND
         }
         val tagRegex = Regex("<(path|rect|circle|ellipse|line)\\b([^>]*)/?>", RegexOption.IGNORE_CASE)
-        fun attrVal(attrs: String, name: String): String? {
-            return Regex("\\b$name\\s*=\\s*[\"']([^\"']*)[\"']", RegexOption.IGNORE_CASE).find(attrs)?.groupValues?.getOrNull(1)
-        }
+        fun attrVal(attrs: String, name: String): String? =
+            Regex("\\b$name\\s*=\\s*[\"']([^\"']*)[\"']", RegexOption.IGNORE_CASE).find(attrs)?.groupValues?.getOrNull(1)
+
         val rootFill = attrVal(svgText.substringBefore(">"), "fill")
         val rootStroke = attrVal(svgText.substringBefore(">"), "stroke")
 
@@ -262,6 +138,4 @@ object SvgRenderer {
         }
         return bmp
     }
-
-    // Full-screen Sub-Page: Built-in Image & Graphics Viewer in File Explorer
 }

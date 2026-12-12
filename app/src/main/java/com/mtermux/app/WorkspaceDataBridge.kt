@@ -78,7 +78,7 @@ internal fun TermuxActivity.saveSshServers(servers: List<SshServerProfile>) {
 
 internal fun TermuxActivity.shellEscapeSingle(s: String): String = "'" + s.replace("'", "'\"'\"'") + "'"
 
-internal fun TermuxActivity.buildSshCommandViaCpp26(server: SshServerProfile, withAskPass: Boolean): String {
+internal fun TermuxActivity.buildSshCommand(server: SshServerProfile, withAskPass: Boolean): String {
     return nativeBuildSshCommand(
         server.host,
         server.port,
@@ -103,13 +103,13 @@ internal fun TermuxActivity.buildSshCommandViaCpp26(server: SshServerProfile, wi
 internal fun TermuxActivity.connectToSshServerInTerminal(server: SshServerProfile, dlgToDismiss: Dialog? = null) {
     dlgToDismiss?.dismiss()
     createSession(false, runStartupCmd = false)
-    val fullCmd = buildSshCommandViaCpp26(server, withAskPass = true) + "\n"
+    val fullCmd = buildSshCommand(server, withAskPass = true) + "\n"
     terminalSurface.postDelayed({
         nativeSendText(fullCmd, false)
     }, 120L)
 }
 
-internal fun TermuxActivity.runRemoteSftpViaCpp26(server: SshServerProfile, remoteShCommand: String): Pair<Boolean, String> {
+internal fun TermuxActivity.runRemoteSftp(server: SshServerProfile, remoteShCommand: String): Pair<Boolean, String> {
     val raw = nativeExecRemoteSftp(
         server.host,
         server.port,
@@ -147,7 +147,7 @@ internal fun TermuxActivity.formatTimestamp(epochMs: Long): String {
     }
 }
 
-internal fun TermuxActivity.parseInstalledDpkgPackagesViaCpp26(): List<DpkgPackageInfo> {
+internal fun TermuxActivity.parseInstalledDpkgPackages(): List<DpkgPackageInfo> {
     val raw = nativeGetInstalledPackages()
     if (raw.isBlank()) return emptyList()
     val out = ArrayList<DpkgPackageInfo>()

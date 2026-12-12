@@ -58,7 +58,7 @@ class KeepAliveService : Service() {
     }
 
     private fun syncPowerSaveModeToNative() {
-        runCatching { TermuxActivity.nativeSetPowerSaveMode(isSystemPowerSaveMode()) }
+        ignoreErr { TermuxActivity.nativeSetPowerSaveMode(isSystemPowerSaveMode()) }
     }
 
     private fun isWakeLockHeld(): Boolean {
@@ -193,14 +193,14 @@ class KeepAliveService : Service() {
 
     private fun unregisterPowerSaveReceiverSafely() {
         if (!powerSaveReceiverRegistered) return
-        runCatching { unregisterReceiver(powerSaveReceiver) }
+        ignoreErr { unregisterReceiver(powerSaveReceiver) }
         powerSaveReceiverRegistered = false
     }
 
     private fun shutdownServiceAndNotification() {
         releaseWakeLock()
         unregisterPowerSaveReceiverSafely()
-        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        ignoreErr { stopForeground(STOP_FOREGROUND_REMOVE) }
         try {
             val nm = getSystemService(NotificationManager::class.java)
             nm?.cancel(1)
@@ -222,7 +222,7 @@ class KeepAliveService : Service() {
             powerSaveReceiverRegistered = true
         } catch (_: Throwable) {
         }
-        runCatching { startForeground(1, buildMinimalNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) }
+        ignoreErr { startForeground(1, buildMinimalNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -231,7 +231,7 @@ class KeepAliveService : Service() {
             ACTION_EXIT_APP -> {
                 shutdownServiceAndNotification()
                 TermuxActivity.activeInstance?.exitAppCompletely() ?: run {
-                    runCatching { TermuxActivity.nativeDestroyAll() }
+                    ignoreErr { TermuxActivity.nativeDestroyAll() }
                     kotlin.system.exitProcess(0)
                 }
                 return START_NOT_STICKY
@@ -274,7 +274,7 @@ class KeepAliveService : Service() {
     override fun onDestroy() {
         releaseWakeLock()
         unregisterPowerSaveReceiverSafely()
-        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        ignoreErr { stopForeground(STOP_FOREGROUND_REMOVE) }
         try {
             val nm = getSystemService(NotificationManager::class.java)
             nm?.cancel(1)
@@ -297,7 +297,7 @@ class KeepAliveService : Service() {
         }
 
         fun stopCompletely(context: Context) {
-            runCatching { context.stopService(Intent(context, KeepAliveService::class.java)) }
+            ignoreErr { context.stopService(Intent(context, KeepAliveService::class.java)) }
             try {
                 val nm = context.getSystemService(NotificationManager::class.java)
                 nm?.cancel(1)

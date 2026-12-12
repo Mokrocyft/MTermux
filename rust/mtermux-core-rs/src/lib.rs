@@ -4,10 +4,12 @@
 pub mod anim;
 pub mod bootstrap_blob;
 pub mod bootstrap_installer;
+pub mod deflate;
 pub mod dpkg;
 pub mod fs_utils;
 pub mod geometry;
 pub mod i18n;
+pub mod jni_bridge;
 pub mod md5;
 pub mod net_utils;
 pub mod oklch;
@@ -17,6 +19,7 @@ pub mod root_daemon;
 pub mod security;
 pub mod ssh;
 pub mod ssh_net;
+pub mod svg;
 pub mod syntax;
 pub mod vt_core;
 pub mod vt_engine;
@@ -678,18 +681,17 @@ pub unsafe extern "C" fn mtermux_rs_run_remote_sftp_command(
 }
 
 
-/// Pure Rust bootstrap ZIP extractor (with C zlib raw-inflate callback).
+/// Pure Rust bootstrap ZIP extractor (using built-in RFC 1951 DEFLATE).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mtermux_rs_extract_bootstrap_zip(
     zip_data_ptr: *const u8,
     zip_len: usize,
-    inflate_raw: Option<bootstrap_installer::InflateRawFn>,
 ) -> bool {
     if zip_data_ptr.is_null() || zip_len < 22 {
         return false;
     }
     let slice = unsafe { slice::from_raw_parts(zip_data_ptr, zip_len) };
-    bootstrap_installer::extract_bootstrap_zip(slice, inflate_raw)
+    bootstrap_installer::extract_bootstrap_zip(slice)
 }
 
 /// Pure Rust Android 17 environment, permissions, wrappers, apt.conf, and .bashrc initializer.
@@ -1783,7 +1785,7 @@ Description: Fast grep alternative
         let staging = base.join("staging");
         let prefix = base.join("prefix");
         let _ = std::fs::remove_dir_all(&base);
-        let ok = bootstrap_installer::extract_bootstrap_zip_to(&zip, &staging, &prefix, None);
+        let ok = bootstrap_installer::extract_bootstrap_zip_to(&zip, &staging, &prefix);
         assert!(ok);
         let extracted = std::fs::read_to_string(prefix.join("bin/hello")).unwrap();
         assert!(extracted.contains("/data/data/com.mtermux/file/usr/bin/sh"));

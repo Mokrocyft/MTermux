@@ -956,3 +956,43 @@ pub unsafe extern "C" fn mtermux_rs_redirect_exec_path(
 ) -> c_int {
     search_path_and_execute(file, argv, envp)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_redirect_path_rewrites_termux_and_missing_bins() {
+        let mut out = [0u8; 4096];
+        let c1 = CString::new("/data/data/com.termux/files/usr/bin/bash").unwrap();
+        assert!(resolve_redirect_path_into(&c1, &mut out));
+        let nul = out.iter().position(|&b| b == 0).unwrap();
+        assert_eq!(&out[..nul], b"/data/data/com.mtermux/file/usr/bin/bash");
+
+        let c2 = CString::new("/usr/bin/definitely_nonexistent_mtermux_tool_xyz").unwrap();
+        assert!(resolve_redirect_path_into(&c2, &mut out));
+        let nul2 = out.iter().position(|&b| b == 0).unwrap();
+        assert_eq!(
+            &out[..nul2],
+            b"/data/data/com.mtermux/file/usr/bin/definitely_nonexistent_mtermux_tool_xyz"
+        );
+    }
+
+    #[test]
+    fn patch_installed_file_rewrites_tokens_in_temp_file() {
+        let dir = std::env::temp_dir().join("com.mtermux/file/usr/bin");
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("mtermux_redirect_test.sh");
+        let content = b"#!/data/data/com.termux/files/usr/bin/sh
+echo /data/data/com.termux/cache/x
+";
+        std::fs::write(&file, content).unwrap();
+        let cpath = CString::new(file.to_string_lossy().as_ref()).unwrap();
+        patch_installed_file_at(AT_FDCWD, &cpath, 0o644, content.len());
+        let patched = std::fs::read(&file).unwrap();
+        assert!(patched.windows(16).any(|w| w == NEW_FILES_16));
+        assert!(patched.windows(16).any(|w| w == NEW_CACHE_16));
+        assert!(!patched.windows(16).any(|w| w == OLD_FILES_16));
+        let _ = std::fs::remove_file(&file);
+    }
+}

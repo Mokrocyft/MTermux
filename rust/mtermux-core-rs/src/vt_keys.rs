@@ -267,3 +267,45 @@ pub fn encode_sgr_mouse(
     let s = format!("\x1b[<{button};{c};{r}{suffix}");
     write_bytes(out, s.as_bytes())
 }
+
+/// Resolves Android hardware keyboard shortcuts for terminal sessions:
+/// 0=none, 1=copy, 2=paste, 3=new session, 4=close session, 5=zoom in, 6=zoom out, 7=reset zoom.
+pub fn resolve_shortcut(key_code: i32, ctrl: bool, alt: bool, shift: bool) -> i32 {
+    if !ctrl || alt {
+        return 0;
+    }
+    if shift {
+        return match key_code {
+            31 => 1,      // KEYCODE_C
+            50 => 2,      // KEYCODE_V
+            48 => 3,      // KEYCODE_T
+            51 => 4,      // KEYCODE_W
+            81 | 70 => 5, // KEYCODE_PLUS | KEYCODE_EQUALS
+            _ => 0,
+        };
+    }
+    match key_code {
+        81 | 70 | 157 => 5, // KEYCODE_PLUS | KEYCODE_EQUALS | KEYCODE_NUMPAD_ADD
+        69 | 156 => 6,      // KEYCODE_MINUS | KEYCODE_NUMPAD_SUBTRACT
+        7 | 144 => 7,       // KEYCODE_0 | KEYCODE_NUMPAD_0
+        _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::resolve_shortcut;
+
+    #[test]
+    fn resolves_hardware_shortcuts() {
+        assert_eq!(resolve_shortcut(31, true, false, true), 1);  // Ctrl+Shift+C
+        assert_eq!(resolve_shortcut(50, true, false, true), 2);  // Ctrl+Shift+V
+        assert_eq!(resolve_shortcut(48, true, false, true), 3);  // Ctrl+Shift+T
+        assert_eq!(resolve_shortcut(51, true, false, true), 4);  // Ctrl+Shift+W
+        assert_eq!(resolve_shortcut(70, true, false, false), 5); // Ctrl+=
+        assert_eq!(resolve_shortcut(69, true, false, false), 6); // Ctrl+-
+        assert_eq!(resolve_shortcut(7, true, false, false), 7);  // Ctrl+0
+        assert_eq!(resolve_shortcut(31, false, false, true), 0); // no Ctrl
+        assert_eq!(resolve_shortcut(31, true, true, true), 0);   // Alt blocks
+    }
+}

@@ -10,17 +10,14 @@ import android.graphics.drawable.GradientDrawable
 import android.view.animation.LinearInterpolator
 import android.os.SystemClock
 import android.text.SpannableStringBuilder
-import android.util.TypedValue
 import android.animation.ValueAnimator
 import android.view.animation.PathInterpolator
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp

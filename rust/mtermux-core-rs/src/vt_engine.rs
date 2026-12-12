@@ -165,6 +165,8 @@ pub struct VtEngine {
     pub title_changed: bool,
     pub osc52_clipboard: String,
     pub osc52_changed: bool,
+    cur_hyperlink_id: u16,
+    hyperlinks: Vec<String>,
     pub frame_dirty: bool,
 }
 
@@ -237,6 +239,8 @@ impl VtEngine {
             title_changed: false,
             osc52_clipboard: String::new(),
             osc52_changed: false,
+            cur_hyperlink_id: 0,
+            hyperlinks: Vec::new(),
             frame_dirty: true,
         }
     }
@@ -749,6 +753,7 @@ impl VtEngine {
         self.cur_fg = DEFAULT_FG;
         self.cur_bg = DEFAULT_BG;
         self.cur_flags = 0;
+        self.cur_hyperlink_id = 0;
         self.cursor_row = 0;
         self.cursor_col = 0;
         self.cursor_shape = self.default_cursor_shape;
@@ -1444,14 +1449,33 @@ impl VtEngine {
     }
 
     fn handle_osc_complete(&mut self) {
-        let (kind, payload) = vt_core::parse_osc_sequence(&self.osc_buffer); {
-            if kind == 1 {
-                self.window_title = payload;
-                self.title_changed = true;
-            } else if kind == 2 && !payload.is_empty() {
-                self.osc52_clipboard = payload;
-                self.osc52_changed = true;
+        if let Some(rest) = self.osc_buffer.strip_prefix("8;") {
+            if let Some((_, uri)) = rest.split_once(';') {
+                let uri = uri.trim();
+                if uri.is_empty() {
+                    self.cur_hyperlink_id = 0;
+                } else if uri.len() <= 2048
+                    && (uri.starts_with("https://")
+                        || uri.starts_with("http://")
+                        || uri.starts_with("file://"))
+                {
+                    if let Some(idx) = self.hyperlinks.iter().position(|u| u == uri) {
+                        self.cur_hyperlink_id = (idx + 1) as u16;
+                    } else if self.hyperlinks.len() < 4096 {
+                        self.hyperlinks.push(uri.to_string());
+                        self.cur_hyperlink_id = self.hyperlinks.len() as u16;
+                    }
+                }
             }
+            return;
+        }
+        let (kind, payload) = vt_core::parse_osc_sequence(&self.osc_buffer);
+        if kind == 1 {
+            self.window_title = payload;
+            self.title_changed = true;
+        } else if kind == 2 && !payload.is_empty() {
+            self.osc52_clipboard = payload;
+            self.osc52_changed = true;
         }
     }
 
@@ -1471,7 +1495,7 @@ impl VtEngine {
                     }
                     let cr = self.cursor_row as usize;
                     let cc = self.cursor_col;
-                    let (fg, bg, fl) = (self.cur_fg, self.cur_bg, self.cur_flags);
+                    let (fg, bg, fl, hl) = (self.cur_fg, self.cur_bg, self.cur_flags, self.cur_hyperlink_id);
                     let row = &mut self.active_grid_mut()[cr];
                     row.dirty = true;
                     Self::clear_wide_pair_if_split(row, cc);
@@ -1480,7 +1504,7 @@ impl VtEngine {
                         fg,
                         bg,
                         flags: fl,
-                        reserved: 0,
+                        reserved: hl,
                     };
                     self.cursor_col += 1;
                     i += 1;
@@ -1765,6 +1789,13 @@ impl VtEngine {
         let sb_count = self.get_scrollback_count();
         let clamped_off = if self.is_alt() { 0 } else { scroll_offset.clamp(0, sb_count) };
         let target_y = screen_row - clamped_off;
+        let target_row = self.get_row_by_logical_y(target_y);
+        if let Some(cell) = target_row.cells.get(col as usize)
+            && cell.reserved > 0
+            && let Some(uri) = self.hyperlinks.get((cell.reserved - 1) as usize)
+        {
+            return Some(uri.clone());
+        }
 
         // Walk back to first row of a soft-wrapped line (up to 4 rows)
         let mut start_y = target_y;
@@ -1984,5 +2015,15 @@ mod tests {
         assert!(sel.contains("row3"));
         vt.stop_selection();
         assert!(!vt.sel_active);
+    }
+
+    #[test]
+    fn osc8_hyperlinks_stored_and_resolved() {
+        let mut vt = VtEngine::new(4, 40, 100, 0);
+        vt.process_stream(b"See \x1b]8;;https://rust-lang.org/\x07Rust\x1b]8;;\x07 now");
+        assert_eq!(vt.url_at_cell(0, 0, 4).as_deref(), Some("https://rust-lang.org/"));
+        assert_eq!(vt.url_at_cell(0, 0, 7).as_deref(), Some("https://rust-lang.org/"));
+        assert_eq!(vt.url_at_cell(0, 0, 0), None);
+        assert_eq!(vt.url_at_cell(0, 0, 9), None);
     }
 }

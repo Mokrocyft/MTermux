@@ -9,13 +9,11 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.provider.Settings
-import android.util.TypedValue
 import android.animation.ValueAnimator
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import android.widget.EditText
@@ -23,7 +21,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import android.window.BackEvent
 import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedDispatcher
@@ -1740,9 +1737,10 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                     layoutParams = llp(b = dp(8))
                     setOnClickListener {
                         triggerHaptic(0.9f)
-                        runCatching {
+                        try {
                             val root = org.json.JSONObject()
                             for ((k, v) in prefs.all) {
+                                if (k.startsWith("ssh_servers_")) continue
                                 val entry = org.json.JSONObject()
                                 when (v) {
                                     is Boolean -> { entry.put("t", "b"); entry.put("v", v) }
@@ -1753,11 +1751,28 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                                 }
                                 if (entry.has("t")) root.put(k, entry)
                             }
+                            val sshArr = org.json.JSONArray()
+                            for (srv in loadSshServers()) {
+                                sshArr.put(org.json.JSONObject().apply {
+                                    put("id", srv.id); put("label", srv.label); put("host", srv.host)
+                                    put("port", srv.port); put("username", srv.username); put("authType", srv.authType)
+                                    put("keyPath", if (srv.authType == 1) srv.secretOrKeyPath else "")
+                                    put("startupCommand", srv.startupCommand); put("useCompression", srv.useCompression)
+                                    put("forwardAgent", srv.forwardAgent); put("localForwards", srv.localForwards)
+                                    put("remoteForwards", srv.remoteForwards); put("dynamicSocksPort", srv.dynamicSocksPort)
+                                    put("jumpHost", srv.jumpHost); put("keepAliveSec", srv.keepAliveSec)
+                                    put("tunnelOnlyN", srv.tunnelOnlyN); put("ipv4Only", srv.ipv4Only)
+                                    put("customFlags", srv.customFlags)
+                                })
+                            }
+                            root.put("_ssh_profiles", sshArr)
                             backupFile.parentFile?.mkdirs()
                             backupFile.writeText(root.toString(2))
-                            toast(tr("Сохранено: ${backupFile.name}", "Saved: ${backupFile.name}"), true)
+                            toast(tr("Сохранено (${sshArr.length()} SSH): ${backupFile.name}", "Saved (${sshArr.length()} SSH): ${backupFile.name}"), true)
                             bDlg.dismiss()
-                        }.onFailure { toast(tr("Ошибка экспорта: ${it.message}", "Export failed: ${it.message}"), true) }
+                        } catch (e: Throwable) {
+                            toast(tr("Ошибка экспорта: ${e.message}", "Export failed: ${e.message}"), true)
+                        }
                     }
                 }
                 val impBtn = tv(tr("Импортировать из JSON", "Import from JSON"), sp = 13.5f, color = COLOR_TEXT_BRIGHT, bold = true, gravity = Gravity.CENTER) {
@@ -1769,12 +1784,13 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                             toast(tr("Файл бэкапа не найден", "Backup file not found"), true)
                             return@setOnClickListener
                         }
-                        runCatching {
+                        try {
                             val root = org.json.JSONObject(backupFile.readText())
                             val ed = prefs.edit()
                             val keys = root.keys()
                             while (keys.hasNext()) {
                                 val k = keys.next()
+                                if (k == "_ssh_profiles") continue
                                 val entry = root.optJSONObject(k) ?: continue
                                 when (entry.optString("t")) {
                                     "b" -> ed.putBoolean(k, entry.optBoolean("v"))
@@ -1785,11 +1801,45 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                                 }
                             }
                             ed.apply()
+                            val sshArr = root.optJSONArray("_ssh_profiles")
+                            if (sshArr != null && sshArr.length() > 0) {
+                                val existing = loadSshServers()
+                                val seen = existing.map { "${it.username}@${it.host}:${it.port}" }.toMutableSet()
+                                for (i in 0 until sshArr.length()) {
+                                    val o = sshArr.optJSONObject(i) ?: continue
+                                    val host = o.optString("host").trim()
+                                    if (host.isEmpty()) continue
+                                    val user = o.optString("username", "root")
+                                    val port = o.optInt("port", 22)
+                                    if (!seen.add("$user@$host:$port")) continue
+                                    existing.add(SshServerProfile(
+                                        id = o.optString("id", "ssh_${System.currentTimeMillis()}_$i"),
+                                        label = o.optString("label", host),
+                                        host = host, port = port, username = user,
+                                        authType = o.optInt("authType", 0),
+                                        secretOrKeyPath = o.optString("keyPath", ""),
+                                        startupCommand = o.optString("startupCommand", ""),
+                                        useCompression = o.optBoolean("useCompression", false),
+                                        forwardAgent = o.optBoolean("forwardAgent", false),
+                                        localForwards = o.optString("localForwards", ""),
+                                        remoteForwards = o.optString("remoteForwards", ""),
+                                        dynamicSocksPort = o.optString("dynamicSocksPort", ""),
+                                        jumpHost = o.optString("jumpHost", ""),
+                                        keepAliveSec = o.optInt("keepAliveSec", 0),
+                                        tunnelOnlyN = o.optBoolean("tunnelOnlyN", false),
+                                        ipv4Only = o.optBoolean("ipv4Only", false),
+                                        customFlags = o.optString("customFlags", "")
+                                    ))
+                                }
+                                saveSshServers(existing)
+                            }
                             toast(tr("Настройки восстановлены — перезапуск…", "Settings restored — reloading…"), true)
                             bDlg.dismiss()
                             dlg.dismiss()
                             recreate()
-                        }.onFailure { toast(tr("Ошибка импорта: ${it.message}", "Import failed: ${it.message}"), true) }
+                        } catch (e: Throwable) {
+                            toast(tr("Ошибка импорта: ${e.message}", "Import failed: ${e.message}"), true)
+                        }
                     }
                 }
                 bSheet.addView(expBtn)

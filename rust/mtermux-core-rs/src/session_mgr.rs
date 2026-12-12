@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 
-use crate::bootstrap_installer::{self, InflateRawFn};
+use crate::bootstrap_installer;
 use crate::fs_utils;
 use crate::power;
 use crate::root_daemon;
@@ -190,7 +190,6 @@ mod sys {
 pub type SurfaceNotifyFn = extern "C" fn();
 
 static SURFACE_NOTIFY_CB: AtomicUsize = AtomicUsize::new(0);
-static INFLATE_RAW_CB: AtomicUsize = AtomicUsize::new(0);
 
 #[inline]
 fn notify_surface() {
@@ -202,15 +201,6 @@ fn notify_surface() {
 }
 
 #[inline]
-fn get_inflate_cb() -> Option<InflateRawFn> {
-    let ptr = INFLATE_RAW_CB.load(Ordering::Acquire);
-    if ptr == 0 {
-        None
-    } else {
-        Some(unsafe { std::mem::transmute::<usize, InflateRawFn>(ptr) })
-    }
-}
-
 fn write_all_fd(fd: c_int, data: &[u8]) {
     if fd < 0 || data.is_empty() {
         return;
@@ -824,12 +814,8 @@ fn session_at(idx: i32) -> Option<Arc<TerminalSession>> {
 // ============================================================================
 
 #[unsafe(no_mangle)]
-pub extern "C" fn mtermux_rs_mgr_set_callbacks(
-    notify_cb: Option<SurfaceNotifyFn>,
-    inflate_cb: Option<InflateRawFn>,
-) {
+pub extern "C" fn mtermux_rs_mgr_set_callbacks(notify_cb: Option<SurfaceNotifyFn>) {
     SURFACE_NOTIFY_CB.store(notify_cb.map(|f| f as usize).unwrap_or(0), Ordering::Release);
-    INFLATE_RAW_CB.store(inflate_cb.map(|f| f as usize).unwrap_or(0), Ordering::Release);
 }
 
 #[unsafe(no_mangle)]
@@ -857,11 +843,10 @@ pub extern "C" fn mtermux_rs_mgr_init_and_poll_bootstrap(
                         || Path::new("/data/data/com.mtermux/file/usr/bin/.mtermux-real/bash").symlink_metadata().is_ok();
                     let has_dpkg = path_accessible("/data/data/com.mtermux/file/usr/var/lib/dpkg/status", sys::R_OK);
                     let mut extracted = false;
-                    if (!has_bash || !has_dpkg) && b_addr != 0 && blob_len > 0
-                        && let Some(inflate) = get_inflate_cb() {
-                            let slice = unsafe { std::slice::from_raw_parts(b_addr as *const u8, blob_len) };
-                            extracted = bootstrap_installer::extract_bootstrap_zip(slice, Some(inflate));
-                        }
+                    if (!has_bash || !has_dpkg) && b_addr != 0 && blob_len > 0 {
+                        let slice = unsafe { std::slice::from_raw_parts(b_addr as *const u8, blob_len) };
+                        extracted = bootstrap_installer::extract_bootstrap_zip(slice);
+                    }
                     bootstrap_installer::initialize_environment(&lib_dir, extracted);
                     BOOTSTRAP_STATE.store(2, Ordering::Release);
                     notify_surface();

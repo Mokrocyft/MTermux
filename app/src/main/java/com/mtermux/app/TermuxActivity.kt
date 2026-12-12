@@ -72,7 +72,6 @@ import android.widget.OverScroller
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import android.window.BackEvent
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -485,7 +484,7 @@ class TermuxActivity : Activity() {
 
     internal fun exitAppCompletely() {
         KeepAliveService.stopCompletely(this)
-        runCatching { nativeDestroyAll() }
+        ignoreErr { nativeDestroyAll() }
         try {
             finishAndRemoveTask()
         } catch (_: Throwable) {
@@ -595,7 +594,7 @@ class TermuxActivity : Activity() {
                 for ((name, target) in links) {
                     val linkFile = File(storageDir, name)
                     if (!linkFile.exists()) {
-                        runCatching { android.system.Os.symlink(target.absolutePath, linkFile.absolutePath) }
+                        ignoreErr { android.system.Os.symlink(target.absolutePath, linkFile.absolutePath) }
                     }
                 }
             } catch (_: Throwable) {
@@ -620,7 +619,7 @@ class TermuxActivity : Activity() {
             )
             startActivity(intent)
         } catch (_: Throwable) {
-            runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+            ignoreErr { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
         }
     }
 
@@ -632,7 +631,7 @@ class TermuxActivity : Activity() {
             )
             startActivity(intent)
         } catch (_: Throwable) {
-            runCatching { startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+            ignoreErr { startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
         }
     }
 
@@ -878,7 +877,7 @@ class TermuxActivity : Activity() {
             extraKeysScrollHideAnimator = null
         } catch (_: Throwable) {
         }
-        runCatching { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backCallback) }
+        ignoreErr { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backCallback) }
         nativeRegisterSurface(null)
         super.onDestroy()
     }
@@ -2607,7 +2606,7 @@ class TermuxActivity : Activity() {
     }
 
     internal fun startForegroundKeepAlive() {
-        runCatching { startForegroundService(Intent(this, KeepAliveService::class.java)) }
+        ignoreErr { startForegroundService(Intent(this, KeepAliveService::class.java)) }
     }
 
     // Terminal Surface (VS Code Cursor Animations + Gboard Pre-Delete & Paste)
@@ -5308,5 +5307,8 @@ class TermuxActivity : Activity() {
 
         @JvmStatic
         external fun nativeTokenizeCodeSyntax(codeStr: String, fileNameStr: String): IntArray
+        external fun nativeParseSvgPath(pathD: String): FloatArray
+        external fun nativeParseSvgColor(raw: String, fallback: Int): Int
+        external fun nativeResolveShortcut(keyCode: Int, ctrl: Boolean, alt: Boolean, shift: Boolean): Int
     }
 }

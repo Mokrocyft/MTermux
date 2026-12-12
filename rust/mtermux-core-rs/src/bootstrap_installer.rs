@@ -27,9 +27,7 @@ const TMP_PATH: &str = "/data/data/com.mtermux/file/usr/tmp";
 const APT_ARCHIVES_PARTIAL: &str = "/data/data/com.mtermux/cach/apt/archives/partial";
 const SECOND_STAGE_MARKER: &str = "/data/data/com.mtermux/file/usr/etc/.mtermux_second_stage_v4";
 
-/// C callback for raw DEFLATE (`inflateInit2(-MAX_WBITS)`) supplied by Android NDK `libz`.
-pub type InflateRawFn =
-    unsafe extern "C" fn(src: *const u8, src_len: usize, dst: *mut u8, dst_len: usize) -> bool;
+// Raw DEFLATE decompression is handled directly by `crate::deflate::inflate_raw_into`.
 
 static ENV_INIT_LOCK: Mutex<bool> = Mutex::new(false);
 
@@ -192,7 +190,6 @@ pub fn extract_bootstrap_zip_to(
     zip_data: &[u8],
     staging: &Path,
     prefix: &Path,
-    inflate_raw: Option<InflateRawFn>,
 ) -> bool {
     let zip_size = zip_data.len();
     if zip_size < 22 {
@@ -275,18 +272,10 @@ pub fn extract_bootstrap_zip_to(
             if method == 0 && comp_size == uncomp_sz {
                 out_buf.copy_from_slice(&zip_data[data_offset..data_offset + uncomp_sz]);
             } else if method == 8 {
-                let Some(infl) = inflate_raw else {
-                    continue;
-                };
-                let ok = unsafe {
-                    infl(
-                        zip_data.as_ptr().add(data_offset),
-                        comp_size,
-                        out_buf.as_mut_ptr(),
-                        uncomp_sz,
-                    )
-                };
-                if !ok {
+                if !crate::deflate::inflate_raw_into(
+                    &zip_data[data_offset..data_offset + comp_size],
+                    &mut out_buf,
+                ) {
                     continue;
                 }
             } else {
@@ -335,12 +324,11 @@ pub fn extract_bootstrap_zip_to(
     fs::rename(staging, prefix).is_ok()
 }
 
-pub fn extract_bootstrap_zip(zip_data: &[u8], inflate_raw: Option<InflateRawFn>) -> bool {
+pub fn extract_bootstrap_zip(zip_data: &[u8]) -> bool {
     extract_bootstrap_zip_to(
         zip_data,
         Path::new(STAGING_PATH),
         Path::new(PREFIX_PATH),
-        inflate_raw,
     )
 }
 
