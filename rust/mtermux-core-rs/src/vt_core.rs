@@ -1,5 +1,5 @@
 //! Pure Rust VT100/ANSI SGR, 256-Color Palette, OSC 0/2/52/777 Security Parser,
-//! and ColorOS 17 Lollipop Text-Selection Geometry Engine.
+//! and Text-Selection Handle Geometry Engine.
 
 use crate::vt_helpers;
 
@@ -186,7 +186,7 @@ pub fn parse_osc_sequence(osc_buf: &str) -> (i32, String) {
     }
 }
 
-/// Computes the 14-float ColorOS 17 Lollipop Selection Geometry (`[x1, top1, bot1, cx1, cy1, x2, top2, bot2, cx2, cy2, left, top, right, bot]`).
+/// Computes the 14-float selection handle geometry (`[x1, top1, bot1, cx1, cy1, x2, top2, bot2, cx2, cy2, left, top, right, bot]`).
 #[allow(clippy::too_many_arguments)]
 pub fn compute_selection_geometry(
     sel_x1: i32,

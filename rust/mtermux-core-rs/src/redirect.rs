@@ -1,10 +1,186 @@
-//! Memory-safe, zero-allocation path-rewriting, container-parent classification, and 16-byte
-//! ELF/shebang patcher for MTermux's LD_PRELOAD redirect library (`libmtermux-redirect.so`).
+//! Memory-safe path-rewriting, container-parent classification, 16-byte ELF/shebang patcher,
+//! environment sanitization, and exec/shebang resolver for `libmtermux-redirect.so`.
+//! Uses direct Linux syscalls to prevent `LD_PRELOAD` recursion.
+
+use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_void};
+use std::sync::atomic::{AtomicI8, Ordering};
 
 pub const OLD_FILES_16: &[u8; 16] = b"com.termux/files";
 pub const NEW_FILES_16: &[u8; 16] = b"com.mtermux/file";
 pub const OLD_CACHE_16: &[u8; 16] = b"com.termux/cache";
 pub const NEW_CACHE_16: &[u8; 16] = b"com.mtermux/cach";
+
+const REDIRECT_SO_PATH: &str = "/data/data/com.mtermux/file/usr/lib/libmtermux-redirect.so";
+const USR_LIB_PATH: &str = "/data/data/com.mtermux/file/usr/lib";
+const USR_BIN_PATH: &str = "/data/data/com.mtermux/file/usr/bin";
+const USR_TMP_PATH: &str = "/data/data/com.mtermux/file/usr/tmp";
+const USR_SH_PATH: &str = "/data/data/com.mtermux/file/usr/bin/sh";
+const USR_ENV_PATH: &str = "/data/data/com.mtermux/file/usr/bin/env";
+
+const AT_FDCWD: c_int = -100;
+const F_OK: c_int = 0;
+const X_OK: c_int = 1;
+const W_OK: c_int = 2;
+const R_OK: c_int = 4;
+
+const O_RDONLY: c_int = 0;
+const O_WRONLY: c_int = 1;
+const O_CLOEXEC: c_int = 0o200_0000;
+#[cfg(target_arch = "aarch64")]
+const O_NOFOLLOW: c_int = 0o10_0000;
+#[cfg(not(target_arch = "aarch64"))]
+const O_NOFOLLOW: c_int = 0o40_0000;
+
+const ENOENT: c_int = 2;
+const EINTR: c_int = 4;
+const ENOEXEC: c_int = 8;
+const EACCES: c_int = 13;
+const ENOTDIR: c_int = 20;
+
+#[cfg(target_arch = "aarch64")]
+mod sys_nr {
+    use std::ffi::c_long;
+    pub const MKDIRAT: c_long = 34;
+    pub const UNLINKAT: c_long = 35;
+    pub const SYMLINKAT: c_long = 36;
+    pub const RENAMEAT: c_long = 38;
+    pub const FACCESSAT: c_long = 48;
+    pub const FCHMODAT: c_long = 53;
+    pub const OPENAT: c_long = 56;
+    pub const READLINKAT: c_long = 78;
+    pub const EXECVE: c_long = 221;
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+mod sys_nr {
+    use std::ffi::c_long;
+    pub const EXECVE: c_long = 59;
+    pub const OPENAT: c_long = 257;
+    pub const MKDIRAT: c_long = 258;
+    pub const UNLINKAT: c_long = 263;
+    pub const RENAMEAT: c_long = 264;
+    pub const SYMLINKAT: c_long = 266;
+    pub const READLINKAT: c_long = 267;
+    pub const FCHMODAT: c_long = 268;
+    pub const FACCESSAT: c_long = 269;
+}
+
+unsafe extern "C" {
+    fn syscall(num: c_long, ...) -> c_long;
+    fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
+    fn write(fd: c_int, buf: *const c_void, count: usize) -> isize;
+    fn close(fd: c_int) -> c_int;
+    fn fchmod(fd: c_int, mode: c_uint) -> c_int;
+    fn getcwd(buf: *mut c_char, size: usize) -> *mut c_char;
+    fn getenv(name: *const c_char) -> *const c_char;
+    static environ: *const *mut c_char;
+    #[cfg(target_os = "android")]
+    fn __errno() -> *mut c_int;
+    #[cfg(not(target_os = "android"))]
+    fn __errno_location() -> *mut c_int;
+}
+
+#[inline]
+fn set_errno(val: c_int) {
+    unsafe {
+        #[cfg(target_os = "android")]
+        {
+            *__errno() = val;
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            *__errno_location() = val;
+        }
+    }
+}
+
+#[inline]
+fn get_errno() -> c_int {
+    unsafe {
+        #[cfg(target_os = "android")]
+        {
+            *__errno()
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            *__errno_location()
+        }
+    }
+}
+
+#[inline]
+unsafe fn raw_access_at(dirfd: c_int, path: *const c_char, mode: c_int) -> c_int {
+    unsafe { syscall(sys_nr::FACCESSAT, dirfd, path, mode, 0 as c_int) as c_int }
+}
+
+#[inline]
+unsafe fn raw_open_at(dirfd: c_int, path: *const c_char, flags: c_int, mode: c_uint) -> c_int {
+    unsafe { syscall(sys_nr::OPENAT, dirfd, path, flags, mode) as c_int }
+}
+
+#[inline]
+unsafe fn raw_execve(
+    path: *const c_char,
+    argv: *const *mut c_char,
+    envp: *const *mut c_char,
+) -> c_int {
+    unsafe { syscall(sys_nr::EXECVE, path, argv, envp) as c_int }
+}
+
+#[inline]
+unsafe fn raw_fchmodat(dirfd: c_int, path: *const c_char, mode: c_uint) -> c_int {
+    unsafe { syscall(sys_nr::FCHMODAT, dirfd, path, mode, 0 as c_int) as c_int }
+}
+
+fn read_all_fd(fd: c_int, buf: &mut [u8]) -> bool {
+    let mut off = 0usize;
+    while off < buf.len() {
+        let n = unsafe {
+            read(
+                fd,
+                buf.as_mut_ptr().add(off) as *mut c_void,
+                buf.len() - off,
+            )
+        };
+        if n < 0 {
+            if get_errno() == EINTR {
+                continue;
+            }
+            return false;
+        }
+        if n == 0 {
+            return false;
+        }
+        off += n as usize;
+    }
+    true
+}
+
+fn write_all_fd(fd: c_int, buf: &[u8]) -> bool {
+    let mut off = 0usize;
+    while off < buf.len() {
+        let n = unsafe { write(fd, buf.as_ptr().add(off) as *const c_void, buf.len() - off) };
+        if n < 0 {
+            if get_errno() == EINTR {
+                continue;
+            }
+            return false;
+        }
+        off += n as usize;
+    }
+    true
+}
+
+fn write_cstr_pair(prefix: &[u8], suffix: &[u8], out_buf: &mut [u8]) -> Option<usize> {
+    let total = prefix.len() + suffix.len();
+    if total + 1 > out_buf.len() {
+        return None;
+    }
+    out_buf[..prefix.len()].copy_from_slice(prefix);
+    out_buf[prefix.len()..total].copy_from_slice(suffix);
+    out_buf[total] = 0;
+    Some(total)
+}
 
 const CONTAINER_PARENT_DIRS: &[&str] = &[
     "data",
@@ -50,12 +226,11 @@ pub fn rewrite_termux_path_into(input: &[u8], out_buf: &mut [u8]) -> Option<usiz
     if input.len() < 10 || out_buf.len() < 2 {
         return None;
     }
-    // Fast scan: check if "com.termux" occurs anywhere
     if !input.windows(10).any(|w| w == b"com.termux") {
         return None;
     }
     let len = input.len();
-    let max_out = out_buf.len() - 1; // reserve NUL terminator
+    let max_out = out_buf.len() - 1;
     let mut i = 0;
     let mut o = 0;
 
@@ -98,6 +273,57 @@ pub fn rewrite_termux_path_into(input: &[u8], out_buf: &mut [u8]) -> Option<usiz
     Some(o)
 }
 
+/// Full zero-allocation path resolver for `LD_PRELOAD` hooks:
+/// redirects `/bin/sh`, `/system/bin/sh`, `/usr/bin/env`, `/bin/*`, `/usr/bin/*`, `/tmp*`,
+/// and `com.termux` segments into `out_buf` (NUL-terminated).
+pub fn resolve_redirect_path_into(in_cstr: &CStr, out_buf: &mut [u8]) -> bool {
+    let bytes = in_cstr.to_bytes();
+    if bytes.is_empty() || out_buf.len() < 2 {
+        return false;
+    }
+
+    if (bytes == b"/bin/sh" || bytes == b"/usr/bin/sh")
+        && unsafe { raw_access_at(AT_FDCWD, in_cstr.as_ptr(), F_OK) } != 0
+    {
+        return write_cstr_pair(USR_SH_PATH.as_bytes(), b"", out_buf).is_some();
+    }
+    if bytes == b"/system/bin/sh"
+        && unsafe { raw_access_at(AT_FDCWD, c"/data/data/com.mtermux/file/usr/bin/sh".as_ptr(), R_OK) }
+            == 0
+    {
+        return write_cstr_pair(USR_SH_PATH.as_bytes(), b"", out_buf).is_some();
+    }
+    if (bytes == b"/usr/bin/env" || bytes == b"/bin/env")
+        && unsafe { raw_access_at(AT_FDCWD, in_cstr.as_ptr(), F_OK) } != 0
+    {
+        return write_cstr_pair(USR_ENV_PATH.as_bytes(), b"", out_buf).is_some();
+    }
+    if let Some(rest) = bytes.strip_prefix(b"/bin/")
+        && !rest.is_empty()
+        && unsafe { raw_access_at(AT_FDCWD, in_cstr.as_ptr(), F_OK) } != 0
+    {
+        return write_cstr_pair(b"/data/data/com.mtermux/file/usr/bin/", rest, out_buf).is_some();
+    }
+    if let Some(rest) = bytes.strip_prefix(b"/usr/bin/")
+        && !rest.is_empty()
+        && unsafe { raw_access_at(AT_FDCWD, in_cstr.as_ptr(), F_OK) } != 0
+    {
+        return write_cstr_pair(b"/data/data/com.mtermux/file/usr/bin/", rest, out_buf).is_some();
+    }
+    if (bytes == b"/tmp" || bytes == b"/tmp/")
+        && unsafe { raw_access_at(AT_FDCWD, c"/tmp".as_ptr(), W_OK) } != 0
+    {
+        return write_cstr_pair(USR_TMP_PATH.as_bytes(), b"", out_buf).is_some();
+    }
+    if let Some(rest) = bytes.strip_prefix(b"/tmp/")
+        && unsafe { raw_access_at(AT_FDCWD, c"/tmp".as_ptr(), W_OK) } != 0
+    {
+        return write_cstr_pair(b"/data/data/com.mtermux/file/usr/tmp/", rest, out_buf).is_some();
+    }
+
+    rewrite_termux_path_into(bytes, out_buf).is_some()
+}
+
 /// Convenience allocating wrapper used in tests.
 pub fn rewrite_termux_path_segments(input: &str) -> Option<String> {
     let mut buf = [0u8; 4096];
@@ -125,11 +351,6 @@ pub fn replace_all_16(data: &mut [u8], old_tok: &[u8; 16], new_tok: &[u8; 16]) -
     changed
 }
 
-const REDIRECT_SO_PATH: &str = "/data/data/com.mtermux/file/usr/lib/libmtermux-redirect.so";
-const USR_LIB_PATH: &str = "/data/data/com.mtermux/file/usr/lib";
-const USR_BIN_PATH: &str = "/data/data/com.mtermux/file/usr/bin";
-const USR_TMP_PATH: &str = "/data/data/com.mtermux/file/usr/tmp";
-
 /// Returns `true` when `target_path` invokes proot/chroot or a guest rootfs binary
 /// where Android Bionic `LD_PRELOAD` must be stripped to prevent cross-libc crashes.
 pub fn is_proot_or_chroot_exec(target_path: &str) -> bool {
@@ -139,18 +360,48 @@ pub fn is_proot_or_chroot_exec(target_path: &str) -> bool {
     target_path.ends_with("/proot") || target_path.ends_with("/chroot")
 }
 
-/// Checks whether the current process is `dpkg` / `dpkg-deb` / `dpkg-query` via `/proc/self/comm`.
+/// Cached, recursion-safe check whether the current process is `dpkg` / `dpkg-*`
+/// (including invocations through Android's `linker64`).
 pub fn is_dpkg_process() -> bool {
-    if let Ok(comm) = std::fs::read_to_string("/proc/self/comm") {
-        let trimmed = comm.trim();
-        return trimmed == "dpkg" || trimmed.starts_with("dpkg-");
+    static CACHED: AtomicI8 = AtomicI8::new(-1);
+    let v = CACHED.load(Ordering::Relaxed);
+    if v != -1 {
+        return v == 1;
     }
-    false
+    let mut is_dpkg = false;
+    let fd = unsafe { raw_open_at(AT_FDCWD, c"/proc/self/cmdline".as_ptr(), O_RDONLY | O_CLOEXEC, 0) };
+    if fd >= 0 {
+        let mut buf = [0u8; 512];
+        let n = unsafe { read(fd, buf.as_mut_ptr() as *mut c_void, buf.len() - 1) };
+        unsafe { close(fd) };
+        if n > 0 {
+            let slice = &buf[..n as usize];
+            let base_is_dpkg = |arg: &[u8]| -> bool {
+                let base = match arg.iter().rposition(|&b| b == b'/') {
+                    Some(idx) => &arg[idx + 1..],
+                    None => arg,
+                };
+                base.starts_with(b"dpkg")
+            };
+            let end0 = slice.iter().position(|&b| b == 0).unwrap_or(slice.len());
+            let arg0 = &slice[..end0];
+            if base_is_dpkg(arg0) {
+                is_dpkg = true;
+            } else if (arg0.windows(8).any(|w| w == b"linker64")
+                || arg0.windows(6).any(|w| w == b"linker"))
+                && end0 + 1 < slice.len()
+            {
+                let rest = &slice[end0 + 1..];
+                let end1 = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+                is_dpkg = base_is_dpkg(&rest[..end1]);
+            }
+        }
+    }
+    CACHED.store(i8::from(is_dpkg), Ordering::Relaxed);
+    is_dpkg
 }
 
-/// Sanitizes process environment entries for `execve` inside the MTermux container:
-/// rewrites legacy `com.termux/files` & `com.termux/cache` tokens, ensures `PREFIX`, `TMPDIR`,
-/// `PATH`, `LD_LIBRARY_PATH`, and manages `LD_PRELOAD` (stripping it for proot/chroot).
+/// Sanitizes process environment entries for `execve` inside the MTermux container.
 pub fn sanitize_env_entries(entries: &[&str], target_path: Option<&str>) -> Vec<String> {
     let mut out = Vec::with_capacity(entries.len() + 5);
     let mut has_preload = false;
@@ -220,4 +471,488 @@ pub fn sanitize_env_entries(entries: &[&str], target_path: Option<&str>) -> Vec<
         ));
     }
     out
+}
+
+/// Patches `com.termux/files` & `com.termux/cache` 16-byte tokens in an installed file in place.
+/// Called after `rename*` or before `execve`. Uses direct syscalls only.
+pub fn patch_installed_file_at(dirfd: c_int, path: &CStr, orig_perms: u32, file_size: usize) {
+    let path_str = match path.to_str() {
+        Ok(s) => s,
+        Err(_) => return,
+    };
+    if !path_str.contains("com.mtermux/file")
+        && !path_str.contains("com.mtermux/files")
+        && !path_str.contains("/var/lib/dpkg/")
+    {
+        return;
+    }
+    if path_str.contains(".dpkg-") || !(16..=64 * 1024 * 1024).contains(&file_size) {
+        return;
+    }
+    let perms = orig_perms & 0o7777;
+    if (perms & 0o400) == 0 {
+        unsafe { raw_fchmodat(dirfd, path.as_ptr(), perms | 0o400) };
+    }
+    let rfd = unsafe { raw_open_at(dirfd, path.as_ptr(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW, 0) };
+    if rfd < 0 {
+        return;
+    }
+    let mut data = vec![0u8; file_size];
+    let ok = read_all_fd(rfd, &mut data);
+    unsafe { close(rfd) };
+    if !ok {
+        return;
+    }
+    let c1 = replace_all_16(&mut data, OLD_FILES_16, NEW_FILES_16);
+    let c2 = replace_all_16(&mut data, OLD_CACHE_16, NEW_CACHE_16);
+    if c1 || c2 {
+        unsafe { raw_fchmodat(dirfd, path.as_ptr(), perms | 0o600) };
+        let wfd = unsafe { raw_open_at(dirfd, path.as_ptr(), O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0) };
+        if wfd >= 0 {
+            let _ = write_all_fd(wfd, &data);
+            let is_elf = data.len() >= 4 && &data[..4] == b"\x7fELF";
+            let mut restored = perms | 0o600;
+            if is_elf
+                || (perms & 0o111) != 0
+                || path_str.contains("/bin/")
+                || path_str.contains("/libexec/")
+            {
+                restored |= 0o100;
+            }
+            unsafe {
+                fchmod(wfd, restored);
+                close(wfd);
+            }
+        }
+    }
+}
+
+fn ensure_direct_exec_wrapped() {
+    let lib_dir = unsafe {
+        let env_ptr = getenv(c"MTERMUX_NATIVE_LIB_DIR".as_ptr());
+        if !env_ptr.is_null() {
+            CStr::from_ptr(env_ptr).to_string_lossy().into_owned()
+        } else {
+            let fd = raw_open_at(
+                AT_FDCWD,
+                c"/data/data/com.mtermux/file/usr/etc/.mtermux_native_lib_dir".as_ptr(),
+                O_RDONLY | O_CLOEXEC,
+                0,
+            );
+            if fd < 0 {
+                return;
+            }
+            let mut buf = [0u8; 512];
+            let n = read(fd, buf.as_mut_ptr() as *mut c_void, buf.len() - 1);
+            close(fd);
+            if n <= 0 {
+                return;
+            }
+            String::from_utf8_lossy(&buf[..n as usize]).trim().to_string()
+        }
+    };
+    if lib_dir.is_empty() {
+        return;
+    }
+    let Ok(exec_proxy) = CString::new(format!("{lib_dir}/libmtermux-exec.so")) else {
+        return;
+    };
+    if unsafe { raw_access_at(AT_FDCWD, exec_proxy.as_ptr(), X_OK) } != 0 {
+        return;
+    }
+    let real_dir = format!("{USR_BIN_PATH}/.mtermux-real");
+    if let Ok(real_dir_c) = CString::new(real_dir.as_str()) {
+        unsafe { syscall(sys_nr::MKDIRAT, AT_FDCWD, real_dir_c.as_ptr(), 0o700 as c_uint) };
+    }
+    for name in ["git", "ssh", "scp", "sftp", "ssh-keygen", "gpg", "gpgv"] {
+        let Ok(bin_c) = CString::new(format!("{USR_BIN_PATH}/{name}")) else {
+            continue;
+        };
+        let mut lbuf = [0u8; 4096];
+        let ln = unsafe {
+            syscall(
+                sys_nr::READLINKAT,
+                AT_FDCWD,
+                bin_c.as_ptr(),
+                lbuf.as_mut_ptr(),
+                lbuf.len() - 1,
+            )
+        };
+        if ln > 0 {
+            let link_target = &lbuf[..ln as usize];
+            if link_target.windows(18).any(|w| w == b"libmtermux-exec.so")
+                && link_target != exec_proxy.as_bytes()
+            {
+                unsafe {
+                    syscall(sys_nr::UNLINKAT, AT_FDCWD, bin_c.as_ptr(), 0 as c_int);
+                    syscall(sys_nr::SYMLINKAT, exec_proxy.as_ptr(), AT_FDCWD, bin_c.as_ptr());
+                }
+            }
+        } else {
+            let fd = unsafe { raw_open_at(AT_FDCWD, bin_c.as_ptr(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW, 0) };
+            if fd >= 0 {
+                unsafe { close(fd) };
+                if let Ok(real_c) = CString::new(format!("{real_dir}/{name}")) {
+                    let renamed = unsafe {
+                        syscall(
+                            sys_nr::RENAMEAT,
+                            AT_FDCWD,
+                            bin_c.as_ptr(),
+                            AT_FDCWD,
+                            real_c.as_ptr(),
+                        )
+                    };
+                    if renamed == 0 {
+                        unsafe {
+                            raw_fchmodat(AT_FDCWD, real_c.as_ptr(), 0o700);
+                            syscall(sys_nr::SYMLINKAT, exec_proxy.as_ptr(), AT_FDCWD, bin_c.as_ptr());
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn build_sanitized_cenv(envp: *const *mut c_char, target_path: &str) -> (Vec<CString>, Vec<*mut c_char>) {
+    let src = if envp.is_null() {
+        unsafe { environ }
+    } else {
+        envp
+    };
+    let mut entries: Vec<String> = Vec::new();
+    if !src.is_null() {
+        let mut i = 0usize;
+        loop {
+            let p = unsafe { *src.add(i) };
+            if p.is_null() {
+                break;
+            }
+            entries.push(unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned());
+            i += 1;
+        }
+    }
+    let refs: Vec<&str> = entries.iter().map(String::as_str).collect();
+    let sanitized = sanitize_env_entries(&refs, Some(target_path));
+    let cstrings: Vec<CString> = sanitized
+        .into_iter()
+        .filter_map(|s| CString::new(s).ok())
+        .collect();
+    let mut ptrs: Vec<*mut c_char> = cstrings.iter().map(|s| s.as_ptr() as *mut c_char).collect();
+    ptrs.push(std::ptr::null_mut());
+    (cstrings, ptrs)
+}
+
+fn collect_argv_ptrs(argv: *const *mut c_char) -> Vec<*mut c_char> {
+    let mut out = Vec::new();
+    if !argv.is_null() {
+        let mut i = 0usize;
+        loop {
+            let p = unsafe { *argv.add(i) };
+            if p.is_null() {
+                break;
+            }
+            out.push(p);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Core `execve` implementation in pure Rust: resolves redirected paths, handles `#!` shebangs,
+/// sanitizes environment, patches 16-byte tokens, and falls back to `sh` / `/system/bin/linker64`.
+pub fn execute_resolved_path(
+    raw_filename: *const c_char,
+    argv: *const *mut c_char,
+    envp: *const *mut c_char,
+    depth: c_int,
+) -> c_int {
+    if raw_filename.is_null() || depth > 4 {
+        set_errno(ENOENT);
+        return -1;
+    }
+    let in_cstr = unsafe { CStr::from_ptr(raw_filename) };
+    if in_cstr.to_bytes().is_empty() {
+        set_errno(ENOENT);
+        return -1;
+    }
+
+    let mut resolved_buf = [0u8; 4096];
+    let resolved_str = if resolve_redirect_path_into(in_cstr, &mut resolved_buf) {
+        let nul = resolved_buf
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(resolved_buf.len());
+        String::from_utf8_lossy(&resolved_buf[..nul]).into_owned()
+    } else {
+        in_cstr.to_string_lossy().into_owned()
+    };
+
+    let target_str = if !resolved_str.starts_with('/') {
+        let mut cwd_buf = [0u8; 1024];
+        let cwd_ptr = unsafe { getcwd(cwd_buf.as_mut_ptr() as *mut c_char, cwd_buf.len()) };
+        if !cwd_ptr.is_null() {
+            let cwd = unsafe { CStr::from_ptr(cwd_ptr) }.to_string_lossy();
+            let rel = resolved_str.strip_prefix("./").unwrap_or(&resolved_str);
+            format!("{cwd}/{rel}")
+        } else {
+            resolved_str
+        }
+    } else {
+        resolved_str
+    };
+
+    let Ok(target_c) = CString::new(target_str.as_str()) else {
+        set_errno(ENOENT);
+        return -1;
+    };
+
+    let mut orig_argv = collect_argv_ptrs(argv);
+    let gh_path_c = c"/data/data/com.mtermux/file/usr/bin/gh";
+    if target_str == "/system/bin/linker64" && orig_argv.len() >= 3 {
+        let a1 = unsafe { CStr::from_ptr(orig_argv[1]) }.to_bytes();
+        let a2 = unsafe { CStr::from_ptr(orig_argv[2]) }.to_bytes();
+        if !a1.starts_with(b"/") && a1 == b"auth" && a2 == b"git-credential" {
+            orig_argv.insert(1, gh_path_c.as_ptr() as *mut c_char);
+        }
+    }
+
+    // Wrap Go binaries' sibling tools (git/ssh/gpg) when needed
+    let base = target_str.rsplit('/').next().unwrap_or(&target_str);
+    if matches!(base, "gh" | "go" | "lazygit" | "rclone") {
+        ensure_direct_exec_wrapped();
+    }
+
+    let (_env_store, env_ptrs) = build_sanitized_cenv(envp, &target_str);
+
+    let mut eff_argv = if orig_argv.is_empty() {
+        vec![target_c.as_ptr() as *mut c_char]
+    } else {
+        orig_argv
+    };
+    eff_argv.push(std::ptr::null_mut());
+
+    // Read header for #! shebang handling
+    let fd = unsafe { raw_open_at(AT_FDCWD, target_c.as_ptr(), O_RDONLY | O_CLOEXEC, 0) };
+    if fd >= 0 {
+        let mut hdr = [0u8; 512];
+        let n = unsafe { read(fd, hdr.as_mut_ptr() as *mut c_void, hdr.len() - 1) };
+        unsafe { close(fd) };
+        if n >= 2 && hdr[0] == b'#' && hdr[1] == b'!' {
+            let line = &hdr[2..n as usize];
+            let end = line
+                .iter()
+                .position(|&b| b == b'\n' || b == b'\r')
+                .unwrap_or(line.len());
+            let trimmed = String::from_utf8_lossy(&line[..end]).trim().to_string();
+            if !trimmed.is_empty() {
+                let mut parts = trimmed.splitn(2, |c: char| c.is_ascii_whitespace());
+                let interp_raw = parts.next().unwrap_or("");
+                let opt_arg = parts.next().map(str::trim).filter(|s| !s.is_empty());
+                if let Ok(interp_in) = CString::new(interp_raw) {
+                    let mut interp_buf = [0u8; 4096];
+                    let resolved_interp = if resolve_redirect_path_into(&interp_in, &mut interp_buf) {
+                        let nul = interp_buf
+                            .iter()
+                            .position(|&b| b == 0)
+                            .unwrap_or(interp_buf.len());
+                        CString::new(&interp_buf[..nul]).unwrap_or(interp_in)
+                    } else {
+                        interp_in
+                    };
+                    let opt_c = opt_arg.and_then(|s| CString::new(s).ok());
+                    let mut script_args: Vec<*mut c_char> = Vec::with_capacity(eff_argv.len() + 3);
+                    script_args.push(resolved_interp.as_ptr() as *mut c_char);
+                    if let Some(ref oc) = opt_c {
+                        script_args.push(oc.as_ptr() as *mut c_char);
+                    }
+                    script_args.push(target_c.as_ptr() as *mut c_char);
+                    if eff_argv.len() > 2 {
+                        script_args.extend_from_slice(&eff_argv[1..eff_argv.len() - 1]);
+                    }
+                    script_args.push(std::ptr::null_mut());
+                    return execute_resolved_path(
+                        resolved_interp.as_ptr(),
+                        script_args.as_ptr(),
+                        env_ptrs.as_ptr(),
+                        depth + 1,
+                    );
+                }
+            }
+        }
+    }
+
+    let mut rc = unsafe { raw_execve(target_c.as_ptr(), eff_argv.as_ptr(), env_ptrs.as_ptr()) };
+    if rc < 0 && get_errno() == ENOEXEC {
+        let sh_c = c"/data/data/com.mtermux/file/usr/bin/sh";
+        let mut sh_args = Vec::with_capacity(eff_argv.len() + 2);
+        sh_args.push(sh_c.as_ptr() as *mut c_char);
+        sh_args.push(target_c.as_ptr() as *mut c_char);
+        if eff_argv.len() > 2 {
+            sh_args.extend_from_slice(&eff_argv[1..eff_argv.len() - 1]);
+        }
+        sh_args.push(std::ptr::null_mut());
+        return execute_resolved_path(sh_c.as_ptr(), sh_args.as_ptr(), env_ptrs.as_ptr(), depth + 1);
+    }
+    if rc < 0 && get_errno() == EACCES {
+        unsafe { raw_fchmodat(AT_FDCWD, target_c.as_ptr(), 0o700) };
+        rc = unsafe { raw_execve(target_c.as_ptr(), eff_argv.as_ptr(), env_ptrs.as_ptr()) };
+        if rc < 0 && matches!(get_errno(), EACCES | ENOEXEC) {
+            let check_fd =
+                unsafe { raw_open_at(AT_FDCWD, target_c.as_ptr(), O_RDONLY | O_CLOEXEC, 0) };
+            let mut is_elf = false;
+            if check_fd >= 0 {
+                let mut magic = [0u8; 4];
+                if unsafe { read(check_fd, magic.as_mut_ptr() as *mut c_void, 4) } == 4
+                    && &magic == b"\x7fELF"
+                {
+                    is_elf = true;
+                }
+                unsafe { close(check_fd) };
+            }
+            if is_elf {
+                let linker_c = c"/system/bin/linker64";
+                let mut l_args = Vec::with_capacity(eff_argv.len() + 2);
+                l_args.push(linker_c.as_ptr() as *mut c_char);
+                l_args.push(target_c.as_ptr() as *mut c_char);
+                if eff_argv.len() > 2 {
+                    l_args.extend_from_slice(&eff_argv[1..eff_argv.len() - 1]);
+                }
+                l_args.push(std::ptr::null_mut());
+                return unsafe { raw_execve(linker_c.as_ptr(), l_args.as_ptr(), env_ptrs.as_ptr()) };
+            } else {
+                let sh_c = c"/data/data/com.mtermux/file/usr/bin/sh";
+                let mut sh_args = Vec::with_capacity(eff_argv.len() + 2);
+                sh_args.push(sh_c.as_ptr() as *mut c_char);
+                sh_args.push(target_c.as_ptr() as *mut c_char);
+                if eff_argv.len() > 2 {
+                    sh_args.extend_from_slice(&eff_argv[1..eff_argv.len() - 1]);
+                }
+                sh_args.push(std::ptr::null_mut());
+                return execute_resolved_path(
+                    sh_c.as_ptr(),
+                    sh_args.as_ptr(),
+                    env_ptrs.as_ptr(),
+                    depth + 1,
+                );
+            }
+        }
+    }
+    rc
+}
+
+/// Core `execvp`/`execvpe` PATH lookup + execution in pure Rust.
+pub fn search_path_and_execute(
+    file: *const c_char,
+    argv: *const *mut c_char,
+    envp: *const *mut c_char,
+) -> c_int {
+    if file.is_null() {
+        set_errno(ENOENT);
+        return -1;
+    }
+    let file_cstr = unsafe { CStr::from_ptr(file) };
+    let file_bytes = file_cstr.to_bytes();
+    if file_bytes.is_empty() {
+        set_errno(ENOENT);
+        return -1;
+    }
+    if file_bytes.contains(&b'/') {
+        return execute_resolved_path(file, argv, envp, 0);
+    }
+
+    let src_env = if envp.is_null() {
+        unsafe { environ }
+    } else {
+        envp
+    };
+    let mut path_env: Option<String> = None;
+    if !src_env.is_null() {
+        let mut i = 0usize;
+        loop {
+            let p = unsafe { *src_env.add(i) };
+            if p.is_null() {
+                break;
+            }
+            let s = unsafe { CStr::from_ptr(p) }.to_string_lossy();
+            if let Some(rest) = s.strip_prefix("PATH=") {
+                path_env = Some(rest.to_string());
+                break;
+            }
+            i += 1;
+        }
+    }
+    let path_str = path_env.unwrap_or_else(|| format!("{USR_BIN_PATH}:/system/bin"));
+    let file_str = file_cstr.to_string_lossy();
+
+    for dir in path_str.split(':') {
+        let dir_eff = if dir.is_empty() { "." } else { dir };
+        let Ok(cand_c) = CString::new(format!("{dir_eff}/{file_str}")) else {
+            continue;
+        };
+        let mut buf = [0u8; 4096];
+        let check_ptr = if resolve_redirect_path_into(&cand_c, &mut buf) {
+            buf.as_ptr() as *const c_char
+        } else {
+            cand_c.as_ptr()
+        };
+        if unsafe { raw_access_at(AT_FDCWD, check_ptr, R_OK) } == 0 {
+            let rc = execute_resolved_path(check_ptr, argv, envp, 0);
+            if rc == 0 || !matches!(get_errno(), ENOENT | ENOTDIR) {
+                return rc;
+            }
+        }
+    }
+    set_errno(ENOENT);
+    -1
+}
+
+// ============================================================================
+// C-ABI Exports for libmtermux-redirect.so
+// ============================================================================
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_redirect_resolve_path(
+    in_ptr: *const c_char,
+    out_buf: *mut c_char,
+    out_cap: usize,
+) -> bool {
+    if in_ptr.is_null() || out_buf.is_null() || out_cap < 2 {
+        return false;
+    }
+    let in_cstr = unsafe { CStr::from_ptr(in_ptr) };
+    let out_slice = unsafe { std::slice::from_raw_parts_mut(out_buf as *mut u8, out_cap) };
+    resolve_redirect_path_into(in_cstr, out_slice)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_redirect_patch_file_at(
+    dirfd: c_int,
+    path_ptr: *const c_char,
+    orig_perms: u32,
+    file_size: usize,
+) {
+    if path_ptr.is_null() {
+        return;
+    }
+    let path = unsafe { CStr::from_ptr(path_ptr) };
+    patch_installed_file_at(dirfd, path, orig_perms, file_size);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_redirect_exec_resolved(
+    filename: *const c_char,
+    argv: *const *mut c_char,
+    envp: *const *mut c_char,
+) -> c_int {
+    execute_resolved_path(filename, argv, envp, 0)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtermux_rs_redirect_exec_path(
+    file: *const c_char,
+    argv: *const *mut c_char,
+    envp: *const *mut c_char,
+) -> c_int {
+    search_path_and_execute(file, argv, envp)
 }

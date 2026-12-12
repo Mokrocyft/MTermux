@@ -148,12 +148,11 @@ pub fn parse_ssh_command(raw_cmd: &str) -> String {
                         }
                         host = ip6;
                     }
-                } else if port == "22" && host.matches(':').count() == 1 {
-                    if let Some((h, p)) = host.split_once(':') {
+                } else if port == "22" && host.matches(':').count() == 1
+                    && let Some((h, p)) = host.split_once(':') {
                         port = p.to_string();
                         host = h.to_string();
                     }
-                }
             }
             _ => {
                 if !custom_flags.is_empty() {

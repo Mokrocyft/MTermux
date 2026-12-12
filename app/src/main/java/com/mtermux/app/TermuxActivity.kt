@@ -107,7 +107,7 @@ internal const val PREFS_NAME = "mtermux_prefs"
 internal const val KEY_EXTRA_KEYS_SPEC = "extra_keys_spec_v3"
 internal const val MAX_EXTRA_KEYS_PER_ROW = 8
 internal const val KEY_COLOR_SEED_V2 = "color_seed_v2"
-internal const val KEY_MONET_STYLE_V2 = "monet_style_v2" // 0: Tonal Spot, 1: Neutral, 2: Vibrant, 3: Expressive (ColorSpec 2026)
+internal const val KEY_MONET_STYLE_V2 = "monet_style_v2" // 0: Tonal Spot, 1: Neutral, 2: Vibrant, 3: High Contrast
 internal const val KEY_FONT_SCALE = "font_scale_v1"
 internal const val KEY_USE_SYSTEM_COLOR = "use_system_color_v1"
 internal const val KEY_FONT_PRESET = "font_preset_v2" // 0: System UI Default, 1: System Monospace, 2: JB Mono Regular, 3: JB Mono Light, 4: JB Mono Medium, 5: JB Mono SemiBold, 6: JB Mono Bold, 7: Custom .ttf/.otf
@@ -237,7 +237,7 @@ class TermuxActivity : Activity() {
     internal var copyOnSelect: Boolean = false
     internal var keepScreenOnPref: Boolean = false
     internal var colorSeedArgb: Int = ACCENT_SEEDS[0].seedArgb
-    internal var monetStyleIndex: Int = 0 // 0: Tonal Spot, 1: Neutral, 2: Vibrant, 3: Expressive
+    internal var monetStyleIndex: Int = 0 // 0: Tonal Spot, 1: Neutral, 2: Vibrant, 3: High Contrast
 
     internal fun activeLangCode(): String = MTermuxI18n.resolveLangCode(appLangPref)
 
@@ -251,7 +251,7 @@ class TermuxActivity : Activity() {
             ACCENT_SEEDS[0].seedArgb
         }
     }
-    internal var colorSpecTokens: IntArray = intArrayOf(
+    internal var themeTokens: IntArray = intArrayOf(
         0xFF8AB4F8.toInt(), // [0] primary
         0xFF0A2540.toInt(), // [1] onPrimary
         0xFF172B44.toInt(), // [2] primaryContainer
@@ -268,23 +268,23 @@ class TermuxActivity : Activity() {
         0xFF141923.toInt()  // [13] previewSquare
     )
 
-    internal val uiAccent: Int get() = colorSpecTokens[0]
-    internal val uiOnAccent: Int get() = colorSpecTokens[1]
-    internal val uiAccentContainer: Int get() = colorSpecTokens[2]
-    internal val uiOnAccentContainer: Int get() = colorSpecTokens[3]
-    internal val uiSecondary: Int get() = colorSpecTokens[4]
-    internal val uiTertiary: Int get() = colorSpecTokens[6]
-    internal val uiSurface: Int get() = colorSpecTokens[8]
-    internal val uiSurfaceLow: Int get() = colorSpecTokens[9]
-    internal val uiSurfaceContainer: Int get() = colorSpecTokens[10]
-    internal val uiSurfaceHigh: Int get() = colorSpecTokens[11]
-    internal val uiPreviewSquare: Int get() = colorSpecTokens[13]
+    internal val uiAccent: Int get() = themeTokens[0]
+    internal val uiOnAccent: Int get() = themeTokens[1]
+    internal val uiAccentContainer: Int get() = themeTokens[2]
+    internal val uiOnAccentContainer: Int get() = themeTokens[3]
+    internal val uiSecondary: Int get() = themeTokens[4]
+    internal val uiTertiary: Int get() = themeTokens[6]
+    internal val uiSurface: Int get() = themeTokens[8]
+    internal val uiSurfaceLow: Int get() = themeTokens[9]
+    internal val uiSurfaceContainer: Int get() = themeTokens[10]
+    internal val uiSurfaceHigh: Int get() = themeTokens[11]
+    internal val uiPreviewSquare: Int get() = themeTokens[13]
 
     internal fun refreshThemePalette() {
         try {
             val effectiveSeed = if (useSystemDynamicColor) getSystemDynamicSeedColor() else colorSeedArgb
-            val generated = nativeGenerateColorSpec2026Palette(effectiveSeed, monetStyleIndex.coerceIn(0, 3))
-            if (generated.size >= 14) colorSpecTokens = generated
+            val generated = nativeGenerateThemePalette(effectiveSeed, monetStyleIndex.coerceIn(0, 3))
+            if (generated.size >= 14) themeTokens = generated
         } catch (_: Throwable) {
         }
     }
@@ -962,7 +962,7 @@ class TermuxActivity : Activity() {
     }
 
     // MTermux Unified native Animation Engine (`MTermuxAnimEngine`)
-    // Centralizes all spatial, spring, liquid-pill, accordion & press animations!
+    // Centralizes UI spring, tab indicator, accordion, and press animations
     internal inner class MTermuxAnimEngine {
         val spatialInterpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
         val aosp17Interpolator = PathInterpolator(0.2f, 0.0f, 0.0f, 1.0f)
@@ -2830,7 +2830,7 @@ class TermuxActivity : Activity() {
                             val selTxt = nativeGetSelectedText()
                             if (selTxt.isNotEmpty()) copyToClipboard(selTxt, false)
                         }
-                        showColorOsFloatingActionMode()
+                        showFloatingSelectionMenu()
                         invalidateAllRows()
                     }
 
@@ -3085,7 +3085,7 @@ class TermuxActivity : Activity() {
             input.requestFocus()
         }
 
-        private fun showColorOsFloatingActionMode() {
+        private fun showFloatingSelectionMenu() {
             actionMode?.finish()
             val callback = object : ActionMode.Callback2() {
                 override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
@@ -3481,7 +3481,7 @@ class TermuxActivity : Activity() {
                     textPaint.color = uiSurface
                     canvas.drawText(">_", cx, badgeCy + dpF(5.5f), textPaint)
 
-                    // Expressive Title & Subtitle
+                    // Title & Subtitle
                     textPaint.textSize = dpF(16.5f)
                     textPaint.color = COLOR_TEXT_BRIGHT
                     canvas.drawText(
@@ -3631,7 +3631,7 @@ class TermuxActivity : Activity() {
                 drawPaneCursorSimple(canvas, splitBottomSessionIdx, botPaneTop, splitBotRows, botFocused)
                 canvas.restore()
 
-                // 2.5. Material 3 Left Active Pane Indicator Pill (with liquid glide & ambient halo)
+                // Active pane indicator pill
                 val topCurState = nativeGetSessionCursorState(splitTopSessionIdx)
                 val botCurState = nativeGetSessionCursorState(splitBottomSessionIdx)
                 val topCurRow = if (topCurState >= 0) ((topCurState ushr 16) and 0x1FFF).coerceIn(0, max(0, splitTopRows - 1)) else 0
@@ -4208,7 +4208,7 @@ class TermuxActivity : Activity() {
                     selGeomBuf
                 )
             ) {
-                drawColorOs17Handle(
+                drawSelectionHandle(
                     canvas,
                     selGeomBuf[0],
                     selGeomBuf[1] + effectiveRow0Y,
@@ -4216,7 +4216,7 @@ class TermuxActivity : Activity() {
                     selGeomBuf[3],
                     selGeomBuf[4] + effectiveRow0Y
                 )
-                drawColorOs17Handle(
+                drawSelectionHandle(
                     canvas,
                     selGeomBuf[5],
                     selGeomBuf[6] + effectiveRow0Y,
@@ -4228,7 +4228,7 @@ class TermuxActivity : Activity() {
             canvas.restore()
         }
 
-        private fun drawColorOs17Handle(
+        private fun drawSelectionHandle(
             canvas: Canvas,
             stemX: Float,
             stemTopY: Float,
@@ -4990,7 +4990,7 @@ class TermuxActivity : Activity() {
                     }
                     android.R.id.selectAll -> {
                         nativeSelectAll(scrollOffset)
-                        showColorOsFloatingActionMode()
+                        showFloatingSelectionMenu()
                         invalidateAllRows()
                         return true
                     }
@@ -5251,7 +5251,7 @@ class TermuxActivity : Activity() {
         @JvmStatic external fun nativeShouldAutoReleaseWakeLock(): Boolean
         @JvmStatic external fun nativeSetMaxScrollback(maxLines: Int)
         @JvmStatic external fun nativeGetSelectedText(): String
-        @JvmStatic external fun nativeGenerateColorSpec2026Palette(seedArgb: Int, styleIndex: Int): IntArray
+        @JvmStatic external fun nativeGenerateThemePalette(seedArgb: Int, styleIndex: Int): IntArray
         @JvmStatic
         external fun nativeDiscoverCustomFonts(): String
 

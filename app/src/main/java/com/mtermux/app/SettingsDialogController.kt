@@ -36,7 +36,7 @@ import kotlin.math.roundToInt
 
 import com.mtermux.app.TermuxActivity.ColorPreviewCanvasView
 import com.mtermux.app.TermuxActivity.Companion.nativeDiscoverCustomFonts
-import com.mtermux.app.TermuxActivity.Companion.nativeGenerateColorSpec2026Palette
+import com.mtermux.app.TermuxActivity.Companion.nativeGenerateThemePalette
 import com.mtermux.app.TermuxActivity.Companion.nativeSetDefaultCursorShape
 import com.mtermux.app.TermuxActivity.Companion.nativeSetMaxScrollback
 
@@ -322,7 +322,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
 
                 for ((idx, styleOpt) in MONET_STYLES_2026.withIndex()) {
                     val sel = (monetStyleIndex == styleOpt.index)
-                    val toks = nativeGenerateColorSpec2026Palette(effSeed, styleOpt.index)
+                    val toks = nativeGenerateThemePalette(effSeed, styleOpt.index)
                     styleCardCanvases.getOrNull(idx)?.updateStateAnimated(toks, animate = true)
                     targetFills[idx] = if (sel) toks[2] else uiSurfaceLow
                     targetTitles[idx] = if (sel) toks[3] else COLOR_TEXT_BRIGHT
@@ -360,7 +360,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                     swatchCardBg.setColor(nextLow)
                     for ((sArgb, cv) in swatchCanvases) {
                         cv.updateStateAnimated(
-                            nativeGenerateColorSpec2026Palette(sArgb, monetStyleIndex),
+                            nativeGenerateThemePalette(sArgb, monetStyleIndex),
                             selected = (sArgb == colorSeedArgb),
                             animate = true
                         )
@@ -383,7 +383,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             val (swatchScroll, swatchRow) = makeHorizontalChipRow()
 
             for (seedOpt in ACCENT_SEEDS) {
-                val previewTokens = nativeGenerateColorSpec2026Palette(seedOpt.seedArgb, monetStyleIndex)
+                val previewTokens = nativeGenerateThemePalette(seedOpt.seedArgb, monetStyleIndex)
                 val isSel = (colorSeedArgb == seedOpt.seedArgb)
                 val swatchCanvas = ColorPreviewCanvasView(
                     this,
@@ -409,7 +409,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                         })
                         for ((sArgb, cv) in swatchCanvases) {
                             cv.updateStateAnimated(
-                                nativeGenerateColorSpec2026Palette(sArgb, monetStyleIndex),
+                                nativeGenerateThemePalette(sArgb, monetStyleIndex),
                                 selected = (sArgb == colorSeedArgb),
                                 animate = true
                             )
@@ -434,7 +434,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             )
             for ((idx, styleOpt) in MONET_STYLES_2026.withIndex()) {
                 val isSel = (monetStyleIndex == styleOpt.index)
-                val styleTokens = nativeGenerateColorSpec2026Palette(effectiveSeed, styleOpt.index)
+                val styleTokens = nativeGenerateThemePalette(effectiveSeed, styleOpt.index)
                 val fillCol = if (isSel) styleTokens[2] else uiSurfaceLow
                 val titleCol = if (isSel) styleTokens[3] else COLOR_TEXT_BRIGHT
                 val subCol = if (isSel) withAlpha(styleTokens[3], 205) else COLOR_TEXT_DIM

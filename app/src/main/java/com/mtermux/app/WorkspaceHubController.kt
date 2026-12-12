@@ -1459,7 +1459,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     lp.weight = 0f
                     lp.marginEnd = (dpF(8f) * p).roundToInt()
                     termOuterFrame.layoutParams = lp
-                    // Subtle liquid vertical tension & rebound
+                    // Subtle vertical rebound
                     val liqScaleY = 1f - 0.032f * kotlin.math.sin(Math.PI.toFloat() * p)
                     termOuterFrame.scaleY = liqScaleY
 
@@ -1566,7 +1566,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     lp.weight = 0f
                     lp.marginEnd = (dpF(8f) * (1f - p)).roundToInt()
                     termOuterFrame.layoutParams = lp
-                    // Subtle liquid vertical squeeze & rebound
+                    // Subtle vertical rebound
                     val liqScaleY = 1f - 0.032f * kotlin.math.sin(Math.PI.toFloat() * p)
                     termOuterFrame.scaleY = liqScaleY
 
@@ -5737,7 +5737,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             }
         }
 
-        // Search Filter & Sort Chips Bar (with native liquid sliding segmented pill animation)
+        // Search filter & sort chips bar
         val searchFiltersWrap = row(Gravity.CENTER_VERTICAL) {
             background = makeM3FloatingSurfaceDrawable(dp(20), tintWithAccent = false)
             elevation = dpF(8f)
@@ -5824,7 +5824,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             filterTabsRow.addView(chip)
         }
 
-        // Subtle vertical separator between liquid filter pill and sort button
+        // Vertical separator between filter tabs and sort button
         val filterDivider = View(this).apply {
             background = tonalBg(withAlpha(COLOR_TEXT_DIM, 55), dp(1))
             layoutParams = llp(dp(1), dp(16), l = dp(3), r = dp(4))

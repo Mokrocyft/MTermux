@@ -201,7 +201,7 @@ internal fun TermuxActivity.openCodeViewerAndEditorSubPage(
                     idx += 3
                     if (s >= 0 && e > s && e <= textLen) {
                         val tokenColor = when (cat) {
-                            1 -> 0xFFC792EA.toInt() // Keyword: Expressive Violet
+                            1 -> 0xFFC792EA.toInt() // Keyword
                             2 -> 0xFFC3E88D.toInt() // String: Pastel Mint Green
                             3 -> 0xFF697098.toInt() // Comment: Muted Slate
                             4 -> 0xFFF78C6C.toInt() // Number / Bool: Warm Coral

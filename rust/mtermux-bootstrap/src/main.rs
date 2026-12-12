@@ -1,11 +1,11 @@
 //! Pure Rust Build-Time Bootstrap Downloader, Cache-Aware Updater, OpenSSH Pre-Installer,
-//! APT Lists Pre-Populator, Binary Relocator, Conffiles MD5 Synchronizer & CI Telemetry Generator
+//! APT Lists Pre-Populator, Binary Relocator & Conffiles MD5 Synchronizer
 //! for MTermux (`com.mtermux`). Replaces `scripts/update_bootstrap.py` and CI Python scripts.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::env;
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -90,14 +90,14 @@ impl Sha256 {
                 .wrapping_add(s1);
         }
         let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = self.state;
-        for i in 0..64 {
+        for (&ki, &wi) in Self::K.iter().zip(w.iter()) {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let ch = (e & f) ^ ((!e) & g);
             let temp1 = h
                 .wrapping_add(s1)
                 .wrapping_add(ch)
-                .wrapping_add(Self::K[i])
-                .wrapping_add(w[i]);
+                .wrapping_add(ki)
+                .wrapping_add(wi);
             let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
             let maj = (a & b) ^ (a & c) ^ (b & c);
             let temp2 = s0.wrapping_add(maj);
@@ -1050,162 +1050,8 @@ fn run_bootstrap() -> io::Result<()> {
     res
 }
 
-fn sh_out(cmd: &str) -> String {
-    Command::new("sh")
-        .args(["-c", cmd])
-        .output()
-        .map(|o| {
-            let mut s = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            if s.is_empty() {
-                s = String::from_utf8_lossy(&o.stderr).trim().to_string();
-            }
-            s
-        })
-        .unwrap_or_else(|e| e.to_string())
-}
-
-fn run_telemetry() -> io::Result<()> {
-    let os_name = {
-        let s = sh_out("grep PRETTY_NAME /etc/os-release | cut -d= -f2 | tr -d '\"'");
-        if s.is_empty() { sh_out("uname -sr") } else { s }
-    };
-    let kernel = sh_out("uname -r");
-    let java_ver = sh_out("java -version 2>&1 | head -n 1");
-    let rust_ver = sh_out("rustc --version");
-    let node_ver = sh_out("node -v");
-    let cmake_ver = sh_out("cmake --version | head -n 1");
-    let ccache_ver = sh_out("ccache --version | head -n 1");
-    let ccache_stats = sh_out("ccache -s");
-
-    let mut versions: HashMap<String, String> = HashMap::new();
-    if let Ok(txt) = fs::read_to_string("gradle/libs.versions.toml") {
-        for line in txt.lines() {
-            let t = line.trim();
-            if t.is_empty() || t.starts_with('[') || t.starts_with('#') {
-                continue;
-            }
-            if let Some((k, v)) = t.split_once('=') {
-                versions.insert(k.trim().to_string(), v.trim().trim_matches('"').to_string());
-            }
-        }
-    }
-
-    let bs_size = fs::metadata(BOOTSTRAP_ZIP).map(|m| m.len()).unwrap_or(0);
-    let mut bs_pkgs: HashMap<String, String> = HashMap::new();
-    let mut total_bs_pkgs = 0usize;
-    if Path::new(BOOTSTRAP_ZIP).is_file() {
-        let st_txt = sh_out(&format!("unzip -p '{BOOTSTRAP_ZIP}' var/lib/dpkg/status 2>/dev/null"));
-        for (_, fields) in parse_stanzas(&st_txt) {
-            if let (Some(p), Some(v)) = (fields.get("Package"), fields.get("Version")) {
-                total_bs_pkgs += 1;
-                bs_pkgs.insert(p.clone(), v.clone());
-            }
-        }
-    }
-
-    let apk_path = Path::new("dist/MTermux-release.apk");
-    let idsig_path = Path::new("dist/MTermux-release.apk.idsig");
-    let apk_size = fs::metadata(apk_path).map(|m| m.len()).unwrap_or(0);
-    let idsig_size = fs::metadata(idsig_path).map(|m| m.len()).unwrap_or(0);
-    let apk_sha256 = if apk_path.is_file() {
-        sha256_file(apk_path).unwrap_or_else(|_| "N/A".to_string())
-    } else {
-        "N/A".to_string()
-    };
-
-    let key_pkgs = [
-        "bash",
-        "apt",
-        "dpkg",
-        "openssh",
-        "openssl",
-        "coreutils",
-        "ncurses",
-        "readline",
-        "zlib",
-        "libandroid-support",
-        "ca-certificates",
-        "termux-tools",
-    ];
-    let mut pkg_rows = String::new();
-    for k in key_pkgs {
-        if let Some(v) = bs_pkgs.get(k) {
-            pkg_rows.push_str(&format!("| `{k}` | `{v}` |\n"));
-        }
-    }
-
-    let now_utc = sh_out("date -u '+%Y-%m-%d %H:%M:%S UTC'");
-    let md = format!(
-        "# ✦ MTermux Release — Build & Dependency Telemetry\n\n\
-         > **Material 3 Edition (`com.mtermux`, Hybrid Rust + C++26 Core)** • Built on `{now_utc}`\n\n\
-         ## 1. Выходные артефакты (Release Artifacts)\n\
-         | Файл | Размер | SHA-256 / Статус |\n\
-         | :--- | :--- | :--- |\n\
-         | **`MTermux-release.apk`** | `{apk_size} bytes` (`{:.2} MB`) | `{apk_sha256}` |\n\
-         | **`MTermux-release.apk.idsig`** | `{idsig_size} bytes` | `APK Signature Scheme v4 (.idsig)` |\n\
-         | **`bootstrap-aarch64.zip`** | `{bs_size} bytes` (`{:.2} MB`) | `{total_bs_pkgs} pre-installed ARM64 packages` |\n\n\
-         ## 2. Версии компиляторов, SDK и окружения (Toolchain & SDK)\n\
-         | Компонент | Версия / Конфигурация |\n\
-         | :--- | :--- |\n\
-         | **Образ ОС (CI Runner)** | `{os_name}` (Kernel `{kernel}`) |\n\
-         | **Ядро Rust** | `{rust_ver}` (`edition 2024`, `aarch64-linux-android`, 16 KB page aligned, `cargo test` passed) |\n\
-         | **Стандарт C++ ядра** | `ISO C++26 (-std=c++26, -O3, ARMv8.2-A + Crypto + DotProd + FP16)` |\n\
-         | **Версия Kotlin** | `{}` |\n\
-         | **Android Gradle Plugin (AGP)** | `{}` |\n\
-         | **Android SDK (compile / target / min)** | `API {} (Android 17, Build-Tools {})` |\n\
-         | **Android NDK** | `{}` (`c++_static`, 16 KB page size aligned) |\n\
-         | **Java / JDK Toolchain** | `{java_ver}` |\n\
-         | **Node.js** | `{node_ver}` |\n\
-         | **CMake** | `{cmake_ver}` |\n\
-         | **CCache** | `{ccache_ver}` |\n\n\
-         ## 3. Ключевые пакеты в составе Bootstrap (`{total_bs_pkgs}` пакетов из коробки)\n\
-         | Пакет (`aarch64`) | Версия |\n\
-         | :--- | :--- |\n\
-         {pkg_rows}\n\
-         ## 4. Статистика компиляторного кэша (`ccache -s`)\n\
-         ```text\n\
-         {ccache_stats}\n\
-         ```\n",
-        apk_size as f64 / (1024.0 * 1024.0),
-        bs_size as f64 / (1024.0 * 1024.0),
-        versions.get("kotlin").map(String::as_str).unwrap_or("2.5.0"),
-        versions
-            .get("agp")
-            .map(String::as_str)
-            .unwrap_or("9.6.0-alpha08"),
-        versions.get("compileSdk").map(String::as_str).unwrap_or("37"),
-        versions
-            .get("buildTools")
-            .map(String::as_str)
-            .unwrap_or("37.0.0"),
-        versions
-            .get("ndk")
-            .map(String::as_str)
-            .unwrap_or("31.0.16996043"),
-    );
-
-    fs::create_dir_all("dist")?;
-    fs::write("dist/BUILD-INFO.md", &md)?;
-    if let Ok(summary_path) = env::var("GITHUB_STEP_SUMMARY")
-        && !summary_path.is_empty()
-    {
-        let mut f = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(summary_path)?;
-        f.write_all(md.as_bytes())?;
-    }
-    println!("Generated dist/BUILD-INFO.md successfully!");
-    Ok(())
-}
-
 fn main() {
-    let args: Vec<String> = env::args().collect();
-    let res = if args.iter().any(|a| a == "--telemetry") {
-        run_telemetry()
-    } else {
-        run_bootstrap()
-    };
+    let res = run_bootstrap();
     if let Err(e) = res {
         eprintln!("[mtermux-bootstrap] ERROR: {e}");
         std::process::exit(1);

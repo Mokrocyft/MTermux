@@ -1,5 +1,5 @@
 //! Material 3 OKLCH Perceptual OKLCH Dynamic Scheme Engine.
-//! Supports styles: 0 = Tonal Spot, 1 = Neutral, 2 = Vibrant, 3 = Expressive.
+//! Supports styles: 0 = Tonal Spot, 1 = Neutral, 2 = Vibrant, 3 = High Contrast.
 
 use std::f32::consts::PI;
 
@@ -100,7 +100,7 @@ pub fn oklch_to_argb(l: f32, c: f32, h_deg: f32) -> i32 {
     (0xFF00_0000u32 | (r << 16) | (g << 8) | b) as i32
 }
 
-pub fn generate_colorspec2026_palette(seed_argb: u32, style_index: i32) -> [i32; 14] {
+pub fn generate_theme_palette(seed_argb: u32, style_index: i32) -> [i32; 14] {
     let seed = argb_to_oklch(seed_argb);
     let is_monochrome = seed.c < 0.015;
     let h = seed.h_deg;
@@ -127,7 +127,7 @@ pub fn generate_colorspec2026_palette(seed_argb: u32, style_index: i32) -> [i32;
                 (h, cp, wrap_hue(h + 24.0), 0.092, wrap_hue(h + 46.0), 0.138, wrap_hue(h + 6.0), 0.025)
             }
             _ => {
-                // Expressive (3 or default)
+                // High Contrast (3 or default)
                 let cp = (base_c * 1.32).clamp(0.142, 0.195);
                 (wrap_hue(h + 28.0), cp, wrap_hue(h + 105.0), 0.082, wrap_hue(h + 160.0), 0.135, wrap_hue(h + 14.0), 0.021)
             }

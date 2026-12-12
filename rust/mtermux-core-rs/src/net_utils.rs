@@ -61,14 +61,13 @@ pub fn invalidate_cached_route(host: &str, port: u16) {
 fn lookup_cached_or_resolve(host: &str, port: u16) -> (Option<SocketAddr>, Vec<SocketAddr>) {
     let key = (host.trim().to_ascii_lowercase(), port);
     let now = Instant::now();
-    if let Ok(mut map) = route_cache().lock() {
-        if let Some(entry) = map.get(&key) {
+    if let Ok(mut map) = route_cache().lock()
+        && let Some(entry) = map.get(&key) {
             if entry.expires_at > now {
                 return (entry.winner, entry.addrs.clone());
             }
             map.remove(&key);
         }
-    }
 
     let resolved: Vec<SocketAddr> = match (host, port).to_socket_addrs() {
         Ok(it) => interleave_rfc8305(it.take(12).collect())

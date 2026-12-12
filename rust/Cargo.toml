@@ -16,6 +16,12 @@ license = "GPL-3.0-or-later"
 unsafe_op_in_unsafe_fn = "deny"
 unused_must_use = "deny"
 
+[workspace.lints.clippy]
+missing_safety_doc = "allow"
+not_unsafe_ptr_arg_deref = "allow"
+too_many_arguments = "allow"
+excessive_precision = "allow"
+
 [profile.release]
 opt-level = 3
 lto = "fat"

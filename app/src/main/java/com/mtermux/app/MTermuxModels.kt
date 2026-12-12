@@ -39,7 +39,7 @@ internal val MONET_STYLES_2026 = arrayOf(
     MonetStyleOption(0, "Tonal Spot", "Сбалансированная палитра с мягкими тональными переходами"),
     MonetStyleOption(1, "Neutral", "Спокойная минималистичная схема с деликатным оттенком"),
     MonetStyleOption(2, "Vibrant", "Насыщенная палитра с высокой хроматичностью акцентов"),
-    MonetStyleOption(3, "Expressive", "Выразительное сочетание оттенков с глубоким контрастом")
+    MonetStyleOption(3, "Контрастный", "Высококонтрастное сочетание оттенков")
 )
 
 internal const val KEY_SSH_SERVERS_V2 = "ssh_servers_v2"

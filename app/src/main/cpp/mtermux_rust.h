@@ -32,14 +32,14 @@ void mtermux_rs_power_decide(
     MtermuxPowerDecision* out_decision
 );
 
-// Material 3 Expressive ColorSpec 2026 OKLCH Dynamic Scheme Engine (writes 14 ARGB ints)
-void mtermux_rs_generate_colorspec2026_palette(
+// OKLCH dynamic theme palette generator (writes 14 ARGB ints)
+void mtermux_rs_generate_theme_palette(
     uint32_t seed_argb,
     int32_t style_index,
     int32_t* out_tokens
 );
 
-// Material 3 Expressive LoadingIndicator 6-Shape Polygon Morphing Engine (writes 240 floats)
+// Loading indicator polygon morphing (writes 240 floats)
 void mtermux_rs_compute_m3_loading_polygon(
     float phase,
     float pull_progress,
@@ -267,6 +267,10 @@ int32_t mtermux_rs_pack_row_render(
 bool mtermux_rs_is_proot_or_chroot_exec(const char* target_path_ptr);
 bool mtermux_rs_is_dpkg_process(void);
 char* mtermux_rs_sanitize_env(const char* const* envp, const char* target_path_ptr);
+bool mtermux_rs_redirect_resolve_path(const char* in_ptr, char* out_buf, size_t out_cap);
+void mtermux_rs_redirect_patch_file_at(int dirfd, const char* path_ptr, uint32_t orig_perms, size_t file_size);
+int mtermux_rs_redirect_exec_resolved(const char* filename, char* const argv[], char* const envp[]);
+int mtermux_rs_redirect_exec_path(const char* file, char* const argv[], char* const envp[]);
 
 char* mtermux_rs_get_installed_packages(const char* prefix_ptr);
 char* mtermux_rs_list_remote_sftp_dir(

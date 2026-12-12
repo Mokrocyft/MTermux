@@ -352,11 +352,10 @@ impl TerminalSession {
                 if unsafe { sys::kill(fg_pgrp, 0) } < 0 && sys::last_errno() == sys::EPERM {
                     return true;
                 }
-                if let Ok(meta) = std::fs::metadata(format!("/proc/{fg_pgrp}")) {
-                    if meta.uid() == 0 {
+                if let Ok(meta) = std::fs::metadata(format!("/proc/{fg_pgrp}"))
+                    && meta.uid() == 0 {
                         return true;
                     }
-                }
                 if let Ok(comm) = std::fs::read_to_string(format!("/proc/{fg_pgrp}/comm")) {
                     let name = comm.trim();
                     if matches!(name, "su" | "sudo" | "tsu" | "ksud" | "magisk") {
@@ -401,11 +400,10 @@ impl TerminalSession {
 
     pub fn stop_session(&self) {
         self.signal_stop_immediate();
-        if let Ok(mut guard) = self.reader_handle.lock() {
-            if let Some(h) = guard.take() {
+        if let Ok(mut guard) = self.reader_handle.lock()
+            && let Some(h) = guard.take() {
                 let _ = h.join();
             }
-        }
         let fd = self.pty_fd.swap(-1, Ordering::AcqRel);
         if fd >= 0 {
             unsafe { sys::close(fd) };
@@ -746,11 +744,10 @@ impl TerminalSession {
         let cloned = Arc::clone(self);
         if let Ok(handle) = thread::Builder::new().name("mtermux-pty".into()).spawn(move || {
             cloned.reader_loop();
-        }) {
-            if let Ok(mut guard) = self.reader_handle.lock() {
+        })
+            && let Ok(mut guard) = self.reader_handle.lock() {
                 *guard = Some(handle);
             }
-        }
         true
     }
 
@@ -845,14 +842,13 @@ pub extern "C" fn mtermux_rs_mgr_init_and_poll_bootstrap(
     if st == 2 {
         return 2;
     }
-    if st == 0 {
-        if let Ok(mut g) = mgr().lock() {
-            if BOOTSTRAP_STATE.load(Ordering::Relaxed) == 0 {
-                if !native_lib_dir.is_null() {
-                    if let Ok(s) = unsafe { CStr::from_ptr(native_lib_dir) }.to_str() {
+    if st == 0
+        && let Ok(mut g) = mgr().lock()
+            && BOOTSTRAP_STATE.load(Ordering::Relaxed) == 0 {
+                if !native_lib_dir.is_null()
+                    && let Ok(s) = unsafe { CStr::from_ptr(native_lib_dir) }.to_str() {
                         g.native_lib_dir = s.to_string();
                     }
-                }
                 let lib_dir = g.native_lib_dir.clone();
                 let b_addr = blob_ptr as usize;
                 BOOTSTRAP_STATE.store(1, Ordering::Release);
@@ -861,19 +857,16 @@ pub extern "C" fn mtermux_rs_mgr_init_and_poll_bootstrap(
                         || Path::new("/data/data/com.mtermux/file/usr/bin/.mtermux-real/bash").symlink_metadata().is_ok();
                     let has_dpkg = path_accessible("/data/data/com.mtermux/file/usr/var/lib/dpkg/status", sys::R_OK);
                     let mut extracted = false;
-                    if (!has_bash || !has_dpkg) && b_addr != 0 && blob_len > 0 {
-                        if let Some(inflate) = get_inflate_cb() {
+                    if (!has_bash || !has_dpkg) && b_addr != 0 && blob_len > 0
+                        && let Some(inflate) = get_inflate_cb() {
                             let slice = unsafe { std::slice::from_raw_parts(b_addr as *const u8, blob_len) };
                             extracted = bootstrap_installer::extract_bootstrap_zip(slice, Some(inflate));
                         }
-                    }
                     bootstrap_installer::initialize_environment(&lib_dir, extracted);
                     BOOTSTRAP_STATE.store(2, Ordering::Release);
                     notify_surface();
                 });
             }
-        }
-    }
     BOOTSTRAP_STATE.load(Ordering::Acquire)
 }
 
@@ -907,12 +900,11 @@ pub extern "C" fn mtermux_rs_mgr_new_session(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_switch_session(index: i32) {
-    if let Ok(mut g) = mgr().lock() {
-        if index >= 0 && (index as usize) < g.sessions.len() {
+    if let Ok(mut g) = mgr().lock()
+        && index >= 0 && (index as usize) < g.sessions.len() {
             g.active_idx = index;
             g.sessions[index as usize].mark_all_dirty();
         }
-    }
 }
 
 #[unsafe(no_mangle)]
@@ -992,11 +984,10 @@ pub extern "C" fn mtermux_rs_mgr_resize_session_at(
         let Ok(g) = mgr().lock() else { return };
         (g.at(index), g.native_lib_dir.clone())
     };
-    if let Some(s) = sess {
-        if rows > 0 && cols > 0 {
+    if let Some(s) = sess
+        && rows > 0 && cols > 0 {
             let _ = s.start_process(&lib_dir, rows, cols, cell_w, cell_h);
         }
-    }
 }
 
 #[unsafe(no_mangle)]
@@ -1018,11 +1009,10 @@ pub extern "C" fn mtermux_rs_mgr_consume_osc52() -> *mut c_char {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_start_selection(scroll_offset: i32, screen_col: i32, screen_row: i32) {
-    if let Some(s) = active_session() {
-        if let Ok(mut vt) = s.vt.lock() {
+    if let Some(s) = active_session()
+        && let Ok(mut vt) = s.vt.lock() {
             vt.start_selection_at(scroll_offset, screen_col, screen_row);
         }
-    }
 }
 
 #[unsafe(no_mangle)]
@@ -1086,11 +1076,10 @@ pub extern "C" fn mtermux_rs_mgr_is_selecting() -> bool {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_select_all(scroll_offset: i32) {
-    if let Some(s) = active_session() {
-        if let Ok(mut vt) = s.vt.lock() {
+    if let Some(s) = active_session()
+        && let Ok(mut vt) = s.vt.lock() {
             vt.select_visible_page(scroll_offset);
         }
-    }
 }
 
 #[unsafe(no_mangle)]
@@ -1124,8 +1113,8 @@ pub extern "C" fn mtermux_rs_mgr_dispatch_custom_key(label_ptr: *const c_char) -
         g.alt_armed = false;
         (s, ld, c, a, 0)
     };
-    if let Some(s) = sess {
-        if !label.is_empty() {
+    if let Some(s) = sess
+        && !label.is_empty() {
             if !s.running.load(Ordering::Acquire) && (label == "ENTER" || label == "RET") {
                 s.restart_if_exited(&lib_dir);
                 return mask;
@@ -1136,7 +1125,6 @@ pub extern "C" fn mtermux_rs_mgr_dispatch_custom_key(label_ptr: *const c_char) -
                 s.write_to_pty(&encoded);
             }
         }
-    }
     mask
 }
 
@@ -1293,11 +1281,10 @@ pub extern "C" fn mtermux_rs_mgr_is_row_dirty(screen_row: i32) -> bool {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_clear_dirty_flags() {
-    if let Some(s) = active_session() {
-        if let Ok(mut vt) = s.vt.lock() {
+    if let Some(s) = active_session()
+        && let Ok(mut vt) = s.vt.lock() {
             vt.clear_dirty_flags();
         }
-    }
 }
 
 #[unsafe(no_mangle)]
@@ -1353,11 +1340,10 @@ pub extern "C" fn mtermux_rs_mgr_set_max_scrollback(max_lines: i32) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_set_pre_delete_count(count: i32) {
-    if let Some(s) = active_session() {
-        if let Ok(mut vt) = s.vt.lock() {
+    if let Some(s) = active_session()
+        && let Ok(mut vt) = s.vt.lock() {
             vt.pre_delete_count = count.max(0);
         }
-    }
 }
 
 #[unsafe(no_mangle)]

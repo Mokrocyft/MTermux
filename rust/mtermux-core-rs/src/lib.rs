@@ -73,7 +73,7 @@ pub unsafe extern "C" fn mtermux_rs_free_i32_array(ptr: *mut i32, len: usize) {
 
 /// Generates 14 ARGB Material 3 OKLCH OKLCH tokens into `out_tokens[0..14]`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mtermux_rs_generate_colorspec2026_palette(
+pub unsafe extern "C" fn mtermux_rs_generate_theme_palette(
     seed_argb: u32,
     style_index: i32,
     out_tokens: *mut i32,
@@ -81,7 +81,7 @@ pub unsafe extern "C" fn mtermux_rs_generate_colorspec2026_palette(
     if out_tokens.is_null() {
         return;
     }
-    let tokens = oklch::generate_colorspec2026_palette(seed_argb, style_index);
+    let tokens = oklch::generate_theme_palette(seed_argb, style_index);
     unsafe {
         std::ptr::copy_nonoverlapping(tokens.as_ptr(), out_tokens, 14);
     }
@@ -778,7 +778,7 @@ pub unsafe extern "C" fn mtermux_rs_parse_osc_sequence(
     into_c_string_ptr(payload)
 }
 
-/// Computes the 14-float ColorOS 17 Lollipop Selection Geometry.
+/// Computes the 14-float selection handle geometry.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn mtermux_rs_compute_selection_geometry(
@@ -1340,13 +1340,13 @@ mod tests {
     #[test]
     fn oklch_palette_all_styles_and_monochrome() {
         for style in 0..=3 {
-            let palette = oklch::generate_colorspec2026_palette(0xFF4285F4, style);
+            let palette = oklch::generate_theme_palette(0xFF4285F4, style);
             assert_eq!(palette.len(), 14);
             for &argb in &palette {
                 assert_eq!((argb as u32) >> 24, 0xFF);
             }
         }
-        let mono = oklch::generate_colorspec2026_palette(0xFF808080, 0);
+        let mono = oklch::generate_theme_palette(0xFF808080, 0);
         for &argb in &mono {
             let u = argb as u32;
             let (r, g, b) = ((u >> 16) & 0xFF, (u >> 8) & 0xFF, u & 0xFF);
@@ -1440,7 +1440,7 @@ mod tests {
     fn syntax_lexer_rust_and_json_and_xml() {
         let rust_code: Vec<u16> = "pub fn main() { let x = 0xFF; // hi\n }".encode_utf16().collect();
         let toks = syntax::tokenize_code_syntax_utf16(&rust_code, "main.rs");
-        assert!(toks.len() >= 15 && toks.len() % 3 == 0);
+        assert!(toks.len() >= 15 && toks.len().is_multiple_of(3));
         assert_eq!(&toks[0..3], &[0, 3, 1]);
         assert_eq!(&toks[3..6], &[4, 6, 1]);
 

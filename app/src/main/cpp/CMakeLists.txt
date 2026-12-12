@@ -10,7 +10,7 @@ endif()
 
 include(CheckCXXCompilerFlag)
 
-# Prefer C++26 (-std=c++26 / -std=c++2c) with safe C++23 fallback
+# Use latest supported C++ standard with C++23 fallback
 check_cxx_compiler_flag("-std=c++26" HAS_CXX26)
 check_cxx_compiler_flag("-std=c++2c" HAS_CXX2C)
 if(HAS_CXX26)
@@ -30,7 +30,7 @@ set(COMMON_CXX_FLAGS
     -D_FORTIFY_SOURCE=3 -fstack-protector-strong
 )
 
-# 2026 NDK r31 ARM64 hardware CFI (PAC + BTI) & ThinLTO
+# ARM64 PAC/BTI and ThinLTO
 check_cxx_compiler_flag("-mbranch-protection=standard" HAS_BRANCH_PROTECTION)
 if(HAS_BRANCH_PROTECTION)
     list(APPEND COMMON_CXX_FLAGS -mbranch-protection=standard)

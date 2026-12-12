@@ -17,8 +17,8 @@
   - `mtermux-bins` — CLI-утилиты (`mtermux-clip`, `mtermux-exec`, `mtermux-open`).
   - `mtermux-bootstrap` — сборка и патчинг `bootstrap-aarch64.zip` под префикс `com.mtermux`.
 - **C++ (`app/src/main/cpp/`):**
-  - `termux_core.cpp` — JNI-мост, управление PTY и потоками чтения.
-  - `mtermux_redirect.cpp` — `LD_PRELOAD`-библиотека перенаправления путей `/data/data/com.termux` → `/data/data/com.mtermux`.
+  - `termux_core.cpp` — тонкий JNI-мост к Rust-ядру (`libmtermux_core_rs.a`).
+  - `mtermux_redirect.cpp` — тонкий `LD_PRELOAD`-перехватчик libc/syscall, делегирующий логику в Rust (`redirect.rs`).
 - **Kotlin (`app/src/main/java/com/mtermux/app/`):**
   - UI без внешних Java/AndroidX-зависимостей (только стандартный Android Framework).
 

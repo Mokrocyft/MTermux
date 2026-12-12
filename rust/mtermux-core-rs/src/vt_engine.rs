@@ -624,12 +624,11 @@ impl VtEngine {
             let logical_y = (screen_row - clamped_offset).clamp(-max_sb, self.rows - 1);
             self.update_selection_handle(self.drag_handle == 1, screen_col, logical_y);
             return 1;
-        } else if action == 1 || action == 3 {
-            if self.drag_handle != 0 {
+        } else if (action == 1 || action == 3)
+            && self.drag_handle != 0 {
                 self.drag_handle = 0;
                 return 2;
             }
-        }
         0
     }
 
@@ -1117,7 +1116,7 @@ impl VtEngine {
                 self.pending_wrap = false;
                 self.cursor_col = (self.cols - 1).min((self.cursor_col & !7) + 8);
             }
-            0x0A | 0x0B | 0x0C => self.line_feed(),
+            0x0A..=0x0C => self.line_feed(),
             0x0D => {
                 self.pending_wrap = false;
                 self.cursor_col = 0;
@@ -1272,9 +1271,7 @@ impl VtEngine {
                 if mode == 0 {
                     let grid = self.active_grid_mut();
                     Self::clear_wide_pair_if_split(&mut grid[cr], cc);
-                    for c in (cc as usize)..cols {
-                        grid[cr].cells[c] = blank_cell(fg, bg, 0);
-                    }
+                    grid[cr].cells[(cc as usize)..cols].fill(blank_cell(fg, bg, 0));
                     grid[cr].dirty = true;
                     for row in grid.iter_mut().take(rows).skip(cr + 1) {
                         row.clear(fg, bg, 0);
@@ -1286,9 +1283,7 @@ impl VtEngine {
                     }
                     Self::clear_wide_pair_if_split(&mut grid[cr], cc);
                     let end = (cc as usize + 1).min(cols);
-                    for c in 0..end {
-                        grid[cr].cells[c] = blank_cell(fg, bg, 0);
-                    }
+                    grid[cr].cells[..end].fill(blank_cell(fg, bg, 0));
                     grid[cr].dirty = true;
                 } else if mode == 2 || mode == 3 {
                     let grid = self.active_grid_mut();
@@ -1309,15 +1304,11 @@ impl VtEngine {
                 cur.dirty = true;
                 if mode == 0 {
                     Self::clear_wide_pair_if_split(cur, cc);
-                    for c in (cc as usize)..cols {
-                        cur.cells[c] = blank_cell(fg, bg, 0);
-                    }
+                    cur.cells[(cc as usize)..cols].fill(blank_cell(fg, bg, 0));
                 } else if mode == 1 {
                     Self::clear_wide_pair_if_split(cur, cc);
                     let end = (cc as usize + 1).min(cols);
-                    for c in 0..end {
-                        cur.cells[c] = blank_cell(fg, bg, 0);
-                    }
+                    cur.cells[..end].fill(blank_cell(fg, bg, 0));
                 } else if mode == 2 {
                     cur.clear(fg, bg, 0);
                 }
@@ -1343,9 +1334,7 @@ impl VtEngine {
                 for c in ((cc + count)..cols).rev() {
                     cur.cells[c] = cur.cells[c - count];
                 }
-                for c in cc..(cc + count).min(cols) {
-                    cur.cells[c] = blank_cell(fg, bg, 0);
-                }
+                cur.cells[cc..(cc + count).min(cols)].fill(blank_cell(fg, bg, 0));
             }
             b'P' => {
                 let count = p0_1.min(self.cols - self.cursor_col).max(0) as usize;
@@ -1361,9 +1350,7 @@ impl VtEngine {
                 for c in cc..cols.saturating_sub(count) {
                     cur.cells[c] = cur.cells[c + count];
                 }
-                for c in cols.saturating_sub(count)..cols {
-                    cur.cells[c] = blank_cell(fg, bg, 0);
-                }
+                cur.cells[cols.saturating_sub(count)..cols].fill(blank_cell(fg, bg, 0));
             }
             b'X' => {
                 let count = p0_1.min(self.cols - self.cursor_col).max(0) as usize;
@@ -1376,9 +1363,7 @@ impl VtEngine {
                 if count > 0 && cc + count - 1 < cols {
                     Self::clear_wide_pair_if_split(cur, (cc + count - 1) as i32);
                 }
-                for c in cc..(cc + count).min(cols) {
-                    cur.cells[c] = blank_cell(fg, bg, 0);
-                }
+                cur.cells[cc..(cc + count).min(cols)].fill(blank_cell(fg, bg, 0));
             }
             b'S' => self.scroll_up(self.scroll_top, self.scroll_bottom, p0_1),
             b'T' => self.scroll_down(self.scroll_top, self.scroll_bottom, p0_1),

@@ -121,14 +121,13 @@ pub fn discover_custom_fonts() -> String {
             let lower_ext = &name[name.len() - 4..].to_ascii_lowercase();
             if lower_ext == ".ttf" || lower_ext == ".otf" {
                 let full_path = format!("{dir_path}/{name}");
-                if let Ok(meta) = fs::metadata(&full_path) {
-                    if meta.is_file() && meta.len() > 4096 {
+                if let Ok(meta) = fs::metadata(&full_path)
+                    && meta.is_file() && meta.len() > 4096 {
                         out.push_str(name);
                         out.push('\t');
                         out.push_str(&full_path);
                         out.push('\n');
                     }
-                }
             }
         }
     }

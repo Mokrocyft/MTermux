@@ -104,7 +104,7 @@ androidComponents {
 }
 
 dependencies {
-    // Zero external Java libraries — 100% pure Kotlin 2.5.0 + Android 17 framework + C++26 native core!
+    // Zero external Java libraries — pure Kotlin + Android framework + Rust native core
 }
 
 val prepareBootstrapAndFont = tasks.register<Exec>("prepareBootstrapAndFont") {

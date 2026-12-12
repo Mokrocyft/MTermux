@@ -492,10 +492,10 @@ Java_com_mtermux_app_TermuxActivity_nativeGetUrlAtCell(
 }
 
 JNIEXPORT jintArray JNICALL
-Java_com_mtermux_app_TermuxActivity_nativeGenerateColorSpec2026Palette(
+Java_com_mtermux_app_TermuxActivity_nativeGenerateThemePalette(
     JNIEnv* env, jclass /*clazz*/, jint seedArgb, jint styleIndex) {
     int32_t tokens[14];
-    mtermux_rs_generate_colorspec2026_palette(static_cast<uint32_t>(seedArgb), styleIndex, tokens);
+    mtermux_rs_generate_theme_palette(static_cast<uint32_t>(seedArgb), styleIndex, tokens);
     jintArray result = env->NewIntArray(14);
     if (result) env->SetIntArrayRegion(result, 0, 14, reinterpret_cast<const jint*>(tokens));
     return result;

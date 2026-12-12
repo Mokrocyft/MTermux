@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Pure Rust build-time bootstrap downloader, OpenSSH slipstreamer, 16-byte ELF relocator, MD5 synchronizer, and CI telemetry generator"
+description = "Pure Rust build-time bootstrap downloader, OpenSSH slipstreamer, 16-byte ELF relocator, and MD5 synchronizer"
 
 [[bin]]
 name = "mtermux-bootstrap"

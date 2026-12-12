@@ -521,9 +521,10 @@ pub fn tokenize_code_syntax_utf16(chars: &[u16], file_name: &str) -> Vec<i32> {
                 push_token(&mut out, s, i, 7);
             } else {
                 let mut cat = classify_identifier(chars, s, i);
-                if cat == 0 && look < limit && chars[look] == b'(' as u16 {
-                    cat = 5;
-                } else if cat == 0 && (b'A' as u16..=b'Z' as u16).contains(&chars[s]) {
+                if cat == 0
+                    && ((look < limit && chars[look] == b'(' as u16)
+                        || (b'A' as u16..=b'Z' as u16).contains(&chars[s]))
+                {
                     cat = 5;
                 }
                 if cat != 0 {
