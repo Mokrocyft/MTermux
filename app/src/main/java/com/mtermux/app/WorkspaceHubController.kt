@@ -11,7 +11,6 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
-import android.view.animation.LinearInterpolator
 import android.os.SystemClock
 import android.text.Editable
 import android.text.InputType
@@ -1718,7 +1717,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             val toW = finalOuterW.toFloat()
             ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = 280L
-                interpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
+                interpolator = EASE_OUT_CUBIC
                 addUpdateListener { va ->
                     val t = safeClamp(va.animatedValue as Float, 0f, 1f)
                     if (!termDrawerExpanded && selectedSftpPaths.isEmpty() && selectedPackageNames.isEmpty()) {
@@ -3560,7 +3559,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 val targetP = if (holding) 1f else 0f
                 dockPressAnims[dIdx] = ValueAnimator.ofFloat(0f, 1f).apply {
                     duration = if (holding) 120L else 300L
-                    interpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
+                    interpolator = EASE_OUT_CUBIC
                     addUpdateListener { va ->
                         val t = safeClamp(va.animatedValue as Float, 0f, 1f)
                         dockPressProg[dIdx] = startP + (targetP - startP) * t
@@ -4654,7 +4653,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             val endAlpha = if (show) 1f else 0f
             treeChevronAnim = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = 250L
-                interpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
+                interpolator = EASE_OUT_CUBIC
                 addUpdateListener { va ->
                     val t = safeClamp(va.animatedValue as Float, 0f, 1f)
                     for ((i, chv) in folderChevronViews.withIndex()) {
@@ -5166,7 +5165,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                         loadingAnim = ValueAnimator.ofFloat(0f, 6f).apply {
                             duration = 3900L
                             repeatCount = ValueAnimator.INFINITE
-                            interpolator = LinearInterpolator()
+                            interpolator = LINEAR_INTERP
                             addUpdateListener { morphView.morphPhase = it.animatedValue as Float }
                             start()
                         }
@@ -5930,7 +5929,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
 
             val anim = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = if (holding) 130L else 380L
-                interpolator = LinearInterpolator()
+                interpolator = LINEAR_INTERP
                 addUpdateListener { va ->
                     val t = (va.animatedValue as Float).coerceIn(0f, 1f)
                     val prog = if (holding) {
@@ -6376,7 +6375,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 }
                 pkgTrashAnim = ValueAnimator.ofFloat(0f, 1f).apply {
                     duration = 220L
-                    interpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
+                    interpolator = EASE_OUT_CUBIC
                     addUpdateListener { va ->
                         val t = safeClamp(va.animatedValue as Float, 0f, 1f)
                         val curW = (startW + (endW - startW) * t).roundToInt()

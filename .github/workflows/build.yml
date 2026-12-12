@@ -82,13 +82,11 @@ jobs:
           path: ${{ env.ANDROID_HOME }}/cmake/4.5.1
           key: mtermux-cmake-v3-4.5.1-${{ runner.os }}
 
-      - name: Cache NDK 31 & Build-Tools 37
+      - name: Cache NDK 31
         uses: actions/cache@main
         with:
-          path: |
-            ${{ env.ANDROID_HOME }}/ndk/31.0.16996043
-            ${{ env.ANDROID_HOME }}/build-tools/37.0.0
-          key: mtermux-ndk31-bt37-v2-${{ runner.os }}
+          path: ${{ env.ANDROID_HOME }}/ndk/31.0.16996043
+          key: mtermux-ndk31-v3-${{ runner.os }}
 
       - name: Cache Gradle
         uses: actions/cache@main
@@ -228,6 +226,11 @@ jobs:
               --out dist/MTermux-release.apk dist/MTermux-release.apk
           fi
           [ "$SIGN_KS" = "/tmp/mtermux_release_secret.jks" ] && rm -f "$SIGN_KS"
+
+          unzip -l dist/MTermux-release.apk 'lib/*'
+          REDIRECT_BYTES=$(unzip -p dist/MTermux-release.apk lib/arm64-v8a/libmtermux-redirect.so | wc -c)
+          echo "libmtermux-redirect.so size: ${REDIRECT_BYTES} bytes"
+          test "$REDIRECT_BYTES" -lt 2097152
 
           (cd dist && sha256sum MTermux-release.apk > SHA256SUMS.txt)
           APK_SIZE=$(du -h dist/MTermux-release.apk | cut -f1)

@@ -26,7 +26,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
-import android.view.animation.LinearInterpolator
 import android.os.PowerManager
 import android.os.SystemClock
 import android.os.VibrationEffect
@@ -963,7 +962,7 @@ class TermuxActivity : Activity() {
     // MTermux Unified native Animation Engine (`MTermuxAnimEngine`)
     // Centralizes UI spring, tab indicator, accordion, and press animations
     internal inner class MTermuxAnimEngine {
-        val spatialInterpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
+        val spatialInterpolator = EASE_OUT_CUBIC
         val aosp17Interpolator = PathInterpolator(0.2f, 0.0f, 0.0f, 1.0f)
         val predictiveDecelInterpolator = PathInterpolator(0f, 0f, 0f, 1f)
         val predictiveCommitInterp = PathInterpolator(0.1f, 0.1f, 0f, 1f)
@@ -985,7 +984,7 @@ class TermuxActivity : Activity() {
             if (key != null) keyedAnimators.remove(key)?.cancel()
             val anim = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = durationMs
-                interpolator = LinearInterpolator()
+                interpolator = LINEAR_INTERP
                 addUpdateListener { va ->
                     val raw = (va.animatedValue as Float).coerceIn(0f, 1f)
                     val mapped = if (curveType >= 0) nativeEvalAnimCurve(curveType, raw) else raw
@@ -1378,7 +1377,7 @@ class TermuxActivity : Activity() {
             isCheckedState = newChecked
             ValueAnimator.ofFloat(progress, if (newChecked) 1f else 0f).apply {
                 duration = 320L
-                interpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
+                interpolator = EASE_OUT_CUBIC
                 addUpdateListener { anim ->
                     progress = (anim.animatedValue as Float).coerceIn(0f, 1f)
                     invalidate()
@@ -1632,7 +1631,7 @@ class TermuxActivity : Activity() {
                 val endS = if (selected) 1f else 0f
                 selAnim = ValueAnimator.ofFloat(0f, 1f).apply {
                     duration = 250L
-                    interpolator = if (selected) OvershootInterpolator(1.9f) else PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
+                    interpolator = if (selected) OvershootInterpolator(1.9f) else EASE_OUT_CUBIC
                     addUpdateListener { va ->
                         val t = va.animatedValue as Float
                         selProgress = startS + (endS - startS) * t
@@ -1650,7 +1649,7 @@ class TermuxActivity : Activity() {
                 val s6 = drawCol6
                 tokenAnim = ValueAnimator.ofFloat(0f, 1f).apply {
                     duration = 280L
-                    interpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
+                    interpolator = EASE_OUT_CUBIC
                     addUpdateListener { va ->
                         val p = safeClamp(va.animatedValue as Float, 0f, 1f)
                         drawColBg = blendColor(sBg, targetBg, p)
@@ -2342,7 +2341,7 @@ class TermuxActivity : Activity() {
                             spinAnimator = ValueAnimator.ofFloat(0f, 6f).apply {
                                 duration = 3900L
                                 repeatCount = ValueAnimator.INFINITE
-                                interpolator = LinearInterpolator()
+                                interpolator = LINEAR_INTERP
                                 addUpdateListener { anim ->
                                     morphIndicator.morphPhase = anim.animatedValue as Float
                                 }
@@ -2500,7 +2499,7 @@ class TermuxActivity : Activity() {
                 val targetP = if (holding) 1f else 0f
                 val anim = ValueAnimator.ofFloat(0f, 1f).apply {
                     duration = if (holding) 125L else 310L
-                    interpolator = LinearInterpolator()
+                    interpolator = LINEAR_INTERP
                     addUpdateListener { va ->
                         val t = (va.animatedValue as Float).coerceIn(0f, 1f)
                         val eased = if (holding) {
@@ -2654,17 +2653,12 @@ class TermuxActivity : Activity() {
             sessionSwitchAnimProg = 0f
             sessionSwitchAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = 200L
-                interpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
+                interpolator = EASE_OUT_CUBIC
                 addUpdateListener { va ->
                     sessionSwitchAnimProg = va.animatedValue as Float
                     postInvalidateOnAnimation()
                 }
-                addListener(object : android.animation.AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: android.animation.Animator) {
-                        sessionSwitchAnimProg = 1f
-                        postInvalidateOnAnimation()
-                    }
-                })
+                onEnd { sessionSwitchAnimProg = 1f; postInvalidateOnAnimation() }
                 start()
             }
         }
@@ -3308,7 +3302,7 @@ class TermuxActivity : Activity() {
                 val targetP = if (nowTopFocused) 0f else 1f
                 splitFocusAnimator = ValueAnimator.ofFloat(startP, targetP).apply {
                     duration = 280L
-                    interpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
+                    interpolator = EASE_OUT_CUBIC
                     addUpdateListener { va ->
                         splitFocusAnimProg = (va.animatedValue as Float).coerceIn(0f, 1f)
                         postInvalidateOnAnimation()

@@ -6,7 +6,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
-import android.view.animation.LinearInterpolator
 import android.os.SystemClock
 import android.animation.ValueAnimator
 import android.view.Gravity
@@ -126,7 +125,7 @@ internal fun TermuxActivity.rebuildExtraKeysBar() {
                     val targetP = if (holding) 1f else 0f
                     val anim = ValueAnimator.ofFloat(0f, 1f).apply {
                         duration = if (holding) 130L else 320L
-                        interpolator = LinearInterpolator()
+                        interpolator = LINEAR_INTERP
                         addUpdateListener { va ->
                             val t = (va.animatedValue as Float).coerceIn(0f, 1f)
                             val eased = if (holding) {

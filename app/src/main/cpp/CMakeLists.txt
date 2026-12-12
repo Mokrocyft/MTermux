@@ -56,6 +56,7 @@ set(COMMON_LINK_FLAGS
     -Wl,-z,relro,-z,now
     -Wl,-z,noexecstack
     -Wl,--gc-sections
+    -Wl,--exclude-libs,ALL
     -Wl,-O3
     -Wl,--strip-all
 )

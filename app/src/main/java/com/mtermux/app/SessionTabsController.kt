@@ -7,7 +7,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.view.animation.LinearInterpolator
 import android.os.SystemClock
 import android.text.SpannableStringBuilder
 import android.animation.ValueAnimator
@@ -387,7 +386,7 @@ internal fun TermuxActivity.rebuildTabs(
             val targetP = if (holding) 1f else 0f
             val anim = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = if (holding) 125L else 360L
-                interpolator = LinearInterpolator()
+                interpolator = LINEAR_INTERP
                 addUpdateListener { va ->
                     val t = safeClamp(va.animatedValue as Float, 0f, 1f)
                     val eased = if (holding) {
@@ -509,7 +508,7 @@ internal fun TermuxActivity.rebuildTabs(
         // Monotonic cubic deceleration (no overshoot/inertia on neighboring sessions!)
         val switchAnim = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 250L
-            interpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
+            interpolator = EASE_OUT_CUBIC
             addUpdateListener { va ->
                 val t = safeClamp(va.animatedValue as Float, 0f, 1f)
                 val smoothCollapse = 1f - t
@@ -537,7 +536,7 @@ internal fun TermuxActivity.rebuildTabs(
         updateSessionTabsBentoGeometry()
         val rootAnim = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 380L
-            interpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
+            interpolator = EASE_OUT_CUBIC
             addUpdateListener { va ->
                 val t = safeClamp(va.animatedValue as Float, 0f, 1f)
                 for (rIdx in rootChangedIndices) {
@@ -546,11 +545,7 @@ internal fun TermuxActivity.rebuildTabs(
                 }
                 updateSessionTabsBentoGeometry()
             }
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) {
-                    tabStrip.tag = null
-                }
-            })
+            onEnd { tabStrip.tag = null }
         }
         tabStrip.tag = rootAnim
         rootAnim.start()

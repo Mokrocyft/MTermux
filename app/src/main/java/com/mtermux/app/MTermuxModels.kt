@@ -295,3 +295,14 @@ internal inline fun Context.tv(
 }
 
 internal inline fun ignoreErr(block: () -> Unit) { try { block() } catch (_: Throwable) {} }
+
+internal val EASE_OUT_CUBIC = android.view.animation.PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
+internal val LINEAR_INTERP = android.view.animation.LinearInterpolator()
+
+internal inline fun android.animation.Animator.onEnd(crossinline block: () -> Unit) {
+    addListener(object : android.animation.AnimatorListenerAdapter() {
+        override fun onAnimationEnd(animation: android.animation.Animator) {
+            block()
+        }
+    })
+}

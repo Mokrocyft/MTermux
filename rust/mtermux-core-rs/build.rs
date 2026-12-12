@@ -24,7 +24,7 @@ fn main() {
     ".global blob_size",
     ".hidden blob",
     ".hidden blob_size",
-    ".section .rodata",
+    ".section .rodata.mtermux_bootstrap_blob,\"a\",@progbits",
     ".balign 16384",
     "blob:",
     ".incbin \"{escaped}\"",

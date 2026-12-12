@@ -274,7 +274,7 @@ internal fun TermuxActivity.makeSwitchCard(
 
             activeCardAnim = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = 380L
-                interpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
+                interpolator = EASE_OUT_CUBIC
                 addUpdateListener { va ->
                     val t = safeClamp(va.animatedValue as Float, 0f, 1f)
                     val p = startP + (targetP - startP) * t
@@ -298,13 +298,7 @@ internal fun TermuxActivity.makeSwitchCard(
                         subTv.setTextColor(blendColor(startSubCol, endSubCol, t))
                     }
                 }
-                addListener(object : android.animation.AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: android.animation.Animator) {
-                        iconBox.scaleX = 1f
-                        iconBox.scaleY = 1f
-                        iconView.rotation = 0f
-                    }
-                })
+                onEnd { iconBox.scaleX = 1f; iconBox.scaleY = 1f; iconView.rotation = 0f }
                 start()
             }
         }
