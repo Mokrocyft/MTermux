@@ -103,6 +103,22 @@ androidComponents {
     }
 }
 
+
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+        freeCompilerArgs.addAll(
+            "-Xno-call-assertions",
+            "-Xno-param-assertions",
+            "-Xno-receiver-assertions",
+            "-Xlambdas=indy",
+            "-Xsam-conversions=indy",
+            "-Xstring-concat=indy-with-constants",
+            "-Xjvm-default=all"
+        )
+    }
+}
+
 dependencies {
     // Zero external Java libraries — pure Kotlin + Android framework + Rust native core
 }

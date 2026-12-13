@@ -505,7 +505,7 @@ class TermuxActivity : Activity() {
             if (vib == null || !vib.hasVibrator()) return
             val boost = 1.25f
             val baseNorm = ((hapticAmplitude / 255f) * boost).coerceIn(0.25f, 1.0f)
-            if (Build.VERSION.SDK_INT >= 31) {
+            run {
                 when {
                     scale <= 0.65f && vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK) -> {
                         vib.vibrate(
@@ -554,7 +554,7 @@ class TermuxActivity : Activity() {
 
     internal fun hasAllFilesAccessPermission(): Boolean {
         return try {
-            Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager()
+            Environment.isExternalStorageManager()
         } catch (_: Throwable) {
             false
         }
@@ -562,14 +562,9 @@ class TermuxActivity : Activity() {
 
     internal fun hasStandardStoragePermission(): Boolean {
         return try {
-            if (Build.VERSION.SDK_INT >= 33) {
-                checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
-                    checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
-                    checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
-            } else {
-                checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED ||
-                    checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-            }
+            checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
+                checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
+                checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
         } catch (_: Throwable) {
             false
         }
@@ -639,15 +634,11 @@ class TermuxActivity : Activity() {
     internal fun requestStandardStoragePermissions(onDone: (() -> Unit)? = null) {
         pendingPermissionGrantedCallback = onDone
         try {
-            val perms = mutableListOf(
-                Manifest.permission.READ_EXTERNAL_STORAGE,
-                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            val perms = listOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_AUDIO
             )
-            if (Build.VERSION.SDK_INT >= 33) {
-                perms.add(Manifest.permission.READ_MEDIA_IMAGES)
-                perms.add(Manifest.permission.READ_MEDIA_VIDEO)
-                perms.add(Manifest.permission.READ_MEDIA_AUDIO)
-            }
             requestPermissions(perms.toTypedArray(), 1002)
         } catch (_: Throwable) {
         }
@@ -3524,6 +3515,11 @@ class TermuxActivity : Activity() {
             }
 
             val engineDirty = nativeConsumeFrameDirty()
+            requestedFrameRate = if (engineDirty || !flingScroller.isFinished || isDraggingSelectionHandle || isDraggingSplitDivider) {
+                View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+            } else {
+                View.REQUESTED_FRAME_RATE_CATEGORY_NORMAL
+            }
             if (engineDirty || nativeGetSessionCount() == 0) {
                 if (nativeGetSessionCount() == 0) {
                     nativeNewSession(
@@ -3984,7 +3980,7 @@ class TermuxActivity : Activity() {
                     if (screenY + cellHeight < 0f || screenY > height) continue
                     var node = nodes[r]
                     if (node == null) {
-                        node = RenderNode("row_$r")
+                        node = RenderNode("row_$r").apply { setClipToBounds(true) }
                         nodes[r] = node
                         valid[r] = false
                     }

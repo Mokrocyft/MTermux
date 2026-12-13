@@ -50,18 +50,12 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
         )
         setDimAmount(0f)
         setWindowAnimations(0)
-        if (Build.VERSION.SDK_INT >= 29) {
-            isStatusBarContrastEnforced = false
-            isNavigationBarContrastEnforced = false
-        }
-        if (Build.VERSION.SDK_INT >= 29) {
-            isStatusBarContrastEnforced = false
-            isNavigationBarContrastEnforced = false
-        }
+        isStatusBarContrastEnforced = false
+        isNavigationBarContrastEnforced = false
         setLayout(MP, MP)
         attributes = attributes.apply {
             layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
         setDecorFitsSystemWindows(false)
     }

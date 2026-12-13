@@ -240,7 +240,26 @@ internal fun Context.toast(msg: String, long: Boolean = false) =
 
 internal fun TextView.sp(size: Float) = setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
 
-internal inline fun bg(crossinline block: () -> Unit) { Thread { block() }.start() }
+@PublishedApi
+internal val bgExecutor: java.util.concurrent.ThreadPoolExecutor by lazy {
+    java.util.concurrent.ThreadPoolExecutor(
+        2,
+        8,
+        20L,
+        java.util.concurrent.TimeUnit.SECONDS,
+        java.util.concurrent.LinkedBlockingQueue(),
+        java.util.concurrent.ThreadFactory { r ->
+            Thread({
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                r.run()
+            }, "mtermux-bg").apply { isDaemon = true }
+        }
+    ).apply { allowCoreThreadTimeOut(true) }
+}
+
+internal inline fun bg(crossinline block: () -> Unit) {
+    bgExecutor.execute { block() }
+}
 
 internal inline fun Context.row(gravity: Int = -1, block: LinearLayout.() -> Unit = {}): LinearLayout =
     LinearLayout(this).apply {
