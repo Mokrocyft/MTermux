@@ -15,6 +15,15 @@ pub const FLAG_INVISIBLE: u16 = 1 << 6;
 pub const FLAG_STRIKETHROUGH: u16 = 1 << 7;
 pub const FLAG_UNDERCURL: u16 = 1 << 10;
 pub const FLAG_DOUBLE_UNDERLINE: u16 = 1 << 11;
+pub const FLAG_UNDERLINE_COLOR: u16 = 1 << 12;
+
+#[inline]
+pub const fn argb_to_rgb565(argb: u32) -> u16 {
+    let r = ((argb >> 16) & 0xFF) as u16;
+    let g = ((argb >> 8) & 0xFF) as u16;
+    let b = (argb & 0xFF) as u16;
+    ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
+}
 
 /// Initializes the 256-color xterm palette (OneDark-inspired base16 + 6x6x6 cube + 24 grayscale).
 pub fn init_xterm_palette(palette: &mut [u32; 256]) {
@@ -52,11 +61,13 @@ pub fn apply_sgr(
     cur_fg: &mut u32,
     cur_bg: &mut u32,
     cur_flags: &mut u16,
+    cur_underline_rgb565: &mut u16,
 ) {
     if params.is_empty() {
         *cur_fg = default_fg;
         *cur_bg = default_bg;
         *cur_flags = 0;
+        *cur_underline_rgb565 = 0;
         return;
     }
 
@@ -68,6 +79,7 @@ pub fn apply_sgr(
                 *cur_fg = default_fg;
                 *cur_bg = default_bg;
                 *cur_flags = 0;
+                *cur_underline_rgb565 = 0;
             }
             1 => *cur_flags |= FLAG_BOLD,
             2 => *cur_flags |= FLAG_DIM,
@@ -106,20 +118,28 @@ pub fn apply_sgr(
             39 => *cur_fg = default_fg,
             40..=47 => *cur_bg = palette[(p - 40) as usize],
             49 => *cur_bg = default_bg,
-            59 => {} // Reset underline color
+            59 => {
+                *cur_flags &= !FLAG_UNDERLINE_COLOR;
+                *cur_underline_rgb565 = 0;
+            }
             90..=97 => *cur_fg = palette[(8 + (p - 90)) as usize],
             100..=107 => *cur_bg = palette[(8 + (p - 100)) as usize],
             38 | 48 | 58 => {
                 let is_fg = p == 38;
                 let is_bg = p == 48;
+                let is_ul = p == 58;
                 if i + 1 < params.len() {
                     let mode = params[i + 1];
                     if mode == 5 && i + 2 < params.len() {
                         let idx = params[i + 2].clamp(0, 255) as usize;
+                        let color = palette[idx];
                         if is_fg {
-                            *cur_fg = palette[idx];
+                            *cur_fg = color;
                         } else if is_bg {
-                            *cur_bg = palette[idx];
+                            *cur_bg = color;
+                        } else if is_ul {
+                            *cur_underline_rgb565 = argb_to_rgb565(color);
+                            *cur_flags |= FLAG_UNDERLINE_COLOR;
                         }
                         i += 2;
                     } else if mode == 2 && i + 4 < params.len() {
@@ -142,6 +162,9 @@ pub fn apply_sgr(
                                 *cur_fg = color;
                             } else if is_bg {
                                 *cur_bg = color;
+                            } else if is_ul {
+                                *cur_underline_rgb565 = argb_to_rgb565(color);
+                                *cur_flags |= FLAG_UNDERLINE_COLOR;
                             }
                             i = r_idx + 2;
                         }
@@ -259,8 +282,7 @@ pub const SELECTION_FG: u32 = 0xFFFF_FFFF;
 pub const PREDELETE_BG: u32 = 0xFF5C_1D24;
 pub const PREDELETE_FG: u32 = 0xFFFF_DAD6;
 
-/// ABI-identical 16-byte mirror of C++ `struct alignas(16) Cell`.
-#[repr(C, align(16))]
+/// Terminal grid cell storing codepoint, TrueColor fg/bg, SGR flags, OSC 8 hyperlink id (`reserved`), and SGR 58 RGB565 underline color.
 #[derive(Clone, Copy)]
 pub struct VtCell {
     pub codepoint: u32,
@@ -268,6 +290,7 @@ pub struct VtCell {
     pub bg: u32,
     pub flags: u16,
     pub reserved: u16,
+    pub underline_rgb565: u16,
 }
 
 #[inline]
@@ -422,7 +445,7 @@ pub fn pack_row_render(
             out_glyphs[base] = cell.codepoint as i32;
             out_glyphs[base + 1] = ci;
             out_glyphs[base + 2] = fg as i32;
-            out_glyphs[base + 3] = cell.flags as i32;
+            out_glyphs[base + 3] = ((cell.underline_rgb565 as i32) << 16) | (cell.flags as i32);
             gl_count += 1;
         }
     }

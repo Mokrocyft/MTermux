@@ -17,7 +17,7 @@ use crate::{
     mtermux_rs_ping_host_ms, mtermux_rs_power_is_background, mtermux_rs_power_set_background,
     mtermux_rs_power_set_power_save, mtermux_rs_run_remote_sftp_command,
     mtermux_rs_stage_key_or_parse_filezilla, mtermux_rs_tokenize_code_syntax,
-    mtermux_rs_translate_ui, app_logic, icons, session_mgr, ssh, svg, vt_keys,
+    mtermux_rs_translate_ui, app_logic, icons, session_mgr, ssh, ssh_net, svg, vt_keys,
 };
 
 pub type JBoolean = u8;
@@ -30,6 +30,7 @@ pub type JObject = *mut c_void;
 pub type JClass = JObject;
 pub type JString = JObject;
 pub type JArray = JObject;
+pub type JByteArray = JObject;
 pub type JIntArray = JObject;
 pub type JLongArray = JObject;
 pub type JFloatArray = JObject;
@@ -82,9 +83,12 @@ const ENV_RELEASE_STRING_CHARS: usize = 166;
 const ENV_GET_STRING_UTF_CHARS: usize = 169;
 const ENV_RELEASE_STRING_UTF_CHARS: usize = 170;
 const ENV_GET_ARRAY_LENGTH: usize = 171;
+const ENV_NEW_BYTE_ARRAY: usize = 176;
 const ENV_NEW_INT_ARRAY: usize = 179;
 const ENV_NEW_LONG_ARRAY: usize = 180;
 const ENV_NEW_FLOAT_ARRAY: usize = 181;
+const ENV_GET_BYTE_ARRAY_REGION: usize = 200;
+const ENV_SET_BYTE_ARRAY_REGION: usize = 208;
 const ENV_SET_INT_ARRAY_REGION: usize = 211;
 const ENV_SET_LONG_ARRAY_REGION: usize = 212;
 const ENV_SET_FLOAT_ARRAY_REGION: usize = 213;
@@ -1592,6 +1596,168 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeSanitizeSafeFilename
     }
 }
 
+
+unsafe fn vec_to_jbyte_array(env: *mut JNIEnv, data: &[u8]) -> JByteArray {
+    unsafe {
+        let len = data.len().min(i32::MAX as usize) as JSize;
+        let new_arr: extern "C" fn(*mut JNIEnv, JSize) -> JByteArray = env_fn(env, ENV_NEW_BYTE_ARRAY);
+        let arr = new_arr(env, len);
+        if arr.is_null() {
+            return ptr::null_mut();
+        }
+        if len > 0 {
+            let set_reg: extern "C" fn(*mut JNIEnv, JByteArray, JSize, JSize, *const i8) =
+                env_fn(env, ENV_SET_BYTE_ARRAY_REGION);
+            set_reg(env, arr, 0, len, data.as_ptr() as *const i8);
+        }
+        arr
+    }
+}
+
+unsafe fn jbyte_array_to_vec(env: *mut JNIEnv, arr: JByteArray) -> Vec<u8> {
+    unsafe {
+        if arr.is_null() {
+            return Vec::new();
+        }
+        let get_len: extern "C" fn(*mut JNIEnv, JArray) -> JSize = env_fn(env, ENV_GET_ARRAY_LENGTH);
+        let len = get_len(env, arr);
+        if len <= 0 {
+            return Vec::new();
+        }
+        let mut out = vec![0u8; len as usize];
+        let get_reg: extern "C" fn(*mut JNIEnv, JByteArray, JSize, JSize, *mut i8) =
+            env_fn(env, ENV_GET_BYTE_ARRAY_REGION);
+        get_reg(env, arr, 0, len, out.as_mut_ptr() as *mut i8);
+        out
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeGenerateSshKey(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_vault_dir: JString,
+    j_algo: JString,
+    j_key_name: JString,
+    j_comment: JString,
+) -> JString {
+    unsafe {
+        let vault_dir = JUtfGuard::new(env, j_vault_dir);
+        let algo = JUtfGuard::new(env, j_algo);
+        let key_name = JUtfGuard::new(env, j_key_name);
+        let comment = JUtfGuard::new(env, j_comment);
+        let res = ssh_net::generate_ssh_key(&vault_dir.as_str(), &algo.as_str(), &key_name.as_str(), &comment.as_str());
+        to_jstring_safe(env, &res)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeDeriveSshPublicKey(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_priv_path: JString,
+) -> JBoolean {
+    unsafe {
+        let priv_path = JUtfGuard::new(env, j_priv_path);
+        if ssh_net::derive_ssh_public_key(&priv_path.as_str()) {
+            JNI_TRUE
+        } else {
+            JNI_FALSE
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeSftpDownloadFile(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_host: JString,
+    port: JInt,
+    j_user: JString,
+    auth_type: JInt,
+    j_secret: JString,
+    j_jump: JString,
+    j_remote_path: JString,
+    j_local_dst: JString,
+) -> JString {
+    unsafe {
+        let host = JUtfGuard::new(env, j_host);
+        let user = JUtfGuard::new(env, j_user);
+        let secret = JUtfGuard::new(env, j_secret);
+        let jump = JUtfGuard::new(env, j_jump);
+        let remote = JUtfGuard::new(env, j_remote_path);
+        let local = JUtfGuard::new(env, j_local_dst);
+        let res = ssh_net::sftp_download_file(
+            &host.as_str(), port, &user.as_str(), auth_type, &secret.as_str(),
+            &jump.as_str(), &remote.as_str(), &local.as_str(),
+        );
+        to_jstring_safe(env, &res)
+    }
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeSftpReadBytes(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_host: JString,
+    port: JInt,
+    j_user: JString,
+    auth_type: JInt,
+    j_secret: JString,
+    j_jump: JString,
+    j_remote_path: JString,
+    max_bytes: JInt,
+) -> JByteArray {
+    unsafe {
+        let host = JUtfGuard::new(env, j_host);
+        let user = JUtfGuard::new(env, j_user);
+        let secret = JUtfGuard::new(env, j_secret);
+        let jump = JUtfGuard::new(env, j_jump);
+        let remote = JUtfGuard::new(env, j_remote_path);
+        let bytes = ssh_net::sftp_read_bytes(
+            &host.as_str(), port, &user.as_str(), auth_type, &secret.as_str(),
+            &jump.as_str(), &remote.as_str(), max_bytes,
+        );
+        vec_to_jbyte_array(env, &bytes)
+    }
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeSftpWriteBytes(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_host: JString,
+    port: JInt,
+    j_user: JString,
+    auth_type: JInt,
+    j_secret: JString,
+    j_jump: JString,
+    j_remote_path: JString,
+    j_data: JByteArray,
+    j_octal_mode: JString,
+) -> JBoolean {
+    unsafe {
+        let host = JUtfGuard::new(env, j_host);
+        let user = JUtfGuard::new(env, j_user);
+        let secret = JUtfGuard::new(env, j_secret);
+        let jump = JUtfGuard::new(env, j_jump);
+        let remote = JUtfGuard::new(env, j_remote_path);
+        let data = jbyte_array_to_vec(env, j_data);
+        let octal = JUtfGuard::new(env, j_octal_mode);
+        if ssh_net::sftp_write_bytes(
+            &host.as_str(), port, &user.as_str(), auth_type, &secret.as_str(),
+            &jump.as_str(), &remote.as_str(), &data, &octal.as_str(),
+        ) {
+            JNI_TRUE
+        } else {
+            JNI_FALSE
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1603,6 +1769,9 @@ mod tests {
         assert_eq!(ENV_EXCEPTION_CLEAR, 17);
         assert_eq!(ENV_CALL_VOID_METHOD_A, 63);
         assert_eq!(ENV_NEW_STRING, 163);
+        assert_eq!(ENV_NEW_BYTE_ARRAY, 176);
+        assert_eq!(ENV_GET_BYTE_ARRAY_REGION, 200);
+        assert_eq!(ENV_SET_BYTE_ARRAY_REGION, 208);
         assert_eq!(ENV_SET_INT_ARRAY_REGION, 211);
         assert_eq!(ENV_EXCEPTION_CHECK, 228);
         assert_eq!(ENV_GET_DIRECT_BUFFER_ADDRESS, 230);

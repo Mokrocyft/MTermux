@@ -765,7 +765,8 @@ Description: Fast grep alternative
         // Bold + Undercurl (4:3) + TrueColor fg (38;2;10;20;30)
         let params = [1, 4, 3, 38, 2, 10, 20, 30];
         let colons = [0, 0, 1, 0, 0, 0, 0, 0];
-        vt_core::apply_sgr(&params, &colons, &pal, 0xFFEB_EBF0, 0xFF0B_0E14, &mut fg, &mut bg, &mut flags);
+        let mut ul_rgb565 = 0u16;
+        vt_core::apply_sgr(&params, &colons, &pal, 0xFFEB_EBF0, 0xFF0B_0E14, &mut fg, &mut bg, &mut flags, &mut ul_rgb565);
         assert_ne!(flags & vt_core::FLAG_BOLD, 0);
         assert_ne!(flags & vt_core::FLAG_UNDERCURL, 0);
         assert_eq!(vt_core::FLAG_BLINK, 1 << 4);
@@ -886,10 +887,10 @@ Description: Fast grep alternative
         assert!(env_proot.iter().any(|s| s.starts_with("PROOT_TMP_DIR=")));
 
         let cells = [
-            vt_core::VtCell { codepoint: '$' as u32, fg: 0xFFD0D6E0, bg: vt_core::DEFAULT_BG, flags: 0, reserved: 0 },
-            vt_core::VtCell { codepoint: ' ' as u32, fg: 0xFFD0D6E0, bg: vt_core::DEFAULT_BG, flags: 0, reserved: 0 },
-            vt_core::VtCell { codepoint: 'l' as u32, fg: 0xFFD0D6E0, bg: 0xFF112233, flags: 0, reserved: 0 },
-            vt_core::VtCell { codepoint: 's' as u32, fg: 0xFFD0D6E0, bg: 0xFF112233, flags: 0, reserved: 0 },
+            vt_core::VtCell { codepoint: '$' as u32, fg: 0xFFD0D6E0, bg: vt_core::DEFAULT_BG, flags: 0, reserved: 0, underline_rgb565: 0 },
+            vt_core::VtCell { codepoint: ' ' as u32, fg: 0xFFD0D6E0, bg: vt_core::DEFAULT_BG, flags: 0, reserved: 0, underline_rgb565: 0 },
+            vt_core::VtCell { codepoint: 'l' as u32, fg: 0xFFD0D6E0, bg: 0xFF112233, flags: 0, reserved: 0, underline_rgb565: 0 },
+            vt_core::VtCell { codepoint: 's' as u32, fg: 0xFFD0D6E0, bg: 0xFF112233, flags: 0, reserved: 0, underline_rgb565: 0 },
         ];
         assert_eq!(vt_core::find_prompt_end_col(&cells, 4), 2);
         let mut bg = [0i32; 30];

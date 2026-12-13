@@ -139,6 +139,63 @@ pub fn encode_codepoint(mut cp: u32, ctrl_down: bool, alt_down: bool, out: &mut 
     len
 }
 
+/// Encodes an Android `KeyEvent` using the Kitty Keyboard Protocol (`CSI u`) when
+/// `kitty_flags & 1 != 0` (disambiguate escape codes), falling back to legacy xterm encoding.
+pub fn encode_key_event_kitty(
+    key_code: i32,
+    meta_state: i32,
+    app_cursor: bool,
+    kitty_flags: u8,
+    out: &mut [u8],
+) -> usize {
+    if (kitty_flags & 1) == 0 {
+        return encode_key_event(key_code, meta_state, app_cursor, out);
+    }
+    let shift = (meta_state & AMETA_SHIFT_ON) != 0;
+    let alt = (meta_state & AMETA_ALT_ON) != 0;
+    let ctrl = (meta_state & AMETA_CTRL_ON) != 0;
+    let modifier = 1 + if shift { 1 } else { 0 } + if alt { 2 } else { 0 } + if ctrl { 4 } else { 0 };
+    let csi_u_code: Option<u32> = match key_code {
+        AKEYCODE_ESCAPE => Some(27),
+        AKEYCODE_ENTER | AKEYCODE_NUMPAD_ENTER if modifier > 1 => Some(13),
+        AKEYCODE_TAB if modifier > 1 => Some(9),
+        AKEYCODE_DEL if modifier > 1 => Some(127),
+        _ => None,
+    };
+    if let Some(cp) = csi_u_code {
+        let s = if modifier > 1 {
+            format!("\x1b[{cp};{modifier}u")
+        } else {
+            format!("\x1b[{cp}u")
+        };
+        return write_bytes(out, s.as_bytes());
+    }
+    encode_key_event(key_code, meta_state, app_cursor, out)
+}
+
+/// Encodes a Unicode codepoint using Kitty Keyboard Protocol (`CSI <cp>;<mod>u`) when
+/// `kitty_flags & 1 != 0` and Ctrl or Alt is active, falling back to legacy encoding otherwise.
+pub fn encode_codepoint_kitty(
+    cp: u32,
+    ctrl_down: bool,
+    alt_down: bool,
+    kitty_flags: u8,
+    out: &mut [u8],
+) -> usize {
+    if (kitty_flags & 1) != 0 && (ctrl_down || alt_down) && cp >= 0x20 {
+        let base_cp = if (b'A' as u32..=b'Z' as u32).contains(&cp) {
+            cp + 32
+        } else {
+            cp
+        };
+        let shift = (b'A' as u32..=b'Z' as u32).contains(&cp);
+        let modifier = 1 + if shift { 1 } else { 0 } + if alt_down { 2 } else { 0 } + if ctrl_down { 4 } else { 0 };
+        let s = format!("\x1b[{base_cp};{modifier}u");
+        return write_bytes(out, s.as_bytes());
+    }
+    encode_codepoint(cp, ctrl_down, alt_down, out)
+}
+
 /// Encodes a custom Extra-Keys label (e.g. "ESC", "TAB", "F1", "CTRL+C", "ALT+BKSP", "\n")
 /// into raw VT100/xterm PTY bytes.
 pub fn encode_custom_key(label: &str, ctrl: bool, alt: bool, app_cursor: bool) -> Vec<u8> {
@@ -320,5 +377,17 @@ mod shortcut_tests {
         assert_eq!(resolve_shortcut(7, true, false, false), 7);  // Ctrl+0
         assert_eq!(resolve_shortcut(31, false, false, true), 0); // no Ctrl
         assert_eq!(resolve_shortcut(31, true, true, true), 0);   // Alt blocks
+    }
+
+    #[test]
+    fn kitty_csi_u_encodes_escape_and_ctrl_keys() {
+        let mut buf = [0u8; 32];
+        let n1 = super::encode_key_event_kitty(super::AKEYCODE_ESCAPE, 0, false, 1, &mut buf);
+        assert_eq!(&buf[..n1], b"\x1b[27u");
+        let n2 = super::encode_codepoint_kitty('i' as u32, true, false, 1, &mut buf);
+        assert_eq!(&buf[..n2], b"\x1b[105;5u");
+        // Legacy mode unchanged when kitty_flags == 0
+        let n3 = super::encode_key_event_kitty(super::AKEYCODE_ESCAPE, 0, false, 0, &mut buf);
+        assert_eq!(&buf[..n3], b"\x1b");
     }
 }

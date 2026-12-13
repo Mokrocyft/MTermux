@@ -688,3 +688,475 @@ pub fn stage_key_or_parse_filezilla(input: &str, is_filezilla_xml: bool) -> Stri
     }
     out
 }
+
+/// Spawns `ssh` with optional raw binary stdin and either streams raw stdout directly to a local
+/// file (`dst_file`) or collects up to `max_out_bytes` into memory — zero Base64 encoding overhead.
+#[allow(clippy::too_many_arguments)]
+fn run_ssh_binary_once(
+    ssh_bin: &Path,
+    ssh_dir: &Path,
+    mux_path: &Path,
+    safe_host: &str,
+    port: i32,
+    clean_user: &str,
+    auth_type: i32,
+    secret: &str,
+    staged_key: &str,
+    safe_jump: &str,
+    remote_sh: &str,
+    stdin_data: Option<&[u8]>,
+    dst_file: Option<&Path>,
+    max_out_bytes: usize,
+    timeout_secs: u64,
+) -> (bool, Vec<u8>, String) {
+    let askpass_file = create_one_shot_askpass_file(auth_type, secret);
+    let known_hosts = ssh_dir.join("known_hosts");
+
+    let mut args: Vec<String> = vec![
+        "-p".to_string(),
+        port.to_string(),
+        "-o".to_string(),
+        "StrictHostKeyChecking=accept-new".to_string(),
+        "-o".to_string(),
+        format!("UserKnownHostsFile={}", known_hosts.to_string_lossy()),
+        "-o".to_string(),
+        "LogLevel=ERROR".to_string(),
+        "-o".to_string(),
+        "ConnectTimeout=8".to_string(),
+        "-o".to_string(),
+        "ConnectionAttempts=2".to_string(),
+        "-o".to_string(),
+        "ControlMaster=auto".to_string(),
+        "-o".to_string(),
+        format!("ControlPath={}", mux_path.to_string_lossy()),
+        "-o".to_string(),
+        "ControlPersist=900".to_string(),
+        "-o".to_string(),
+        "IPQoS=lowdelay".to_string(),
+        "-o".to_string(),
+        "TCPKeepAlive=yes".to_string(),
+        "-o".to_string(),
+        "ServerAliveInterval=15".to_string(),
+        "-o".to_string(),
+        "ServerAliveCountMax=3".to_string(),
+    ];
+
+    if auth_type != 0 || askpass_file.is_none() {
+        args.push("-o".to_string());
+        args.push("BatchMode=yes".to_string());
+    } else {
+        args.push("-o".to_string());
+        args.push("NumberOfPasswordPrompts=1".to_string());
+    }
+    if auth_type == 2 {
+        args.push("-A".to_string());
+    }
+    if !staged_key.is_empty() {
+        args.push("-o".to_string());
+        args.push("IdentitiesOnly=yes".to_string());
+        args.push("-i".to_string());
+        args.push(staged_key.to_string());
+    } else if auth_type == 1 && !secret.trim().is_empty() {
+        args.push("-o".to_string());
+        args.push("IdentitiesOnly=yes".to_string());
+        args.push("-i".to_string());
+        args.push(secret.trim().to_string());
+    }
+    if !safe_jump.is_empty() {
+        args.push("-J".to_string());
+        args.push(safe_jump.to_string());
+    }
+    args.push("--".to_string());
+    args.push(format!("{clean_user}@{safe_host}"));
+    args.push(remote_sh.to_string());
+
+    let mut cmd = Command::new(ssh_bin);
+    cmd.args(&args)
+        .stdin(if stdin_data.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("HOME", HOME_PATH)
+        .env("PREFIX", PREFIX_PATH)
+        .env("TMPDIR", TMP_PATH)
+        .env("TMP", TMP_PATH)
+        .env(
+            "PATH",
+            format!("{BIN_PATH}:{BIN_PATH}/applets:/system/bin:/system/xbin:/sbin"),
+        )
+        .env("LD_LIBRARY_PATH", LIB_PATH);
+
+    let redirect_so = PathBuf::from(LIB_PATH).join("libmtermux-redirect.so");
+    if redirect_so.is_file() {
+        cmd.env("LD_PRELOAD", redirect_so);
+    }
+    if let Some(ref ap) = askpass_file {
+        cmd.env("DISPLAY", ":0")
+            .env("SSH_ASKPASS", ap)
+            .env("SSH_ASKPASS_REQUIRE", "force");
+    }
+
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            if let Some(ap) = askpass_file {
+                let _ = fs::remove_file(ap);
+            }
+            return (false, Vec::new(), format!("Ошибка запуска ssh: {e}"));
+        }
+    };
+
+    let in_handle = if let Some(payload) = stdin_data {
+        let owned = payload.to_vec();
+        child.stdin.take().map(|mut s| {
+            thread::spawn(move || {
+                let _ = s.write_all(&owned);
+                let _ = s.flush();
+            })
+        })
+    } else {
+        None
+    };
+
+    let dst_owned = dst_file.map(Path::to_path_buf);
+    let out_handle = child.stdout.take().map(|mut s| {
+        thread::spawn(move || -> Result<Vec<u8>, String> {
+            if let Some(dst) = dst_owned {
+                if let Some(parent) = dst.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                let mut f = fs::File::create(&dst).map_err(|e| format!("Ошибка создания файла: {e}"))?;
+                let mut buf = [0u8; 65_536];
+                loop {
+                    match s.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => f.write_all(&buf[..n]).map_err(|e| format!("Ошибка записи: {e}"))?,
+                        Err(e) => return Err(format!("Ошибка чтения потока: {e}")),
+                    }
+                }
+                let _ = f.flush();
+                Ok(Vec::new())
+            } else {
+                Ok(read_bounded(s, max_out_bytes))
+            }
+        })
+    });
+
+    let err_handle = child
+        .stderr
+        .take()
+        .map(|s| thread::spawn(move || read_bounded(s, 65_536)));
+
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs(timeout_secs.max(10));
+    let mut exit_code: Option<i32> = None;
+    let mut timed_out = false;
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) => {
+                exit_code = st.code();
+                break;
+            }
+            Ok(None) => {
+                let now = Instant::now();
+                if now >= deadline {
+                    timed_out = true;
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                let elapsed_ms = now.duration_since(start).as_millis();
+                let nap = if elapsed_ms < 250 { 5 } else if elapsed_ms < 1_500 { 15 } else { 30 };
+                thread::sleep(Duration::from_millis(nap));
+            }
+            Err(_) => break,
+        }
+    }
+
+    if let Some(ap) = askpass_file {
+        let _ = fs::remove_file(ap);
+    }
+    if let Some(h) = in_handle {
+        let _ = h.join();
+    }
+    let out_res = out_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_else(|| Ok(Vec::new()));
+    let stderr_bytes = err_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let stderr_str = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
+
+    if timed_out {
+        return (false, Vec::new(), format!("SSH binary transfer timed out after {timeout_secs}s"));
+    }
+    match out_res {
+        Ok(bytes) if exit_code == Some(0) => (true, bytes, String::new()),
+        Ok(_) => {
+            let msg = if stderr_str.is_empty() {
+                format!("SSH exit code {}", exit_code.unwrap_or(-1))
+            } else {
+                stderr_str
+            };
+            (false, Vec::new(), msg)
+        }
+        Err(e) => (false, Vec::new(), e),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_ssh_binary_with_recovery(
+    host: &str,
+    port: i32,
+    user: &str,
+    auth_type: i32,
+    secret: &str,
+    jump_host: &str,
+    remote_sh: &str,
+    stdin_data: Option<&[u8]>,
+    dst_file: Option<&Path>,
+    max_out_bytes: usize,
+    timeout_secs: u64,
+) -> (bool, Vec<u8>, String) {
+    let ssh_bin = PathBuf::from(BIN_PATH).join("ssh");
+    if !ssh_bin.is_file() {
+        return (
+            false,
+            Vec::new(),
+            "Бинарный файл ssh ещё не готов. Установите openssh (pkg install -y openssh)".to_string(),
+        );
+    }
+    let safe_host = sanitize_ssh_token(host);
+    if safe_host.is_empty() {
+        return (false, Vec::new(), "Пустой или некорректный адрес SSH-хоста".to_string());
+    }
+    let clean_user = {
+        let u = sanitize_ssh_token(user);
+        if u.is_empty() { "root".to_string() } else { u }
+    };
+    let safe_jump = sanitize_ssh_token(jump_host);
+    let p = if (1..=65535).contains(&port) { port } else { 22 };
+
+    let _ = fs::create_dir_all(TMP_PATH);
+    let ssh_dir = PathBuf::from(HOME_PATH).join(".ssh");
+    let _ = fs::create_dir_all(&ssh_dir);
+    #[cfg(unix)]
+    let _ = fs::set_permissions(&ssh_dir, fs::Permissions::from_mode(0o700));
+
+    let staged_key = if auth_type == 1 {
+        stage_private_key_secure(secret)
+    } else {
+        String::new()
+    };
+    let mux_path = compute_mux_socket_path(&clean_user, &safe_host, p, &safe_jump);
+
+    let (ok, bytes, err) = run_ssh_binary_once(
+        &ssh_bin, &ssh_dir, &mux_path, &safe_host, p, &clean_user, auth_type, secret,
+        &staged_key, &safe_jump, remote_sh, stdin_data, dst_file, max_out_bytes, timeout_secs,
+    );
+    if ok || !is_transient_mux_or_net_error(&err) {
+        return (ok, bytes, err);
+    }
+    let _ = fs::remove_file(&mux_path);
+    net_utils::invalidate_cached_route(&safe_host, p as u16);
+    thread::sleep(Duration::from_millis(120));
+    run_ssh_binary_once(
+        &ssh_bin, &ssh_dir, &mux_path, &safe_host, p, &clean_user, auth_type, secret,
+        &staged_key, &safe_jump, remote_sh, stdin_data, dst_file, max_out_bytes, timeout_secs,
+    )
+}
+
+/// Streams a remote file over SSH directly into `local_dst_path` in 64 KiB raw binary chunks (zero Base64).
+/// Returns `"OK"` on success or `"ERR\n<message>"`.
+#[allow(clippy::too_many_arguments)]
+pub fn sftp_download_file(
+    host: &str,
+    port: i32,
+    user: &str,
+    auth_type: i32,
+    secret: &str,
+    jump_host: &str,
+    remote_path: &str,
+    local_dst_path: &str,
+) -> String {
+    let remote_sh = format!("cat -- {}", shell_escape_single(remote_path));
+    let dst = Path::new(local_dst_path);
+    let (ok, _, err) = run_ssh_binary_with_recovery(
+        host, port, user, auth_type, secret, jump_host, &remote_sh, None, Some(dst), 0, 60,
+    );
+    if ok {
+        "OK".to_string()
+    } else {
+        let _ = fs::remove_file(dst);
+        format!("ERR\n{err}")
+    }
+}
+
+/// Reads up to `max_bytes` of raw binary content from a remote file over SSH (zero Base64).
+#[allow(clippy::too_many_arguments)]
+pub fn sftp_read_bytes(
+    host: &str,
+    port: i32,
+    user: &str,
+    auth_type: i32,
+    secret: &str,
+    jump_host: &str,
+    remote_path: &str,
+    max_bytes: i32,
+) -> Vec<u8> {
+    let cap = max_bytes.clamp(1024, 32 * 1024 * 1024) as usize;
+    let esc = shell_escape_single(remote_path);
+    let remote_sh = format!("head -c {cap} -- {esc} 2>/dev/null || cat -- {esc}");
+    let (ok, bytes, _) = run_ssh_binary_with_recovery(
+        host, port, user, auth_type, secret, jump_host, &remote_sh, None, None, cap, 30,
+    );
+    if ok { bytes } else { Vec::new() }
+}
+
+/// Writes raw binary bytes to a remote file over SSH stdin (zero Base64), optionally applying `chmod`.
+#[allow(clippy::too_many_arguments)]
+pub fn sftp_write_bytes(
+    host: &str,
+    port: i32,
+    user: &str,
+    auth_type: i32,
+    secret: &str,
+    jump_host: &str,
+    remote_path: &str,
+    data: &[u8],
+    octal_mode: &str,
+) -> bool {
+    let esc = shell_escape_single(remote_path);
+    let mode_clean: String = octal_mode
+        .trim()
+        .chars()
+        .filter(|c| ('0'..='7').contains(c))
+        .take(4)
+        .collect();
+    let remote_sh = if mode_clean.len() >= 3 {
+        format!("cat > {esc} && chmod {mode_clean} -- {esc}")
+    } else {
+        format!("cat > {esc}")
+    };
+    let (ok, _, _) = run_ssh_binary_with_recovery(
+        host, port, user, auth_type, secret, jump_host, &remote_sh, Some(data), None, 4096, 60,
+    );
+    ok
+}
+
+/// Generates an OpenSSH keypair in `vault_dir` using `<prefix>/bin/ssh-keygen` directly from Rust,
+/// applying strict `0600` (private) / `0644` (public) permissions.
+/// Returns `"OK\n<priv_path>"` or `"ERR\n<msg>"`.
+pub fn generate_ssh_key(vault_dir: &str, algo: &str, key_file_name: &str, comment: &str) -> String {
+    let keygen_bin = PathBuf::from(BIN_PATH).join("ssh-keygen");
+    if !keygen_bin.is_file() {
+        return "ERR\nssh-keygen не найден. Установите openssh (pkg install -y openssh)".to_string();
+    }
+    let dir = Path::new(vault_dir);
+    let _ = fs::create_dir_all(dir);
+    let _ = crate::app_logic::chmod_path(vault_dir, "700");
+
+    let safe_name = crate::app_logic::sanitize_safe_filename(key_file_name, "id_ed25519");
+    if safe_name.is_empty() {
+        return "ERR\nНекорректное имя файла ключа".to_string();
+    }
+    let target = dir.join(&safe_name);
+    let _ = fs::remove_file(&target);
+    let _ = fs::remove_file(format!("{}.pub", target.to_string_lossy()));
+
+    let mut args: Vec<String> = vec!["-t".to_string()];
+    match algo {
+        "rsa" => {
+            args.push("rsa".to_string());
+            args.push("-b".to_string());
+            args.push("4096".to_string());
+        }
+        "ecdsa" => {
+            args.push("ecdsa".to_string());
+            args.push("-b".to_string());
+            args.push("521".to_string());
+        }
+        _ => {
+            args.push("ed25519".to_string());
+        }
+    }
+    args.push("-N".to_string());
+    args.push(String::new());
+    args.push("-C".to_string());
+    args.push(comment.to_string());
+    args.push("-f".to_string());
+    args.push(target.to_string_lossy().into_owned());
+
+    let mut cmd = Command::new(&keygen_bin);
+    cmd.args(&args)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .env("HOME", HOME_PATH)
+        .env("PREFIX", PREFIX_PATH)
+        .env("TMPDIR", TMP_PATH)
+        .env("LD_LIBRARY_PATH", LIB_PATH)
+        .env("PATH", format!("{BIN_PATH}:/system/bin"));
+
+    let redirect_so = PathBuf::from(LIB_PATH).join("libmtermux-redirect.so");
+    if redirect_so.is_file() {
+        cmd.env("LD_PRELOAD", redirect_so);
+    }
+
+    match cmd.output() {
+        Ok(out) if out.status.success() && target.is_file() => {
+            let target_str = target.to_string_lossy().into_owned();
+            let _ = crate::app_logic::chmod_path(&target_str, "600");
+            let pub_str = format!("{target_str}.pub");
+            if Path::new(&pub_str).is_file() {
+                let _ = crate::app_logic::chmod_path(&pub_str, "644");
+            }
+            format!("OK\n{target_str}")
+        }
+        Ok(out) => {
+            let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let fallback = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            format!("ERR\n{}", if !msg.is_empty() { msg } else if !fallback.is_empty() { fallback } else { "ssh-keygen failed".to_string() })
+        }
+        Err(e) => format!("ERR\n{e}"),
+    }
+}
+
+/// Derives `<priv_path>.pub` from an existing private key using `<prefix>/bin/ssh-keygen -y -f`.
+pub fn derive_ssh_public_key(priv_path: &str) -> bool {
+    let keygen_bin = PathBuf::from(BIN_PATH).join("ssh-keygen");
+    let p = Path::new(priv_path);
+    if !keygen_bin.is_file() || !p.is_file() {
+        return false;
+    }
+    let _ = crate::app_logic::chmod_path(priv_path, "600");
+    let mut cmd = Command::new(&keygen_bin);
+    cmd.args(["-y", "-f", priv_path])
+        .stdin(Stdio::null())
+        .env("HOME", HOME_PATH)
+        .env("PREFIX", PREFIX_PATH)
+        .env("TMPDIR", TMP_PATH)
+        .env("LD_LIBRARY_PATH", LIB_PATH)
+        .env("PATH", format!("{BIN_PATH}:/system/bin"));
+
+    let redirect_so = PathBuf::from(LIB_PATH).join("libmtermux-redirect.so");
+    if redirect_so.is_file() {
+        cmd.env("LD_PRELOAD", redirect_so);
+    }
+
+    let Ok(out) = cmd.output() else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    let pub_text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if pub_text.is_empty() {
+        return false;
+    }
+    let pub_path = format!("{priv_path}.pub");
+    if fs::write(&pub_path, format!("{pub_text}\n")).is_ok() {
+        let _ = crate::app_logic::chmod_path(&pub_path, "644");
+        true
+    } else {
+        false
+    }
+}

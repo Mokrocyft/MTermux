@@ -6,7 +6,7 @@ use std::os::raw::{c_char, c_int, c_short, c_uint, c_ulong, c_ushort, c_void};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 
 use crate::bootstrap_installer;
@@ -255,7 +255,7 @@ fn resolve_executable<'a>(candidates: &'a [&'a str]) -> &'a str {
 }
 
 pub struct TerminalSession {
-    pub vt: Mutex<VtEngine>,
+    pub vt: RwLock<VtEngine>,
     pty_fd: AtomicI32,
     wake_event_fd: AtomicI32,
     shell_pid: AtomicI32,
@@ -271,7 +271,7 @@ pub struct TerminalSession {
 impl TerminalSession {
     pub fn new(rows: i32, cols: i32, max_scrollback: usize, cursor_shape: i32, is_root: bool) -> Self {
         Self {
-            vt: Mutex::new(VtEngine::new(rows, cols, max_scrollback as i32, cursor_shape)),
+            vt: RwLock::new(VtEngine::new(rows, cols, max_scrollback as i32, cursor_shape)),
             pty_fd: AtomicI32::new(-1),
             wake_event_fd: AtomicI32::new(-1),
             shell_pid: AtomicI32::new(-1),
@@ -286,7 +286,7 @@ impl TerminalSession {
     }
 
     pub fn mark_all_dirty(&self) {
-        if let Ok(mut vt) = self.vt.lock() {
+        if let Ok(mut vt) = self.vt.write() {
             vt.mark_all_dirty();
         }
     }
@@ -308,7 +308,7 @@ impl TerminalSession {
         let ch = cell_h.max(8);
         self.cell_w.store(cw, Ordering::Relaxed);
         self.cell_h.store(ch, Ordering::Relaxed);
-        if let Ok(mut vt) = self.vt.lock() {
+        if let Ok(mut vt) = self.vt.write() {
             vt.resize(r, c, cw, ch);
         }
         let fd = self.pty_fd.load(Ordering::Acquire);
@@ -354,7 +354,7 @@ impl TerminalSession {
                 }
             }
         }
-        self.vt.lock().map(|vt| vt.has_root_prompt()).unwrap_or(false)
+        self.vt.read().map(|vt| vt.has_root_prompt()).unwrap_or(false)
     }
 
     pub fn signal_stop_immediate(&self) {
@@ -424,7 +424,7 @@ impl TerminalSession {
                 sys::PollFd { fd: wake_fd, events: sys::POLLIN, revents: 0 },
             ];
             let nfds = if wake_fd >= 0 { 2 } else { 1 };
-            let sync_out = self.vt.lock().map(|vt| (vt.modes & MODE_SYNC_OUTPUT) != 0).unwrap_or(false);
+            let sync_out = self.vt.read().map(|vt| (vt.modes & MODE_SYNC_OUTPUT) != 0).unwrap_or(false);
             let in_bg = power::is_background_mode();
             let idle_dec = power::decide_power_policy(in_bg, sync_out, false);
             let prc = unsafe { sys::poll(pfds.as_mut_ptr(), nfds, idle_dec.poll_timeout_ms) };
@@ -441,7 +441,7 @@ impl TerminalSession {
                 break;
             }
             if prc == 0 {
-                let need_notify = if let Ok(mut vt) = self.vt.lock() {
+                let need_notify = if let Ok(mut vt) = self.vt.write() {
                     let s = (vt.modes & MODE_SYNC_OUTPUT) != 0;
                     if s {
                         vt.mark_all_dirty();
@@ -469,7 +469,7 @@ impl TerminalSession {
                 power::record_pty_activity_ms(sys::monotonic_ms());
                 let is_burst = n >= 8192;
                 let in_bg_now = power::is_background_mode();
-                let sync_now = self.vt.lock().map(|vt| (vt.modes & MODE_SYNC_OUTPUT) != 0).unwrap_or(false);
+                let sync_now = self.vt.read().map(|vt| (vt.modes & MODE_SYNC_OUTPUT) != 0).unwrap_or(false);
                 let dec = power::decide_power_policy(in_bg_now, sync_now, is_burst);
                 if in_bg_now {
                     unsafe {
@@ -477,7 +477,7 @@ impl TerminalSession {
                     }
                 }
                 reply.clear();
-                let should_wake = if let Ok(mut vt) = self.vt.lock() {
+                let should_wake = if let Ok(mut vt) = self.vt.write() {
                     reply.extend_from_slice(&vt.process_stream(&buf[..n as usize]));
                     for _ in 0..dec.max_drain_batches {
                         let mut bpfd = sys::PollFd { fd, events: sys::POLLIN, revents: 0 };
@@ -526,7 +526,7 @@ impl TerminalSession {
 
         let code = self.exit_code.load(Ordering::Relaxed);
         let exit_msg = format!("\r\n\x1b[1;90m[Process exited ({code}) — press Enter]\x1b[0m\r\n");
-        if let Ok(mut vt) = self.vt.lock() {
+        if let Ok(mut vt) = self.vt.write() {
             vt.clear_sync_output();
             let _ = vt.process_stream(exit_msg.as_bytes());
         }
@@ -624,8 +624,7 @@ impl TerminalSession {
             (user_shell.into(), vec!["-sh".into()])
         };
 
-        let ptmx = CString::new("/dev/ptmx").unwrap();
-        let ptm = unsafe { sys::open(ptmx.as_ptr(), sys::O_RDWR | sys::O_NOCTTY | sys::O_NONBLOCK | sys::O_CLOEXEC) };
+        let ptm = unsafe { sys::open(c"/dev/ptmx".as_ptr(), sys::O_RDWR | sys::O_NOCTTY | sys::O_NONBLOCK | sys::O_CLOEXEC) };
         if ptm < 0 {
             return false;
         }
@@ -663,7 +662,7 @@ impl TerminalSession {
         }
 
         // Pre-allocate all CStrings & pointer arrays BEFORE fork() so child is 100% async-signal-safe
-        let c_exec = CString::new(exec_path).unwrap_or_else(|_| CString::new("/system/bin/sh").unwrap());
+        let c_exec = CString::new(exec_path).unwrap_or_else(|_| c"/system/bin/sh".to_owned());
         let c_args: Vec<CString> = arg_vec
             .into_iter()
             .filter_map(|s| CString::new(s).ok())
@@ -678,11 +677,11 @@ impl TerminalSession {
         let mut envp_ptrs: Vec<*const c_char> = c_envs.iter().map(|s| s.as_ptr()).collect();
         envp_ptrs.push(std::ptr::null());
 
-        let c_home = CString::new(HOME_PATH).unwrap();
-        let c_root = CString::new("/").unwrap();
-        let c_linker = CString::new("/system/bin/linker64").unwrap();
-        let c_user_shell = CString::new(user_shell).unwrap_or_else(|_| CString::new("/system/bin/sh").unwrap());
-        let c_dash_l = CString::new("-l").unwrap();
+        let c_home = c"/data/data/com.mtermux/file/home";
+        let c_root = c"/";
+        let c_linker = c"/system/bin/linker64";
+        let c_user_shell = CString::new(user_shell).unwrap_or_else(|_| c"/system/bin/sh".to_owned());
+        let c_dash_l = c"-l";
         let linker_argv: [*const c_char; 4] = [
             c_linker.as_ptr(),
             c_user_shell.as_ptr(),
@@ -746,7 +745,7 @@ impl TerminalSession {
             return;
         }
         self.stop_session();
-        let (r, c) = self.vt.lock().map(|vt| (vt.rows, vt.cols)).unwrap_or((24, 80));
+        let (r, c) = self.vt.read().map(|vt| (vt.rows, vt.cols)).unwrap_or((24, 80));
         let cw = self.cell_w.load(Ordering::Relaxed);
         let ch = self.cell_h.load(Ordering::Relaxed);
         self.started.store(false, Ordering::Release);
@@ -978,14 +977,14 @@ pub extern "C" fn mtermux_rs_mgr_resize_session_at(
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_consume_frame_dirty(index: i32) -> bool {
     let s = if index < 0 { active_session() } else { session_at(index) };
-    s.and_then(|x| x.vt.lock().ok().map(|mut vt| vt.consume_frame_dirty()))
+    s.and_then(|x| x.vt.write().ok().map(|mut vt| vt.consume_frame_dirty()))
         .unwrap_or(false)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_consume_osc52() -> *mut c_char {
     let Some(s) = active_session() else { return std::ptr::null_mut() };
-    let clip = s.vt.lock().ok().and_then(|mut vt| vt.consume_osc52_clipboard());
+    let clip = s.vt.write().ok().and_then(|mut vt| vt.consume_osc52_clipboard());
     match clip {
         Some(text) => CString::new(text).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut()),
         None => std::ptr::null_mut(),
@@ -995,7 +994,7 @@ pub extern "C" fn mtermux_rs_mgr_consume_osc52() -> *mut c_char {
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_start_selection(scroll_offset: i32, screen_col: i32, screen_row: i32) {
     if let Some(s) = active_session()
-        && let Ok(mut vt) = s.vt.lock() {
+        && let Ok(mut vt) = s.vt.write() {
             vt.start_selection_at(scroll_offset, screen_col, screen_row);
         }
 }
@@ -1014,7 +1013,7 @@ pub extern "C" fn mtermux_rs_mgr_on_selection_touch(
 ) -> i32 {
     active_session()
         .and_then(|s| {
-            s.vt.lock().ok().map(|mut vt| {
+            s.vt.write().ok().map(|mut vt| {
                 vt.on_selection_touch(action, scroll_offset, touch_x, touch_y, cell_w, cell_h, view_w, view_h, radius_px)
             })
         })
@@ -1035,7 +1034,7 @@ pub extern "C" fn mtermux_rs_mgr_get_selection_geom(
         return false;
     }
     let Some(s) = active_session() else { return false };
-    let Ok(vt) = s.vt.lock() else { return false };
+    let Ok(vt) = s.vt.read() else { return false };
     if let Some(arr) = vt.compute_selection_geometry(scroll_offset, cell_w, cell_h, view_w, view_h, radius_px) {
         let slice = unsafe { std::slice::from_raw_parts_mut(out_geom, 14) };
         slice.copy_from_slice(&arr);
@@ -1048,21 +1047,21 @@ pub extern "C" fn mtermux_rs_mgr_get_selection_geom(
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_stop_selection() -> bool {
     active_session()
-        .and_then(|s| s.vt.lock().ok().map(|mut vt| vt.stop_selection()))
+        .and_then(|s| s.vt.write().ok().map(|mut vt| vt.stop_selection()))
         .unwrap_or(false)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_is_selecting() -> bool {
     active_session()
-        .and_then(|s| s.vt.lock().ok().map(|vt| vt.sel_active))
+        .and_then(|s| s.vt.read().ok().map(|vt| vt.sel_active))
         .unwrap_or(false)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_select_all(scroll_offset: i32) {
     if let Some(s) = active_session()
-        && let Ok(mut vt) = s.vt.lock() {
+        && let Ok(mut vt) = s.vt.write() {
             vt.select_visible_page(scroll_offset);
         }
 }
@@ -1070,7 +1069,7 @@ pub extern "C" fn mtermux_rs_mgr_select_all(scroll_offset: i32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_get_selected_text() -> *mut c_char {
     let text = active_session()
-        .and_then(|s| s.vt.lock().ok().map(|vt| vt.extract_selected_text()))
+        .and_then(|s| s.vt.read().ok().map(|vt| vt.extract_selected_text()))
         .unwrap_or_default();
     CString::new(text).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
 }
@@ -1104,7 +1103,7 @@ pub extern "C" fn mtermux_rs_mgr_dispatch_custom_key(label_ptr: *const c_char) -
                 s.restart_if_exited(&lib_dir);
                 return mask;
             }
-            let app_cursor = s.vt.lock().map(|vt| (vt.modes & MODE_APP_CURSOR_KEYS) != 0).unwrap_or(false);
+            let app_cursor = s.vt.read().map(|vt| (vt.modes & MODE_APP_CURSOR_KEYS) != 0).unwrap_or(false);
             let encoded = vt_keys::encode_custom_key(&label, ctrl, alt, app_cursor);
             if !encoded.is_empty() {
                 s.write_to_pty(&encoded);
@@ -1165,7 +1164,7 @@ pub extern "C" fn mtermux_rs_mgr_send_text(text_ptr: *const c_char, is_paste: bo
     }
 
     if is_paste {
-        let bp = s.vt.lock().map(|vt| (vt.modes & MODE_BRACKETED_PASTE) != 0).unwrap_or(false);
+        let bp = s.vt.read().map(|vt| (vt.modes & MODE_BRACKETED_PASTE) != 0).unwrap_or(false);
         if bp {
             let mut wrapped = Vec::with_capacity(sanitized.len() + 12);
             wrapped.extend_from_slice(b"\x1b[200~");
@@ -1210,7 +1209,7 @@ pub extern "C" fn mtermux_rs_mgr_send_key_event(key_code: i32, unicode_char: i32
         g.alt_armed = false;
         (s, m)
     };
-    let app_cursor = sess.vt.lock().map(|vt| (vt.modes & MODE_APP_CURSOR_KEYS) != 0).unwrap_or(false);
+    let app_cursor = sess.vt.read().map(|vt| (vt.modes & MODE_APP_CURSOR_KEYS) != 0).unwrap_or(false);
     let mut kbuf = [0u8; 32];
     let kn = vt_keys::encode_key_event(key_code, meta, app_cursor, &mut kbuf);
     if kn > 0 {
@@ -1236,7 +1235,7 @@ pub extern "C" fn mtermux_rs_mgr_send_key_event(key_code: i32, unicode_char: i32
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_send_mouse(button: i32, col: i32, row: i32, pressed: bool) {
     let Some(s) = active_session() else { return };
-    let (modes, max_c, max_r) = match s.vt.lock() {
+    let (modes, max_c, max_r) = match s.vt.read() {
         Ok(vt) => (vt.modes, vt.cols, vt.rows),
         Err(_) => return,
     };
@@ -1253,21 +1252,21 @@ pub extern "C" fn mtermux_rs_mgr_send_mouse(button: i32, col: i32, row: i32, pre
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_get_scrollback() -> i32 {
     active_session()
-        .and_then(|s| s.vt.lock().ok().map(|vt| vt.get_scrollback_count()))
+        .and_then(|s| s.vt.read().ok().map(|vt| vt.get_scrollback_count()))
         .unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_is_row_dirty(screen_row: i32) -> bool {
     active_session()
-        .and_then(|s| s.vt.lock().ok().map(|vt| vt.is_row_dirty(screen_row)))
+        .and_then(|s| s.vt.read().ok().map(|vt| vt.is_row_dirty(screen_row)))
         .unwrap_or(false)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_clear_dirty_flags() {
     if let Some(s) = active_session()
-        && let Ok(mut vt) = s.vt.lock() {
+        && let Ok(mut vt) = s.vt.write() {
             vt.clear_dirty_flags();
         }
 }
@@ -1284,7 +1283,7 @@ pub extern "C" fn mtermux_rs_mgr_consume_dirty_rows_mask(
     let Some(s) = active_session() else {
         return 0;
     };
-    let Ok(mut vt) = s.vt.lock() else {
+    let Ok(mut vt) = s.vt.write() else {
         return 0;
     };
     let words = unsafe { std::slice::from_raw_parts_mut(out_words, max_words) };
@@ -1316,7 +1315,7 @@ pub extern "C" fn mtermux_rs_mgr_pack_row_render(
     }
     let s = if index < 0 { active_session() } else { session_at(index) };
     let Some(s) = s else { return 0 };
-    let Ok(vt) = s.vt.lock() else { return 0 };
+    let Ok(vt) = s.vt.read() else { return 0 };
     let bg_slice = unsafe { std::slice::from_raw_parts_mut(out_bg, bg_cap) };
     let gl_slice = unsafe { std::slice::from_raw_parts_mut(out_gl, gl_cap) };
     vt.pack_row_render(screen_row, scroll_offset, bg_slice, gl_slice)
@@ -1328,7 +1327,7 @@ pub extern "C" fn mtermux_rs_mgr_set_default_cursor_shape(shape: i32) {
     if let Ok(mut g) = mgr().lock() {
         g.default_cursor_shape = clamped;
         for s in &g.sessions {
-            if let Ok(mut vt) = s.vt.lock() {
+            if let Ok(mut vt) = s.vt.write() {
                 vt.set_default_cursor_shape(clamped);
             }
         }
@@ -1345,7 +1344,7 @@ pub extern "C" fn mtermux_rs_mgr_set_max_scrollback(max_lines: i32) {
     if let Ok(mut g) = mgr().lock() {
         g.default_max_scrollback = clamped as usize;
         for s in &g.sessions {
-            if let Ok(mut vt) = s.vt.lock() {
+            if let Ok(mut vt) = s.vt.write() {
                 vt.set_max_scrollback(clamped);
             }
         }
@@ -1355,7 +1354,7 @@ pub extern "C" fn mtermux_rs_mgr_set_max_scrollback(max_lines: i32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_set_pre_delete_count(count: i32) {
     if let Some(s) = active_session()
-        && let Ok(mut vt) = s.vt.lock() {
+        && let Ok(mut vt) = s.vt.write() {
             vt.pre_delete_count = count.max(0);
         }
 }
@@ -1363,7 +1362,7 @@ pub extern "C" fn mtermux_rs_mgr_set_pre_delete_count(count: i32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_get_input_line_before_cursor() -> *mut c_char {
     let line = active_session()
-        .and_then(|s| s.vt.lock().ok().map(|vt| vt.get_input_line_before_cursor()))
+        .and_then(|s| s.vt.read().ok().map(|vt| vt.get_input_line_before_cursor()))
         .unwrap_or_default();
     CString::new(line).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
 }
@@ -1371,21 +1370,21 @@ pub extern "C" fn mtermux_rs_mgr_get_input_line_before_cursor() -> *mut c_char {
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_get_cursor_state(index: i32) -> i32 {
     let s = if index < 0 { active_session() } else { session_at(index) };
-    s.and_then(|x| x.vt.lock().ok().map(|vt| vt.get_cursor_state()))
+    s.and_then(|x| x.vt.read().ok().map(|vt| vt.get_cursor_state()))
         .unwrap_or(-1)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_get_modes_mask() -> i32 {
     active_session()
-        .and_then(|s| s.vt.lock().ok().map(|vt| vt.modes))
+        .and_then(|s| s.vt.read().ok().map(|vt| vt.modes))
         .unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_get_transcript_text() -> *mut c_char {
     let text = active_session()
-        .and_then(|s| s.vt.lock().ok().map(|vt| vt.get_transcript_text()))
+        .and_then(|s| s.vt.read().ok().map(|vt| vt.get_transcript_text()))
         .unwrap_or_default();
     CString::new(text).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
 }
@@ -1401,15 +1400,15 @@ pub extern "C" fn mtermux_rs_mgr_should_auto_release_wakelock() -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_search_terminal(query_ptr: *const c_char, max_matches: i32) -> *mut c_char {
     if query_ptr.is_null() {
-        return CString::new("").unwrap().into_raw();
+        return c"".to_owned().into_raw();
     }
     let query = unsafe { CStr::from_ptr(query_ptr) }.to_string_lossy();
     let Some(s) = active_session() else {
-        return CString::new("").unwrap().into_raw();
+        return c"".to_owned().into_raw();
     };
     let hits = s
         .vt
-        .lock()
+        .read()
         .map(|vt| vt.search_text(&query, max_matches.clamp(1, 500) as usize))
         .unwrap_or_default();
     let mut out = String::with_capacity(hits.len() * 16);
@@ -1424,7 +1423,7 @@ pub extern "C" fn mtermux_rs_mgr_search_terminal(query_ptr: *const c_char, max_m
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_get_url_at_cell(scroll_offset: i32, screen_row: i32, col: i32) -> *mut c_char {
     let url = active_session()
-        .and_then(|s| s.vt.lock().ok().and_then(|vt| vt.url_at_cell(scroll_offset, screen_row, col)))
+        .and_then(|s| s.vt.read().ok().and_then(|vt| vt.url_at_cell(scroll_offset, screen_row, col)))
         .unwrap_or_default();
     CString::new(url).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
 }

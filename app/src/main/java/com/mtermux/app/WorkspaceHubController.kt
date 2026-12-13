@@ -1949,569 +1949,14 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
 
 
     fun generateSshKeyPairInVault(
-        keyFileName: String,
         algo: String,
+        keyFileName: String,
         comment: String,
-        onDone: (Boolean, String, File?) -> Unit
-    ) {
-        val cleanName = TermuxActivity.nativeSanitizeSafeFilename(keyFileName, if (algo == "rsa") "id_rsa" else "id_ed25519")
-        val targetPriv = File(sshVaultDir, cleanName)
-        val targetPub = File(sshVaultDir, "$cleanName.pub")
-        bg {
-            try {
-                if (!sshVaultDir.exists()) sshVaultDir.mkdirs()
-                if (targetPriv.exists()) targetPriv.delete()
-                if (targetPub.exists()) targetPub.delete()
-                val usrPrefix = File(appRootDir, "usr")
-                val keygenBin = File(usrPrefix, "bin/ssh-keygen")
-                val args = if (algo == "rsa") {
-                    arrayOf(
-                        keygenBin.absolutePath,
-                        "-t", "rsa",
-                        "-b", "4096",
-                        "-N", "",
-                        "-C", comment.ifEmpty { "termux@android" },
-                        "-f", targetPriv.absolutePath
-                    )
-                } else {
-                    arrayOf(
-                        keygenBin.absolutePath,
-                        "-t", "ed25519",
-                        "-N", "",
-                        "-C", comment.ifEmpty { "termux@android" },
-                        "-f", targetPriv.absolutePath
-                    )
-                }
-                val env = arrayOf(
-                    "HOME=${File(appRootDir, "home").absolutePath}",
-                    "PREFIX=${usrPrefix.absolutePath}",
-                    "PATH=${usrPrefix.absolutePath}/bin:/system/bin",
-                    "LD_LIBRARY_PATH=${usrPrefix.absolutePath}/lib"
-                )
-                val proc = Runtime.getRuntime().exec(args, env, sshVaultDir)
-                val errOut = proc.errorStream.bufferedReader().readText()
-                val stdOut = proc.inputStream.bufferedReader().readText()
-                val code = proc.waitFor()
-                if (code == 0 && targetPriv.exists()) {
-                    TermuxActivity.nativeChmodPath(targetPriv.absolutePath, "600")
-                    if (targetPub.exists()) TermuxActivity.nativeChmodPath(targetPub.absolutePath, "644")
-                    safeRunOnUiThread { onDone(true, targetPriv.absolutePath, targetPriv) }
-                } else {
-                    safeRunOnUiThread {
-                        onDone(false, (errOut + "\n" + stdOut).trim().ifEmpty { "ssh-keygen exit $code" }, null)
-                    }
-                }
-            } catch (e: Throwable) {
-                safeRunOnUiThread { onDone(false, e.message ?: "ssh-keygen error", null) }
-            }
-        }
-    }
+        onDone: (ok: Boolean, msg: String, privFile: File?) -> Unit
+    ) = generateSshKeyPairInVaultExt(sshVaultDir, algo, keyFileName, comment, onDone)
 
     openSshKeyVaultSubPage = { onVaultClosed ->
-        openHubSubPage { pageCol, closeSubPage ->
-            val toolbar = row(Gravity.CENTER_VERTICAL) { setPadding(dp(16), dp(8), dp(16), dp(10)) }
-            val backBtn = FrameLayout(this).apply {
-                background = tonalBg(uiSurfaceContainer, dp(20))
-                layoutParams = llp(dp(40), dp(40), e = dp(14))
-                addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.ARROW_BACK, COLOR_TEXT_BRIGHT, 21f, 2.15f))
-                attachSmoothPressAnimation(this, 0.90f)
-                setOnClickListener {
-                    triggerHaptic(0.8f)
-                    closeSubPage()
-                    onVaultClosed()
-                }
-            }
-            val titleCol = col {
-                layoutParams = llp(0, WC, 1f)
-            }
-            titleCol.addView(tv(tr("Хранилище ключей SSH", "SSH Key Vault"), sp = 19.5f, color = COLOR_TEXT_BRIGHT, bold = true))
-            titleCol.addView(tv(sshVaultDir.absolutePath, sp = 10.5f, color = uiAccent, mono = true, singleLine = true))
-            toolbar.addView(backBtn)
-            toolbar.addView(titleCol)
-            pageCol.addView(toolbar)
-
-            val vaultScroll = ScrollView(this).apply {
-                isVerticalScrollBarEnabled = false
-                layoutParams = llp(MP, 0, 1f)
-            }
-            val vaultCol = col {
-                setPadding(dp(16), dp(4), dp(16), dp(36))
-            }
-            vaultScroll.addView(vaultCol)
-            pageCol.addView(vaultScroll)
-
-            lateinit var rebuildVaultList: () -> Unit
-
-            fun openGenerateKeySheet() {
-                val (gDlg, gSheet) = createSheetDialog(420)
-                var selectedAlgo = "ed25519"
-
-                val hero = FrameLayout(this).apply {
-                    background = tonalBg(uiAccentContainer, dp(18))
-                    layoutParams = llp(dp(54), dp(54), gravity = Gravity.CENTER_HORIZONTAL, b = dp(10))
-                    addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.KEY, uiAccent, 26f, 2.15f))
-                }
-                gSheet.addView(hero)
-                gSheet.addView(tv(tr("Создать новый SSH-ключ", "Generate new SSH key"), sp = 18.5f, color = COLOR_TEXT_BRIGHT, bold = true, gravity = Gravity.CENTER) {
-                    setPadding(0, 0, 0, dp(12))
-                })
-
-                val algoRow = row(Gravity.CENTER_VERTICAL) {
-                    background = tonalBg(uiSurfaceLow, dp(16))
-                    setPadding(dp(4), dp(4), dp(4), dp(4))
-                    layoutParams = llp(b = dp(10))
-                }
-
-                val nameBox = col {
-                    background = tonalBg(uiSurfaceLow, dp(16))
-                    setPadding(dp(14), dp(10), dp(14), dp(10))
-                    layoutParams = llp(b = dp(8))
-                }
-                nameBox.addView(tv(tr("Имя файла ключа в ~/.ssh", "Key filename in ~/.ssh"), sp = 11f, color = uiAccent, bold = true))
-                val nameEt = EditText(this).apply {
-                    setText("id_ed25519")
-                    hint = "id_ed25519"
-                    setHintTextColor(COLOR_TEXT_DIM)
-                    setTextColor(COLOR_TEXT_BRIGHT)
-                    typeface = Typeface.MONOSPACE
-                    sp(13.5f)
-                    setSingleLine(true)
-                    background = null
-                    setPadding(0, dp(4), 0, 0)
-                }
-                nameBox.addView(nameEt)
-
-                val commentBox = col {
-                    background = tonalBg(uiSurfaceLow, dp(16))
-                    setPadding(dp(14), dp(10), dp(14), dp(10))
-                    layoutParams = llp(b = dp(14))
-                }
-                commentBox.addView(tv(tr("Комментарий (-C)", "Comment (-C)"), sp = 11f, color = uiAccent, bold = true))
-                val commentEt = EditText(this).apply {
-                    setText("termux@android")
-                    hint = "user@device"
-                    setHintTextColor(COLOR_TEXT_DIM)
-                    setTextColor(COLOR_TEXT_BRIGHT)
-                    typeface = Typeface.MONOSPACE
-                    sp(13f)
-                    setSingleLine(true)
-                    background = null
-                    setPadding(0, dp(4), 0, 0)
-                }
-                commentBox.addView(commentEt)
-
-                val algoBtns = ArrayList<TextView>(2)
-                val algos = listOf("ed25519" to tr("Ed25519 (Быстрый)", "Ed25519 (Fast)"), "rsa" to "RSA 4096")
-                fun syncAlgoTabs() {
-                    for ((idx, pair) in algos.withIndex()) {
-                        val isSel = (selectedAlgo == pair.first)
-                        val tv = algoBtns[idx]
-                        tv.background = makeConnectedSegmentDrawable(
-                            if (isSel) uiAccentContainer else uiSurfaceHigh,
-                            if (idx == 0 || isSel) dpF(12f) else dpF(4f),
-                            if (idx == 1 || isSel) dpF(12f) else dpF(4f)
-                        )
-                        tv.setTextColor(if (isSel) uiOnAccentContainer else COLOR_TEXT_DIM)
-                    }
-                }
-                for ((idx, pair) in algos.withIndex()) {
-                    val tv = tv(pair.second, sp = 12f, bold = true, singleLine = true, gravity = Gravity.CENTER) {
-                        setPadding(dp(10), dp(9), dp(10), dp(9))
-                        layoutParams = llp(0, WC, 1f).apply {
-                            if (idx == 0) marginEnd = dp(3)
-                        }
-                        attachSmoothPressAnimation(this, 0.95f)
-                        setOnClickListener {
-                            triggerHaptic(0.8f)
-                            selectedAlgo = pair.first
-                            val curName = nameEt.text.toString().trim()
-                            if (curName == "id_ed25519" || curName == "id_rsa" || curName.isEmpty()) {
-                                nameEt.setText(if (selectedAlgo == "rsa") "id_rsa" else "id_ed25519")
-                            }
-                            syncAlgoTabs()
-                        }
-                    }
-                    algoBtns.add(tv)
-                    algoRow.addView(tv)
-                }
-                syncAlgoTabs()
-
-                gSheet.addView(algoRow)
-                gSheet.addView(nameBox)
-                gSheet.addView(commentBox)
-
-                val btnRow = row(Gravity.END) {
-                }
-                btnRow.addView(makeChip(tr("Отмена", "Cancel"), false) { gDlg.dismiss() })
-                btnRow.addView(makeChip(tr("Создать ключ", "Generate key"), true) {
-                    val keyName = nameEt.text.toString().trim().ifEmpty {
-                        if (selectedAlgo == "rsa") "id_rsa" else "id_ed25519"
-                    }
-                    val commentStr = commentEt.text.toString().trim()
-                    gDlg.dismiss()
-                    toast(tr("Генерация ключа $keyName…", "Generating $keyName…"))
-                    generateSshKeyPairInVault(keyName, selectedAlgo, commentStr) { ok, msg, _ ->
-                        if (ok) {
-                            toast(tr("Ключ создан: $keyName", "Created key: $keyName"))
-                            rebuildVaultList()
-                        } else {
-                            toast("Error: $msg", true)
-                        }
-                    }
-                })
-                gSheet.addView(btnRow)
-                gDlg.show()
-            }
-
-            fun openImportKeySheet() {
-                val (iDlg, iSheet) = createSheetDialog(430)
-                val hero = FrameLayout(this).apply {
-                    background = tonalBg(uiAccentContainer, dp(18))
-                    layoutParams = llp(dp(54), dp(54), gravity = Gravity.CENTER_HORIZONTAL, b = dp(10))
-                    addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.UPLOAD, uiAccent, 26f, 2.15f))
-                }
-                iSheet.addView(hero)
-                iSheet.addView(tv(tr("Импорт SSH-ключа в хранилище", "Import SSH key into vault"), sp = 18f, color = COLOR_TEXT_BRIGHT, bold = true, gravity = Gravity.CENTER) {
-                    setPadding(0, 0, 0, dp(12))
-                })
-
-                val pickFileCard = row(Gravity.CENTER_VERTICAL) {
-                    setPadding(dp(14), dp(12), dp(14), dp(12))
-                    background = tonalBg(uiAccentContainer, dp(18))
-                    layoutParams = llp(b = dp(10))
-                    attachSmoothPressAnimation(this, 0.97f)
-                    setOnClickListener {
-                        triggerHaptic(0.85f)
-                        iDlg.dismiss()
-                        launchSystemFilePickerForImport { uri ->
-                            bg {
-                                try {
-                                    val rawName = TermuxActivity.nativeSanitizeSafeFilename(queryUriDisplayName(uri), "imported_key")
-                                    val content = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-                                    if (content.contains("PRIVATE KEY")) {
-                                        val dst = File(sshVaultDir, rawName.removeSuffix(".pem").removeSuffix(".key"))
-                                        dst.writeText(if (content.endsWith("\n")) content else "$content\n")
-                                        TermuxActivity.nativeChmodPath(dst.absolutePath, "600")
-                                        // Derive public key if possible
-                                        try {
-                                            val usrPrefix = File(appRootDir, "usr")
-                                            val keygenBin = File(usrPrefix, "bin/ssh-keygen")
-                                            val env = arrayOf(
-                                                "HOME=${File(appRootDir, "home").absolutePath}",
-                                                "PREFIX=${usrPrefix.absolutePath}",
-                                                "PATH=${usrPrefix.absolutePath}/bin:/system/bin",
-                                                "LD_LIBRARY_PATH=${usrPrefix.absolutePath}/lib"
-                                            )
-                                            val p = Runtime.getRuntime().exec(arrayOf(keygenBin.absolutePath, "-y", "-f", dst.absolutePath), env, sshVaultDir)
-                                            val pubOut = p.inputStream.bufferedReader().readText().trim()
-                                            if (p.waitFor() == 0 && pubOut.startsWith("ssh-")) {
-                                                File(sshVaultDir, "${dst.name}.pub").writeText("$pubOut\n")
-                                            }
-                                        } catch (_: Throwable) {}
-                                        safeRunOnUiThread {
-                                            toast(tr("Импортирован ключ: ${dst.name}", "Imported key: ${dst.name}"))
-                                            rebuildVaultList()
-                                        }
-                                    } else {
-                                        val staged = nativeStageKeyOrParseFileZillaXml(content, false)
-                                        safeRunOnUiThread {
-                                            if (staged.isNotEmpty()) {
-                                                toast(tr("Ключ добавлен в хранилище", "Key staged in vault"))
-                                                rebuildVaultList()
-                                            } else {
-                                                toast(tr("Файл не содержит приватного SSH-ключа", "File is not a private SSH key"), true)
-                                            }
-                                        }
-                                    }
-                                } catch (e: Throwable) {
-                                    safeRunOnUiThread {
-                                        toast("Error: ${e.message}")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                pickFileCard.addView(
-                    FrameLayout(this).apply {
-                        background = tonalBg(blendColor(uiAccentContainer, uiAccent, 0.22f), dp(12))
-                        layoutParams = llp(dp(38), dp(38), e = dp(12))
-                        addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.FOLDER_OPEN, uiOnAccentContainer, 20f, 2.0f))
-                    }
-                )
-                val pfCol = col {
-                    layoutParams = llp(0, WC, 1f)
-                }
-                pfCol.addView(tv(tr("Выбрать файл ключа через проводник", "Select key file via Android picker"), sp = 13.5f, color = uiOnAccentContainer, bold = true))
-                pfCol.addView(tv(tr("Поддерживаются OpenSSH, PEM, id_ed25519, id_rsa", "Supports OpenSSH, PEM, id_ed25519, id_rsa"), sp = 11f, color = uiAccent))
-                pickFileCard.addView(pfCol)
-                iSheet.addView(pickFileCard)
-
-                val nameInputBox = col {
-                    background = tonalBg(uiSurfaceLow, dp(16))
-                    setPadding(dp(14), dp(10), dp(14), dp(10))
-                    layoutParams = llp(b = dp(8))
-                }
-                nameInputBox.addView(tv(tr("Имя ключа в хранилище", "Key name in vault"), sp = 11f, color = uiAccent, bold = true))
-                val nameEt = EditText(this).apply {
-                    setText("imported_ed25519")
-                    setTextColor(COLOR_TEXT_BRIGHT)
-                    typeface = Typeface.MONOSPACE
-                    sp(13f)
-                    setSingleLine(true)
-                    background = null
-                    setPadding(0, dp(3), 0, 0)
-                }
-                nameInputBox.addView(nameEt)
-                iSheet.addView(nameInputBox)
-
-                val pemBox = col {
-                    background = tonalBg(uiSurfaceLow, dp(16))
-                    setPadding(dp(14), dp(10), dp(14), dp(10))
-                    layoutParams = llp(b = dp(12))
-                }
-                pemBox.addView(tv(tr("Или вставьте приватный ключ (PEM / OpenSSH)", "Or paste private key text (PEM / OpenSSH)"), sp = 11f, color = uiAccent, bold = true))
-                val pemEt = EditText(this).apply {
-                    hint = "-----BEGIN OPENSSH PRIVATE KEY-----\n..."
-                    setHintTextColor(COLOR_TEXT_DIM)
-                    setTextColor(COLOR_TEXT_BRIGHT)
-                    typeface = Typeface.MONOSPACE
-                    sp(11.5f)
-                    minLines = 3
-                    maxLines = 6
-                    gravity = Gravity.TOP or Gravity.START
-                    background = null
-                    setPadding(0, dp(4), 0, 0)
-                }
-                pemBox.addView(pemEt)
-                iSheet.addView(pemBox)
-
-                val bRow = row(Gravity.END) {
-                }
-                bRow.addView(makeChip(tr("Отмена", "Cancel"), false) { iDlg.dismiss() })
-                bRow.addView(makeChip(tr("Сохранить в хранилище", "Save to vault"), true) {
-                    val pem = pemEt.text.toString().trim()
-                    val kName = TermuxActivity.nativeSanitizeSafeFilename(nameEt.text.toString(), "imported_key")
-                    if (!pem.contains("PRIVATE KEY")) {
-                        toast(tr("Вставьте корректный приватный ключ", "Paste a valid private key"))
-                        return@makeChip
-                    }
-                    val dst = File(sshVaultDir, kName)
-                    dst.writeText(if (pem.endsWith("\n")) pem else "$pem\n")
-                    TermuxActivity.nativeChmodPath(dst.absolutePath, "600")
-                    iDlg.dismiss()
-                    toast(tr("Ключ сохранён: ${dst.name}", "Saved key: ${dst.name}"))
-                    rebuildVaultList()
-                })
-                iSheet.addView(bRow)
-                iDlg.show()
-            }
-
-            rebuildVaultList = {
-                vaultCol.removeAllViews()
-
-                // Connected Material 3 Top Action Capsule: [ + Создать ключ | Импорт ключа ]
-                val topActionsGroup = row(Gravity.CENTER_VERTICAL) {
-                    background = tonalBg(uiSurfaceLow, dp(22))
-                    setPadding(dp(4), dp(4), dp(4), dp(4))
-                    layoutParams = llp(b = dp(14))
-                }
-
-                val createKeyBtn = row(Gravity.CENTER) {
-                    background = makeConnectedSegmentDrawable(uiAccentContainer, dpF(18f), dpF(5f))
-                    setPadding(dp(14), dp(11), dp(14), dp(11))
-                    layoutParams = llp(0, WC, 1f, e = dp(3))
-                    attachSmoothPressAnimation(this, 0.95f)
-                    setOnClickListener {
-                        triggerHaptic(0.85f)
-                        openGenerateKeySheet()
-                    }
-                }
-                createKeyBtn.addView(
-                    MaterialIconView(this, M3Icon.ADD, uiAccent, 18.5f, 2.15f).apply {
-                        layoutParams = llp(dp(19), dp(19), e = dp(6))
-                    }
-                )
-                createKeyBtn.addView(tv(tr("Создать ключ", "Generate key"), sp = 13f, color = uiOnAccentContainer, bold = true, singleLine = true))
-
-                val importKeyBtn = row(Gravity.CENTER) {
-                    background = makeConnectedSegmentDrawable(uiSurfaceHigh, dpF(5f), dpF(18f))
-                    setPadding(dp(14), dp(11), dp(14), dp(11))
-                    layoutParams = llp(0, WC, 1f)
-                    attachSmoothPressAnimation(this, 0.95f)
-                    setOnClickListener {
-                        triggerHaptic(0.85f)
-                        openImportKeySheet()
-                    }
-                }
-                importKeyBtn.addView(
-                    MaterialIconView(this, M3Icon.UPLOAD, uiAccent, 18f, 2.0f).apply {
-                        layoutParams = llp(dp(19), dp(19), e = dp(6))
-                    }
-                )
-                importKeyBtn.addView(tv(tr("Импортировать", "Import key"), sp = 13f, color = COLOR_TEXT_BRIGHT, bold = true, singleLine = true))
-
-                topActionsGroup.addView(createKeyBtn)
-                topActionsGroup.addView(importKeyBtn)
-                vaultCol.addView(topActionsGroup)
-
-                val keys = listSshVaultPrivateKeys()
-                if (keys.isEmpty()) {
-                    val emptyCard = col(Gravity.CENTER) {
-                        background = tonalBg(uiSurfaceLow, dp(24))
-                        setPadding(dp(24), dp(36), dp(24), dp(36))
-                    }
-                    emptyCard.addView(
-                        FrameLayout(this).apply {
-                            background = tonalBg(uiAccentContainer, dp(16))
-                            layoutParams = llp(dp(52), dp(52), b = dp(12))
-                            addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.KEY, uiAccent, 25f, 2.1f))
-                        }
-                    )
-                    emptyCard.addView(tv(tr("Хранилище SSH-ключей пусто", "SSH Key Vault is empty"), sp = 15.5f, color = COLOR_TEXT_BRIGHT, bold = true, gravity = Gravity.CENTER))
-                    emptyCard.addView(tv(tr("Создайте новый ключ Ed25519 / RSA 4096 или импортируйте готовый ключ. Все ключи из хранилища доступны при создании SSH-сервера.",
-                            "Generate a new Ed25519 / RSA 4096 key or import an existing private key. All vault keys are offered when creating an SSH server."), sp = 12f, color = COLOR_TEXT_DIM, gravity = Gravity.CENTER) {
-                        setPadding(0, dp(6), 0, 0)
-                    })
-                    vaultCol.addView(emptyCard)
-                } else {
-                    vaultCol.addView(makeSectionLabel(tr("Сохранённые ключи (${keys.size})", "Saved keys (${keys.size})")))
-                    for ((kIdx, privFile) in keys.withIndex()) {
-                        val pubFile = File(sshVaultDir, "${privFile.name}.pub")
-                        val pubTxt = try { if (pubFile.exists()) pubFile.readText().trim() else "" } catch (_: Throwable) { "" }
-                        val algoBadge = detectSshKeyAlgorithmBadge(privFile)
-
-                        val card = col {
-                            setPadding(dp(16), dp(14), dp(14), dp(14))
-                            background = segmentedCardBg(kIdx, keys.size, uiSurfaceLow, 0, 22f, 5f)
-                            layoutParams = llp(b = if (kIdx < keys.lastIndex) dp(3) else dp(12))
-                        }
-
-                        val topRow = row(Gravity.CENTER_VERTICAL) {
-                        }
-                        topRow.addView(
-                            FrameLayout(this).apply {
-                                background = tonalBg(uiAccentContainer, dp(13))
-                                layoutParams = llp(dp(40), dp(40), e = dp(12))
-                                addView(MaterialIconView(this@showWorkspaceHubDialog, M3Icon.KEY, uiAccent, 20f, 2.05f))
-                            }
-                        )
-                        val metaCol = col {
-                            layoutParams = llp(0, WC, 1f)
-                        }
-                        metaCol.addView(tv(privFile.name, sp = 15f, color = COLOR_TEXT_BRIGHT, bold = true, singleLine = true))
-                        metaCol.addView(tv(privFile.absolutePath, sp = 10.5f, color = COLOR_TEXT_DIM, mono = true, singleLine = true) {
-                            ellipsize = TextUtils.TruncateAt.START
-                        })
-                        topRow.addView(metaCol)
-
-                        topRow.addView(tv(algoBadge, sp = 10.5f, color = uiAccent, mono = true) {
-                            background = tonalBg(uiAccentContainer, dp(8))
-                            setPadding(dp(9), dp(4), dp(9), dp(4))
-                        })
-                        card.addView(topRow)
-
-                        if (pubTxt.isNotEmpty()) {
-                            card.addView(tv(pubTxt, sp = 11f, color = uiAccent, mono = true) {
-                                maxLines = 2
-                                ellipsize = TextUtils.TruncateAt.MIDDLE
-                                setTextIsSelectable(true)
-                                background = tonalBg(uiSurfaceContainer, dp(12))
-                                setPadding(dp(11), dp(8), dp(11), dp(8))
-                                layoutParams = llp(t = dp(10))
-                            })
-                        }
-
-                        // Connected Material 3 segmented action bar so all labels fit cleanly without truncation!
-                        val actionsRow = row(Gravity.CENTER_VERTICAL) {
-                            background = tonalBg(uiSurfaceContainer, dp(16))
-                            setPadding(dp(3), dp(3), dp(3), dp(3))
-                            layoutParams = llp(t = dp(10))
-                        }
-                        fun makeVaultActionSeg(
-                            icon: M3Icon,
-                            textStr: String,
-                            leftR: Float,
-                            rightR: Float,
-                            fillCol: Int,
-                            txtCol: Int,
-                            marginEndDp: Int,
-                            weightVal: Float,
-                            onClick: () -> Unit
-                        ): LinearLayout {
-                            return row(Gravity.CENTER) {
-                                background = makeConnectedSegmentDrawable(fillCol, leftR, rightR)
-                                setPadding(dp(10), dp(8), dp(10), dp(8))
-                                layoutParams = llp(0, WC, weightVal).apply {
-                                    if (marginEndDp > 0) marginEnd = dp(marginEndDp)
-                                }
-                                addView(
-                                    MaterialIconView(this@showWorkspaceHubDialog, icon, txtCol, 15.5f, 2.0f).apply {
-                                        layoutParams = llp(dp(16), dp(16), e = dp(5))
-                                    }
-                                )
-                                addView(this@showWorkspaceHubDialog.tv(textStr, sp = 12f, color = txtCol, bold = true, singleLine = true))
-                                attachSmoothPressAnimation(this, 0.94f)
-                                setOnClickListener {
-                                    triggerHaptic(0.8f)
-                                    onClick()
-                                }
-                            }
-                        }
-                        if (pubTxt.isNotEmpty()) {
-                            actionsRow.addView(
-                                makeVaultActionSeg(
-                                    icon = M3Icon.COPY,
-                                    textStr = ".pub",
-                                    leftR = dpF(13f),
-                                    rightR = dpF(4f),
-                                    fillCol = uiAccentContainer,
-                                    txtCol = uiOnAccentContainer,
-                                    marginEndDp = 2,
-                                    weightVal = 1.05f
-                                ) {
-                                    copyToClipboard(pubTxt, true)
-                                }
-                            )
-                        }
-                        actionsRow.addView(
-                            makeVaultActionSeg(
-                                icon = M3Icon.COPY,
-                                textStr = tr("Путь", "Path"),
-                                leftR = if (pubTxt.isNotEmpty()) dpF(4f) else dpF(13f),
-                                rightR = dpF(4f),
-                                fillCol = uiSurfaceHigh,
-                                txtCol = COLOR_TEXT_BRIGHT,
-                                marginEndDp = 2,
-                                weightVal = 1.0f
-                            ) {
-                                copyToClipboard(privFile.absolutePath, true)
-                            }
-                        )
-                        actionsRow.addView(
-                            makeVaultActionSeg(
-                                icon = M3Icon.TRASH,
-                                textStr = tr("Удалить", "Delete"),
-                                leftR = dpF(4f),
-                                rightR = dpF(13f),
-                                fillCol = COLOR_ROOT_CONTAINER,
-                                txtCol = COLOR_ROOT,
-                                marginEndDp = 0,
-                                weightVal = 1.05f
-                            ) {
-                                privFile.delete()
-                                if (pubFile.exists()) pubFile.delete()
-                                rebuildVaultList()
-                            }
-                        )
-                        card.addView(actionsRow)
-                        vaultCol.addView(card)
-                    }
-                }
-            }
-
-            rebuildVaultList()
-        }
+        openSshKeyVaultSubPageExt(sshVaultDir, ::openHubSubPage, onVaultClosed)
     }
 
     // Full-Screen Material Design 3 SSH Server Configuration Page
@@ -4250,19 +3695,15 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     } else {
                         toast(tr("Скачивание ${item.name}…", "Downloading ${item.name}…"))
                         bg {
-                            val (ok, out) = runRemoteSftp(srv, "base64 -- ${shellEscapeSingle(item.path)}")
+                            val res = TermuxActivity.nativeSftpDownloadFile(
+                                srv.host, srv.port, srv.username, srv.authType, srv.secretOrKeyPath,
+                                srv.jumpHost, item.path, dst.absolutePath
+                            )
                             safeRunOnUiThread {
-                                if (ok) {
-                                    try {
-                                        val cleanB64 = out.replace("\\s".toRegex(), "")
-                                        val bytes = android.util.Base64.decode(cleanB64, android.util.Base64.DEFAULT)
-                                        dst.writeBytes(bytes)
-                                        toast(tr("Сохранено: ${dst.absolutePath}", "Saved: ${dst.absolutePath}"), true)
-                                    } catch (e: Throwable) {
-                                        toast("Error: ${e.message}")
-                                    }
+                                if (res == "OK") {
+                                    toast(tr("Сохранено: ${dst.absolutePath}", "Saved: ${dst.absolutePath}"), true)
                                 } else {
-                                    toast("SSH error: ${out.take(120)}", true)
+                                    toast("SSH error: ${res.removePrefix("ERR\n").take(120)}", true)
                                 }
                             }
                         }
@@ -4367,12 +3808,12 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 } else {
                     toast(tr("Загрузка изображения…", "Loading image…"))
                     bg {
-                        val (ok, rawB64) = runRemoteSftp(srv, "head -c 12582912 -- ${shellEscapeSingle(targetItem.path)} | base64")
-                        val bytes = if (ok) {
-                            try { android.util.Base64.decode(rawB64.trim(), android.util.Base64.DEFAULT) } catch (_: Throwable) { ByteArray(0) }
-                        } else ByteArray(0)
+                        val bytes = TermuxActivity.nativeSftpReadBytes(
+                            srv.host, srv.port, srv.username, srv.authType, srv.secretOrKeyPath,
+                            srv.jumpHost, targetItem.path, 12 * 1024 * 1024
+                        )
                         safeRunOnUiThread {
-                            if (ok && bytes.isNotEmpty()) {
+                            if (bytes.isNotEmpty()) {
                                 openImageViewerSubPage(targetItem.name, "${srv.label}:${targetItem.path}", bytes)
                             } else {
                                 toast(tr("Не удалось загрузить изображение", "Failed to load image"))
@@ -4439,21 +3880,20 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                 if (ok) {
                                     openCodeViewerAndEditorSubPage(item.name, "${srv.label}:${item.path}", content) { updated ->
                                         toast(tr("Сохранение…", "Saving…"))
-                                        Thread {
-                                            val b64 = android.util.Base64.encodeToString(updated.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
-                                            val (sOk, sErr) = runRemoteSftp(
-                                                srv,
-                                                "printf '%s' ${shellEscapeSingle(b64)} | base64 -d > ${shellEscapeSingle(item.path)}"
+                                        bg {
+                                            val sOk = TermuxActivity.nativeSftpWriteBytes(
+                                                srv.host, srv.port, srv.username, srv.authType, srv.secretOrKeyPath,
+                                                srv.jumpHost, item.path, updated.toByteArray(Charsets.UTF_8), ""
                                             )
                                             safeRunOnUiThread {
                                                 if (sOk) {
                                                     toast(tr("Сохранено на ${srv.label}", "Saved on ${srv.label}"))
                                                     refreshSftpListInPlace(true, null)
                                                 } else {
-                                                    toast("Error: ${sErr.take(120)}", true)
+                                                    toast(tr("Ошибка сохранения по SFTP", "SFTP save error"), true)
                                                 }
                                             }
-                                        }.start()
+                                        }
                                     }
                                 } else {
                                     toast("SSH error: ${content.take(120)}", true)
@@ -5497,8 +4937,10 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                             } else if (initTxt.isEmpty()) {
                                 runRemoteSftp(srv, "touch -- ${shellEscapeSingle(fullRemote)} && chmod $selectedChmod -- ${shellEscapeSingle(fullRemote)}")
                             } else {
-                                val b64 = android.util.Base64.encodeToString(initTxt.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
-                                runRemoteSftp(srv, "printf '%s' ${shellEscapeSingle(b64)} | base64 -d > ${shellEscapeSingle(fullRemote)} && chmod $selectedChmod -- ${shellEscapeSingle(fullRemote)}")
+                                TermuxActivity.nativeSftpWriteBytes(
+                                    srv.host, srv.port, srv.username, srv.authType, srv.secretOrKeyPath,
+                                    srv.jumpHost, fullRemote, initTxt.toByteArray(Charsets.UTF_8), selectedChmod
+                                )
                             }
                             safeRunOnUiThread { refreshSftpListInPlace(true, null) }
                         }
@@ -5512,11 +4954,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
         }
 
         fun importBytesToCurrentDestination(rawFileName: String, bytes: ByteArray) {
-            val fileName = File(rawFileName).name
-                .replace(Regex("[/\\\\\u0000]"), "_")
-                .trim()
-                .takeUnless { it.isEmpty() || it == "." || it == ".." }
-                ?: "imported_file"
+            val fileName = TermuxActivity.nativeSanitizeSafeFilename(File(rawFileName).name, "imported_file")
             val srv = activeSftpServer
             if (srv == null) {
                 val dst = File(localCurrentDir, fileName)
@@ -5549,24 +4987,23 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     }
                 }
             } else {
-                if (bytes.size > 90 * 1024) {
-                    toast(tr("Файл слишком большой для SFTP-импорта (>90 КБ)", "File too large for SFTP import (>90 KB)"), true)
+                if (bytes.size > 16 * 1024 * 1024) {
+                    toast(tr("Файл слишком большой для SFTP-импорта (>16 МБ)", "File too large for SFTP import (>16 MB)"), true)
                     return
                 }
                 toast(tr("Загрузка $fileName на ${srv.label}…", "Uploading $fileName to ${srv.label}…"))
                 bg {
-                    val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
                     val remoteTarget = if (remoteCurrentPath == "/") "/$fileName" else "$remoteCurrentPath/$fileName"
-                    val (ok, err) = runRemoteSftp(
-                        srv,
-                        "printf '%s' ${shellEscapeSingle(b64)} | base64 -d > ${shellEscapeSingle(remoteTarget)}"
+                    val ok = TermuxActivity.nativeSftpWriteBytes(
+                        srv.host, srv.port, srv.username, srv.authType, srv.secretOrKeyPath,
+                        srv.jumpHost, remoteTarget, bytes, ""
                     )
                     safeRunOnUiThread {
                         if (ok) {
                             toast(tr("Загружено: $fileName", "Uploaded: $fileName"))
                             refreshSftpListInPlace(true, null)
                         } else {
-                            toast("Error: ${err.take(120)}", true)
+                            toast(tr("Ошибка загрузки по SFTP", "SFTP upload error"), true)
                         }
                     }
                 }

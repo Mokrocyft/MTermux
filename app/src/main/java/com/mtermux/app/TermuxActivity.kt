@@ -4391,7 +4391,13 @@ class TermuxActivity : Activity() {
 
                 if (withDecorations) {
                     if ((flags and (8 or 1024 or 2048)) != 0) {
-                        graphicPaint.color = fg
+                        graphicPaint.color = if ((flags and 4096) != 0) {
+                            val rgb565 = (flags ushr 16) and 0xFFFF
+                            val r5 = (rgb565 ushr 11) and 0x1F
+                            val g6 = (rgb565 ushr 5) and 0x3F
+                            val b5 = rgb565 and 0x1F
+                            (0xFF shl 24) or ((r5 * 255 / 31) shl 16) or ((g6 * 255 / 63) shl 8) or (b5 * 255 / 31)
+                        } else fg
                         graphicPaint.strokeWidth = max(1.5f, cellHeight * 0.05f)
                         if ((flags and 1024) != 0) {
                             graphicPaint.style = Paint.Style.STROKE
@@ -5284,5 +5290,10 @@ class TermuxActivity : Activity() {
         @JvmStatic external fun nativeChmodPath(path: String, octal: String): Boolean
         @JvmStatic external fun nativeIsValidAptPackageName(name: String): Boolean
         @JvmStatic external fun nativeSanitizeSafeFilename(raw: String, fallback: String): String
+        @JvmStatic external fun nativeGenerateSshKey(vaultDir: String, algo: String, keyName: String, comment: String): String
+        @JvmStatic external fun nativeDeriveSshPublicKey(privPath: String): Boolean
+        @JvmStatic external fun nativeSftpDownloadFile(host: String, port: Int, user: String, authType: Int, secret: String, jumpHost: String, remotePath: String, localDstPath: String): String
+        @JvmStatic external fun nativeSftpReadBytes(host: String, port: Int, user: String, authType: Int, secret: String, jumpHost: String, remotePath: String, maxBytes: Int): ByteArray
+        @JvmStatic external fun nativeSftpWriteBytes(host: String, port: Int, user: String, authType: Int, secret: String, jumpHost: String, remotePath: String, data: ByteArray, octalMode: String): Boolean
     }
 }

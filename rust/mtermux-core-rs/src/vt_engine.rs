@@ -29,6 +29,7 @@ fn blank_cell(fg: u32, bg: u32, flags: u16) -> VtCell {
         bg,
         flags,
         reserved: 0,
+        underline_rgb565: 0,
     }
 }
 
@@ -133,6 +134,10 @@ pub struct VtEngine {
     cur_fg: u32,
     cur_bg: u32,
     cur_flags: u16,
+    cur_underline_rgb565: u16,
+    saved_underline_rgb565: u16,
+    kitty_stack_primary: Vec<u8>,
+    kitty_stack_alt: Vec<u8>,
 
     pub modes: i32,
     palette: [u32; 256],
@@ -214,6 +219,10 @@ impl VtEngine {
             cur_fg: DEFAULT_FG,
             cur_bg: DEFAULT_BG,
             cur_flags: 0,
+            cur_underline_rgb565: 0,
+            saved_underline_rgb565: 0,
+            kitty_stack_primary: Vec::new(),
+            kitty_stack_alt: Vec::new(),
             modes: MODE_AUTOWRAP,
             palette,
             sel_active: false,
@@ -248,6 +257,15 @@ impl VtEngine {
     #[inline]
     fn is_alt(&self) -> bool {
         (self.modes & MODE_ALT_SCREEN) != 0
+    }
+
+    /// Returns active Kitty Keyboard Protocol enhancement flags (top of primary/alt stack).
+    pub fn kitty_keyboard_flags(&self) -> u8 {
+        if self.is_alt() {
+            self.kitty_stack_alt.last().copied().unwrap_or(0)
+        } else {
+            self.kitty_stack_primary.last().copied().unwrap_or(0)
+        }
     }
 
     #[inline]
@@ -753,6 +771,10 @@ impl VtEngine {
         self.cur_fg = DEFAULT_FG;
         self.cur_bg = DEFAULT_BG;
         self.cur_flags = 0;
+        self.cur_underline_rgb565 = 0;
+        self.saved_underline_rgb565 = 0;
+        self.kitty_stack_primary.clear();
+        self.kitty_stack_alt.clear();
         self.cur_hyperlink_id = 0;
         self.cursor_row = 0;
         self.cursor_col = 0;
@@ -1068,7 +1090,7 @@ impl VtEngine {
         let cr = self.cursor_row as usize;
         let cc = self.cursor_col;
         let cols = self.cols;
-        let (fg, bg, fl) = (self.cur_fg, self.cur_bg, self.cur_flags);
+        let (fg, bg, fl, ul, hl) = (self.cur_fg, self.cur_bg, self.cur_flags, self.cur_underline_rgb565, self.cur_hyperlink_id);
         {
             let row = &mut self.active_grid_mut()[cr];
             row.dirty = true;
@@ -1081,7 +1103,8 @@ impl VtEngine {
                 fg,
                 bg,
                 flags: fl | if w == 2 { FLAG_WIDE_LEAD } else { 0 },
-                reserved: 0,
+                reserved: hl,
+                underline_rgb565: ul,
             };
             if w == 2 && cc + 1 < cols {
                 row.cells[(cc + 1) as usize] = VtCell {
@@ -1089,7 +1112,8 @@ impl VtEngine {
                     fg,
                     bg,
                     flags: fl | FLAG_WIDE_TRAIL,
-                    reserved: 0,
+                    reserved: hl,
+                    underline_rgb565: ul,
                 };
             }
         }
@@ -1207,6 +1231,48 @@ impl VtEngine {
 
         if self.csi_prefix == b'>' && final_byte == b'q' {
             reply.extend_from_slice(b"\x1bP>|MTermux(7.7)\x1b\\");
+            return;
+        }
+
+        // Kitty Keyboard Protocol (CSI > flags u, CSI < n u, CSI = flags;mode u, CSI ? u)
+        if final_byte == b'u' && matches!(self.csi_prefix, b'>' | b'<' | b'=' | b'?') {
+            match self.csi_prefix {
+                b'?' => {
+                    let flags = self.kitty_keyboard_flags();
+                    reply.extend_from_slice(format!("[?{flags}u").as_bytes());
+                }
+                b'>' => {
+                    let flags = (self.csi_params.first().copied().unwrap_or(0) & 0x1F) as u8;
+                    let stack = if self.is_alt() { &mut self.kitty_stack_alt } else { &mut self.kitty_stack_primary };
+                    if stack.len() >= 16 {
+                        stack.remove(0);
+                    }
+                    stack.push(flags);
+                }
+                b'<' => {
+                    let n = param(&self.csi_params, 0, 1).max(1) as usize;
+                    let stack = if self.is_alt() { &mut self.kitty_stack_alt } else { &mut self.kitty_stack_primary };
+                    let new_len = stack.len().saturating_sub(n);
+                    stack.truncate(new_len);
+                }
+                b'=' => {
+                    let flags = (self.csi_params.first().copied().unwrap_or(0) & 0x1F) as u8;
+                    let mode = param(&self.csi_params, 1, 1);
+                    let stack = if self.is_alt() { &mut self.kitty_stack_alt } else { &mut self.kitty_stack_primary };
+                    if stack.is_empty() {
+                        stack.push(0);
+                    }
+                    if let Some(top) = stack.last_mut() {
+                        match mode {
+                            1 => *top = flags,
+                            2 => *top |= flags,
+                            3 => *top &= !flags,
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
             return;
         }
 
@@ -1393,6 +1459,7 @@ impl VtEngine {
                     &mut self.cur_fg,
                     &mut self.cur_bg,
                     &mut self.cur_flags,
+                    &mut self.cur_underline_rgb565,
                 );
             }
             b's' => {
@@ -1545,8 +1612,8 @@ fn count_printable_ascii(bytes: &[u8]) -> usize {
                     if run > 0 {
                         let cr = self.cursor_row as usize;
                         let start_cc = self.cursor_col as usize;
-                        let (fg, bg, fl, hl) =
-                            (self.cur_fg, self.cur_bg, self.cur_flags, self.cur_hyperlink_id);
+                        let (fg, bg, fl, hl, ul) =
+                            (self.cur_fg, self.cur_bg, self.cur_flags, self.cur_hyperlink_id, self.cur_underline_rgb565);
                         let row = &mut self.active_grid_mut()[cr];
                         row.dirty = true;
                         Self::clear_wide_pair_if_split(row, start_cc as i32);
@@ -1562,6 +1629,7 @@ fn count_printable_ascii(bytes: &[u8]) -> usize {
                                 bg,
                                 flags: fl,
                                 reserved: hl,
+                                underline_rgb565: ul,
                             };
                         }
                         self.cursor_col += run as i32;
@@ -1648,6 +1716,7 @@ fn count_printable_ascii(bytes: &[u8]) -> usize {
                                 self.saved_fg = self.cur_fg;
                                 self.saved_bg = self.cur_bg;
                                 self.saved_flags = self.cur_flags;
+                                self.saved_underline_rgb565 = self.cur_underline_rgb565;
                             }
                             b'8' => {
                                 if self.is_alt() {
@@ -1660,6 +1729,7 @@ fn count_printable_ascii(bytes: &[u8]) -> usize {
                                 self.cur_fg = self.saved_fg;
                                 self.cur_bg = self.saved_bg;
                                 self.cur_flags = self.saved_flags;
+                                self.cur_underline_rgb565 = self.saved_underline_rgb565;
                                 self.pending_wrap = false;
                             }
                             b'D' => self.line_feed(),
@@ -2094,5 +2164,48 @@ mod tests {
         assert_eq!(VtEngine::count_printable_ascii(b"0123456789abcde"), 15);
         assert_eq!(VtEngine::count_printable_ascii(b"01234567rest"), 8);
         assert_eq!(VtEngine::count_printable_ascii("0123456789Привет".as_bytes()), 10);
+    }
+
+    #[test]
+    fn sgr_58_59_underline_color_and_pack_row() {
+        let mut vt = VtEngine::new(4, 20, 100, 0);
+        vt.process_stream(b"\x1b[4:3;58:2::255:64:32mERR\x1b[59mOK");
+        let mut bg = [0i32; 32 * 3];
+        let mut gl = [0i32; 32 * 4];
+        let packed = vt.pack_row_render(0, 0, &mut bg, &mut gl);
+        let gl_count = (packed & 0xFFFF) as usize;
+        assert_eq!(gl_count, 5);
+        // 'E' has undercurl + underline color flag + non-zero RGB565 in upper 16 bits
+        let flags_e = gl[3];
+        assert_ne!(flags_e & (vt_core::FLAG_UNDERCURL as i32), 0);
+        assert_ne!(flags_e & (vt_core::FLAG_UNDERLINE_COLOR as i32), 0);
+        let rgb565 = ((flags_e as u32) >> 16) as u16;
+        assert_eq!(rgb565, vt_core::argb_to_rgb565(0xFFFF_4020));
+        // 'O' after SGR 59 has no underline color flag
+        let flags_o = gl[3 * 4 + 3];
+        assert_eq!(flags_o & (vt_core::FLAG_UNDERLINE_COLOR as i32), 0);
+    }
+
+    #[test]
+    fn kitty_keyboard_protocol_push_query_pop_and_dec2026() {
+        let mut vt = VtEngine::new(4, 20, 100, 0);
+        assert_eq!(vt.kitty_keyboard_flags(), 0);
+        // Push flags = 1 (disambiguate) and query
+        let dec = vt.process_stream(b"\x1b[>1u\x1b[?u");
+        assert_eq!(vt.kitty_keyboard_flags(), 1);
+        assert_eq!(dec, b"\x1b[?1u");
+        // Push flags = 3, pop 1 -> back to 1
+        vt.process_stream(b"\x1b[>3u");
+        assert_eq!(vt.kitty_keyboard_flags(), 3);
+        vt.process_stream(b"\x1b[<1u");
+        assert_eq!(vt.kitty_keyboard_flags(), 1);
+        // DEC 2026 Synchronized Output suppresses dirty until reset
+        vt.consume_frame_dirty();
+        vt.process_stream(b"\x1b[?2026hhello");
+        assert_ne!(vt.modes & MODE_SYNC_OUTPUT, 0);
+        assert!(!vt.consume_frame_dirty());
+        vt.process_stream(b"\x1b[?2026l");
+        assert_eq!(vt.modes & MODE_SYNC_OUTPUT, 0);
+        assert!(vt.consume_frame_dirty());
     }
 }
