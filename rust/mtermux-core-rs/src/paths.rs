@@ -49,8 +49,15 @@ fn cstr_safe(s: &str) -> CString {
 
 impl AppPaths {
     fn from_root(raw_root: &str) -> Self {
-        let root = raw_root.trim().trim_end_matches('/');
-        let root = if root.is_empty() { DEFAULT_ROOT } else { root };
+        let raw = raw_root.trim().trim_end_matches('/');
+        let root_owned: String = if raw.is_empty() {
+            DEFAULT_ROOT.to_string()
+        } else if let Some(rest) = raw.strip_prefix("/data/user/0/") {
+            format!("/data/data/{rest}")
+        } else {
+            raw.to_string()
+        };
+        let root = root_owned.as_str();
         let home = format!("{root}/home");
         let home_termux = format!("{home}/.termux");
         let prefix = format!("{root}/usr");
@@ -185,6 +192,15 @@ pub fn ssh_dir_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn canonicalizes_user_zero_to_data_data() {
+        let p0 = AppPaths::from_root("/data/user/0/com.mtermux/file/");
+        assert_eq!(p0.root, "/data/data/com.mtermux/file");
+        assert_eq!(p0.home, "/data/data/com.mtermux/file/home");
+        let p10 = AppPaths::from_root("/data/user/10/com.mtermux/file/");
+        assert_eq!(p10.root, "/data/user/10/com.mtermux/file");
+    }
 
     #[test]
     fn builds_consistent_app_paths() {

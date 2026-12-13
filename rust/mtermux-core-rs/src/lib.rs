@@ -3,6 +3,7 @@
 
 pub mod anim;
 pub mod app_logic;
+pub mod archive_extract;
 pub mod paths;
 pub mod zip_writer;
 pub mod bootstrap_blob;

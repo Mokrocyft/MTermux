@@ -203,6 +203,27 @@ pub fn fs_mkdir_touch(
     false
 }
 
+
+/// Applies an octal permission mode (`"755"`, `"0644"`, etc.) directly via `chmod(2)`,
+/// falling back to `root_daemon` when `allow_root_fallback` is true and direct chmod fails.
+pub fn fs_chmod(path: &str, octal_mode: &str, allow_root_fallback: bool) -> bool {
+    let p = path.trim();
+    let Some(clean_mode) = sanitize_octal_mode(octal_mode) else {
+        return false;
+    };
+    if p.is_empty() {
+        return false;
+    }
+    if app_logic::chmod_path(p, clean_mode) {
+        return true;
+    }
+    if allow_root_fallback {
+        let cmd = format!("chmod {clean_mode} -- {}", shell_escape_single(p));
+        return root_daemon::exec_root_shell_command(&cmd, 15_000).0;
+    }
+    false
+}
+
 /// Creates `~/storage` and populates Termux storage symlinks from TSV `name\ttarget\n` lines.
 /// Returns the number of symlinks present (newly created or already existing).
 pub fn setup_storage_symlinks(home_dir: &str, pairs_tsv: &str) -> i32 {

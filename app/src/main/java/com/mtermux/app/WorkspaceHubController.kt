@@ -55,7 +55,6 @@ import com.mtermux.app.TermuxActivity.PullToRefreshLayout
 import com.mtermux.app.TermuxActivity.Companion.nativeCalculateDirWeight
 import com.mtermux.app.TermuxActivity.Companion.nativeComputeLiquidPillStep
 import com.mtermux.app.TermuxActivity.Companion.nativeConvertChmodInfo
-import com.mtermux.app.TermuxActivity.Companion.nativeExecLocalRootCmd
 import com.mtermux.app.TermuxActivity.Companion.nativeListLocalDir
 import com.mtermux.app.TermuxActivity.Companion.nativeListRemoteSftpDir
 import com.mtermux.app.TermuxActivity.Companion.nativeParseSshCommand
@@ -213,14 +212,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
     ) {
         bg {
             if (srv == null) {
-                var okZip = TermuxActivity.nativeCompressPathsToZip(targetPaths.joinToString("\n"), outZipPath)
-                if (!okZip) {
-                    val relNames = targetPaths.map { it.substringAfterLast('/') }.filter { it.isNotEmpty() }
-                    val joinedArgs = relNames.joinToString(" ") { shellEscapeSingle(it) }
-                    val zipCmd = "cd -- ${shellEscapeSingle(baseDirStr)} && (zip -rq ${shellEscapeSingle(outZipPath)} -- $joinedArgs || python3 -m zipfile -c ${shellEscapeSingle(outZipPath)} $joinedArgs)"
-                    val res = nativeExecLocalRootCmd(zipCmd)
-                    okZip = File(outZipPath).exists() || res.startsWith("OK")
-                }
+                val okZip = TermuxActivity.nativeCompressPathsToZip(targetPaths.joinToString("\n"), outZipPath)
                 safeRunOnUiThread { onFinished(okZip, outZipPath.substringAfterLast('/')) }
             } else {
                 val relNames = targetPaths.map { it.substringAfterLast('/') }.filter { it.isNotEmpty() }
@@ -3551,9 +3543,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     val octal = curOctal
                     if (srv == null) {
                         bg {
-                            if (!TermuxActivity.nativeChmodPath(item.path, octal)) {
-                                nativeExecLocalRootCmd("chmod $octal -- ${shellEscapeSingle(item.path)}")
-                            }
+                            TermuxActivity.nativeFsChmod(item.path, octal, true)
                             safeRunOnUiThread {
                                 toast("chmod $octal: ${item.name}")
                                 refreshSftpListInPlace(false, null)
@@ -3791,8 +3781,8 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                             }
                         } else {
                             bg {
-                                val rawRes = nativeExecLocalRootCmd("head -c 262144 -- ${shellEscapeSingle(item.path)}")
-                                val content = rawRes.removePrefix("OK\n").removePrefix("ERR\n")
+                                val rawBytes = TermuxActivity.nativeRootReadBytes(item.path, 262144)
+                                val content = String(rawBytes, Charsets.UTF_8)
                                 safeRunOnUiThread {
                                     openCodeViewerAndEditorSubPage(item.name, item.path, content) { updated ->
                                         bg {
@@ -3806,7 +3796,12 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     } else {
                         toast(tr("Загрузка файла…", "Loading file…"))
                         bg {
-                            val (ok, content) = runRemoteSftp(srv, "head -c 262144 -- ${shellEscapeSingle(item.path)}")
+                            val rawBytes = TermuxActivity.nativeSftpReadBytes(
+                                srv.host, srv.port, srv.username, srv.authType, srv.secretOrKeyPath,
+                                srv.jumpHost, item.path, 262144
+                            )
+                            val ok = rawBytes.isNotEmpty() || item.sizeBytes == 0L
+                            val content = String(rawBytes, Charsets.UTF_8)
                             safeRunOnUiThread {
                                 if (ok) {
                                     openCodeViewerAndEditorSubPage(item.name, "${srv.label}:${item.path}", content) { updated ->
@@ -3908,19 +3903,19 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 actions.add(Triple(M3Icon.FOLDER_OPEN, tr("Распаковать здесь", "Extract here")) {
                     mDlg.dismiss()
                     val parentDir = item.path.substringBeforeLast('/').ifEmpty { "/" }
-                    val extractCmd = if (lowerFileName.endsWith(".zip")) {
-                        "cd -- ${shellEscapeSingle(parentDir)} && (unzip -o -- ${shellEscapeSingle(item.path)} || python3 -m zipfile -e ${shellEscapeSingle(item.path)} .)"
-                    } else {
-                        "cd -- ${shellEscapeSingle(parentDir)} && tar -xf ${shellEscapeSingle(item.path)}"
-                    }
                     bg {
-                        if (srv == null) {
-                            nativeExecLocalRootCmd(extractCmd)
+                        val ok = if (srv == null) {
+                            TermuxActivity.nativeExtractArchive(item.path, parentDir, true)
                         } else {
-                            runRemoteSftp(srv, extractCmd)
+                            val extractCmd = if (lowerFileName.endsWith(".zip")) {
+                                "cd -- ${shellEscapeSingle(parentDir)} && (unzip -o -- ${shellEscapeSingle(item.path)} || python3 -m zipfile -e ${shellEscapeSingle(item.path)} .)"
+                            } else {
+                                "cd -- ${shellEscapeSingle(parentDir)} && tar -xf ${shellEscapeSingle(item.path)}"
+                            }
+                            runRemoteSftp(srv, extractCmd).first
                         }
                         safeRunOnUiThread {
-                            toast(tr("Распаковано: ${item.name}", "Extracted: ${item.name}"))
+                            toast(if (ok) tr("Распаковано: ${item.name}", "Extracted: ${item.name}") else tr("Ошибка распаковки", "Extract failed"))
                             refreshSftpListInPlace(true, null)
                         }
                     }

@@ -314,7 +314,15 @@ class TermuxActivity : Activity() {
     }
 
     internal val appRootDir: File
-        get() = File(applicationInfo.dataDir, "file").also { if (!it.exists()) it.mkdirs() }
+        get() {
+            val raw = applicationInfo.dataDir
+            val canonical = if (raw.startsWith("/data/user/0/")) {
+                "/data/data/" + raw.removePrefix("/data/user/0/")
+            } else {
+                raw
+            }
+            return File(canonical, "file").also { if (!it.exists()) it.mkdirs() }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -3601,10 +3609,7 @@ class TermuxActivity : Activity() {
                 canvas.clipRect(0f, topPaneTop, width.toFloat(), topPaneBot)
                 canvas.translate(splitLeftInset, 0f)
                 val topOffScroll = if (topFocused) max(0, scrollOffset) else 0
-                for (r in 0 until splitTopRows) {
-                    val yTop = topPaneTop + r * cellHeight
-                    if (yTop < topPaneBot) drawRow(canvas, splitTopSessionIdx, topOffScroll, r, yTop, false)
-                }
+                drawBatchRows(canvas, splitTopSessionIdx, topOffScroll, splitTopRows, topPaneTop, topPaneBot, false)
                 drawPaneCursorSimple(canvas, splitTopSessionIdx, topPaneTop, splitTopRows, topFocused)
                 canvas.restore()
 
@@ -3613,10 +3618,7 @@ class TermuxActivity : Activity() {
                 canvas.clipRect(0f, botPaneTop, width.toFloat(), botPaneBot)
                 canvas.translate(splitLeftInset, 0f)
                 val botOffScroll = if (botFocused) max(0, scrollOffset) else 0
-                for (r in 0 until splitBotRows) {
-                    val yTop = botPaneTop + r * cellHeight
-                    if (yTop < botPaneBot) drawRow(canvas, splitBottomSessionIdx, botOffScroll, r, yTop, false)
-                }
+                drawBatchRows(canvas, splitBottomSessionIdx, botOffScroll, splitBotRows, botPaneTop, botPaneBot, false)
                 drawPaneCursorSimple(canvas, splitBottomSessionIdx, botPaneTop, splitBotRows, botFocused)
                 canvas.restore()
 
@@ -4033,9 +4035,7 @@ class TermuxActivity : Activity() {
                     canvas.restore()
                 }
             } else {
-                for (r in 0 until rows) {
-                    drawRow(canvas, -1, scrollOffset, r, r * cellHeight, true)
-                }
+                drawBatchRows(canvas, -1, scrollOffset, rows, 0f, Float.MAX_VALUE, true)
             }
             canvas.restore()
 
@@ -4317,6 +4317,39 @@ class TermuxActivity : Activity() {
                 cursorRectF.set(cx + dpF(0.8f), centerY - halfH, cx + cellWidth - dpF(0.8f), centerY + halfH)
                 canvas.drawRoundRect(cursorRectF, cornerPx, cornerPx, bgPaint)
                 bgPaint.style = Paint.Style.FILL
+            }
+        }
+
+        private fun drawBatchRows(
+            rc: Canvas,
+            sessionIdx: Int,
+            paneScrollOffset: Int,
+            rowCount: Int,
+            yOrigin: Float,
+            maxBottom: Float,
+            withDecorations: Boolean
+        ) {
+            val batchLimit = rowCount.coerceAtMost(128)
+            val packedRows = nativePackFrameDirect(
+                sessionIdx, max(0, paneScrollOffset), 0, batchLimit, -1L, -1L, true, frameDirectBuf
+            )
+            var cursor = 1
+            for (idx in 0 until packedRows) {
+                val r = frameIntView.get(cursor)
+                val packed = frameIntView.get(cursor + 1)
+                val bgCount = (packed ushr 16) and 0xFFFF
+                val glCount = packed and 0xFFFF
+                val bgBase = cursor + 2
+                val glBase = bgBase + bgCount * 3
+                cursor = glBase + glCount * 4
+                val yTop = yOrigin + r * cellHeight
+                if (yTop < maxBottom) {
+                    drawRowFromBuffer(rc, frameIntView, bgBase, glBase, packed, yTop, withDecorations)
+                }
+            }
+            for (r in batchLimit until rowCount) {
+                val yTop = yOrigin + r * cellHeight
+                if (yTop < maxBottom) drawRow(rc, sessionIdx, paneScrollOffset, r, yTop, withDecorations)
             }
         }
 
@@ -5353,5 +5386,7 @@ class TermuxActivity : Activity() {
         @JvmStatic external fun nativeFsRename(src: String, dst: String, allowRoot: Boolean): Boolean
         @JvmStatic external fun nativeFsMkdirTouch(path: String, isDir: Boolean, octalMode: String, allowRoot: Boolean): Boolean
         @JvmStatic external fun nativeSetupStorageSymlinks(homeDir: String, pairsTsv: String): Int
+        @JvmStatic external fun nativeFsChmod(path: String, octalMode: String, allowRoot: Boolean): Boolean
+        @JvmStatic external fun nativeExtractArchive(archivePath: String, dstDir: String, allowRoot: Boolean): Boolean
     }
 }

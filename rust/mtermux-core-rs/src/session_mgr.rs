@@ -570,6 +570,7 @@ impl TerminalSession {
             "COLORTERM=truecolor".into(),
             "TERM_PROGRAM=MTermux".into(),
             format!("HOME={}", crate::paths::home_str()),
+            format!("PWD={}", crate::paths::home_str()),
             format!("PREFIX={}", crate::paths::prefix_str()),
             format!("TERMUX_PREFIX={}", crate::paths::prefix_str()),
             "TERMUX_APP__PACKAGE_NAME=com.mtermux".into(),

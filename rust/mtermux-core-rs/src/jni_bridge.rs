@@ -17,7 +17,7 @@ use crate::{
     mtermux_rs_ping_host_ms, mtermux_rs_power_is_background, mtermux_rs_power_set_background,
     mtermux_rs_power_set_power_save, mtermux_rs_run_remote_sftp_command,
     mtermux_rs_stage_key_or_parse_filezilla, mtermux_rs_tokenize_code_syntax,
-    mtermux_rs_translate_ui, app_logic, icons, paths, root_daemon, session_mgr, ssh, ssh_net, svg, vt_keys, fs_ops, zip_writer,
+    mtermux_rs_translate_ui, app_logic, icons, paths, root_daemon, session_mgr, ssh, ssh_net, svg, vt_keys, archive_extract, fs_ops, zip_writer,
 };
 
 pub type JBoolean = u8;
@@ -1987,6 +1987,45 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeSetupStorageSymlinks
         let home = JUtfGuard::new(env, j_home_dir);
         let pairs = JUtfGuard::new(env, j_pairs_tsv);
         fs_ops::setup_storage_symlinks(&home.as_str(), &pairs.as_str())
+    }
+}
+
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeFsChmod(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_path: JString,
+    j_octal_mode: JString,
+    allow_root: JBoolean,
+) -> JBoolean {
+    unsafe {
+        let path = JUtfGuard::new(env, j_path);
+        let mode = JUtfGuard::new(env, j_octal_mode);
+        if fs_ops::fs_chmod(&path.as_str(), &mode.as_str(), allow_root != 0) {
+            JNI_TRUE
+        } else {
+            JNI_FALSE
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeExtractArchive(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_archive_path: JString,
+    j_dst_dir: JString,
+    allow_root: JBoolean,
+) -> JBoolean {
+    unsafe {
+        let archive = JUtfGuard::new(env, j_archive_path);
+        let dst = JUtfGuard::new(env, j_dst_dir);
+        if archive_extract::extract_archive(&archive.as_str(), &dst.as_str(), allow_root != 0) {
+            JNI_TRUE
+        } else {
+            JNI_FALSE
+        }
     }
 }
 

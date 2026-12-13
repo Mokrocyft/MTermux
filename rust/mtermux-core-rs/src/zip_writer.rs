@@ -152,6 +152,28 @@ pub fn compress_paths_to_zip(target_paths: &[&str], out_zip_path: &str) -> bool 
         let _ = fs::create_dir_all(parent);
     }
     let Ok(file) = File::create(out_path) else {
+        if let Some(base_dir) = out_path.parent().and_then(|p| p.to_str()) {
+            let sq = |s: &str| format!("'{}'", s.replace('\'', "'\"'\"'"));
+            let names: Vec<String> = target_paths
+                .iter()
+                .filter_map(|p| Path::new(p).file_name().and_then(|n| n.to_str()))
+                .filter(|n| !n.is_empty())
+                .map(sq)
+                .collect();
+            if !names.is_empty() {
+                let joined = names.join(" ");
+                let cmd = format!(
+                    "cd -- {} && (zip -rq {} -- {} || python3 -m zipfile -c {} {})",
+                    sq(base_dir),
+                    sq(out_zip_path),
+                    joined,
+                    sq(out_zip_path),
+                    joined
+                );
+                let res = crate::root_daemon::exec_root_shell_command(&cmd, 60_000);
+                return out_path.exists() || res.0;
+            }
+        }
         return false;
     };
     let out_canon = fs::canonicalize(out_path).ok();
