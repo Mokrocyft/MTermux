@@ -88,9 +88,9 @@ const ENV_NEW_FLOAT_ARRAY: usize = 181;
 const ENV_SET_INT_ARRAY_REGION: usize = 211;
 const ENV_SET_LONG_ARRAY_REGION: usize = 212;
 const ENV_SET_FLOAT_ARRAY_REGION: usize = 213;
-const ENV_GET_PRIMITIVE_ARRAY_CRITICAL: usize = 222;
-const ENV_RELEASE_PRIMITIVE_ARRAY_CRITICAL: usize = 223;
 const ENV_EXCEPTION_CHECK: usize = 228;
+const ENV_GET_DIRECT_BUFFER_ADDRESS: usize = 230;
+const ENV_GET_DIRECT_BUFFER_CAPACITY: usize = 231;
 
 const PREFIX_CSTR: *const c_char = c"/data/data/com.mtermux/file/usr".as_ptr();
 const SIGPIPE: c_int = 13;
@@ -341,58 +341,6 @@ extern "C" fn notify_surface_from_native() {
         }
     }
 }
-
-unsafe fn pack_row_via_rust(
-    env: *mut JNIEnv,
-    index: JInt,
-    scroll_offset: JInt,
-    screen_row: JInt,
-    out_bg_runs: JIntArray,
-    out_glyphs: JIntArray,
-) -> JInt {
-    if out_bg_runs.is_null() || out_glyphs.is_null() {
-        return 0;
-    }
-    unsafe {
-        let get_len: extern "C" fn(*mut JNIEnv, JArray) -> JSize =
-            env_fn(env, ENV_GET_ARRAY_LENGTH);
-        let bg_len = get_len(env, out_bg_runs);
-        let gl_len = get_len(env, out_glyphs);
-        if bg_len < 3 || gl_len < 4 {
-            return 0;
-        }
-        let get_crit: extern "C" fn(*mut JNIEnv, JArray, *mut JBoolean) -> *mut c_void =
-            env_fn(env, ENV_GET_PRIMITIVE_ARRAY_CRITICAL);
-        let rel_crit: extern "C" fn(*mut JNIEnv, JArray, *mut c_void, JInt) =
-            env_fn(env, ENV_RELEASE_PRIMITIVE_ARRAY_CRITICAL);
-
-        let bg_ptr = get_crit(env, out_bg_runs, ptr::null_mut()) as *mut i32;
-        let gl_ptr = get_crit(env, out_glyphs, ptr::null_mut()) as *mut i32;
-        let mut packed = 0;
-        if !bg_ptr.is_null() && !gl_ptr.is_null() {
-            packed = session_mgr::mtermux_rs_mgr_pack_row_render(
-                index,
-                scroll_offset,
-                screen_row,
-                bg_ptr,
-                bg_len as usize,
-                gl_ptr,
-                gl_len as usize,
-            );
-        }
-        if !gl_ptr.is_null() {
-            rel_crit(env, out_glyphs, gl_ptr as *mut c_void, 0);
-        }
-        if !bg_ptr.is_null() {
-            rel_crit(env, out_bg_runs, bg_ptr as *mut c_void, 0);
-        }
-        packed
-    }
-}
-
-// ============================================================================
-// JNI Lifecycle & Exported Native Methods (`com.mtermux.app.TermuxActivity`)
-// ============================================================================
 
 #[unsafe(no_mangle)]
 pub extern "C" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void) -> JInt {
@@ -748,37 +696,75 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeGetActiveScrollback(
     session_mgr::mtermux_rs_mgr_get_scrollback()
 }
 
+const DIRECT_BG_INTS: usize = 512 * 3;
+const DIRECT_GL_INTS: usize = 1024 * 4;
+const DIRECT_TOTAL_BYTES: i64 = ((DIRECT_BG_INTS + DIRECT_GL_INTS) * 4) as i64;
+
 #[unsafe(no_mangle)]
-pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeIsRowDirty(
-    _env: *mut JNIEnv,
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeConsumeDirtyRowsMask(
+    env: *mut JNIEnv,
     _clazz: JClass,
-    screen_row: JInt,
-) -> JBoolean {
-    if session_mgr::mtermux_rs_mgr_is_row_dirty(screen_row) {
-        JNI_TRUE
-    } else {
-        JNI_FALSE
+    rows: JInt,
+    out_words: JLongArray,
+) -> JInt {
+    if env.is_null() || out_words.is_null() || rows <= 0 {
+        return 0;
+    }
+    unsafe {
+        let get_len: extern "C" fn(*mut JNIEnv, JArray) -> JSize =
+            env_fn(env, ENV_GET_ARRAY_LENGTH);
+        let len = (get_len(env, out_words).max(0) as usize).min(4);
+        if len == 0 {
+            return 0;
+        }
+        let mut words = [0i64; 4];
+        let count = session_mgr::mtermux_rs_mgr_consume_dirty_rows_mask(
+            rows,
+            words.as_mut_ptr(),
+            len,
+        );
+        let set_region: extern "C" fn(*mut JNIEnv, JLongArray, JSize, JSize, *const JLong) =
+            env_fn(env, ENV_SET_LONG_ARRAY_REGION);
+        set_region(env, out_words, 0, len as JSize, words.as_ptr());
+        count
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeClearDirtyFlags(
-    _env: *mut JNIEnv,
-    _clazz: JClass,
-) {
-    session_mgr::mtermux_rs_mgr_clear_dirty_flags();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativePackRowRender(
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativePackRowDirect(
     env: *mut JNIEnv,
     _clazz: JClass,
+    session_index: JInt,
     scroll_offset: JInt,
     screen_row: JInt,
-    out_bg_runs: JIntArray,
-    out_glyphs: JIntArray,
+    direct_buf: JObject,
 ) -> JInt {
-    unsafe { pack_row_via_rust(env, -1, scroll_offset, screen_row, out_bg_runs, out_glyphs) }
+    if env.is_null() || direct_buf.is_null() {
+        return 0;
+    }
+    unsafe {
+        let get_addr: extern "C" fn(*mut JNIEnv, JObject) -> *mut c_void =
+            env_fn(env, ENV_GET_DIRECT_BUFFER_ADDRESS);
+        let get_cap: extern "C" fn(*mut JNIEnv, JObject) -> JLong =
+            env_fn(env, ENV_GET_DIRECT_BUFFER_CAPACITY);
+        let cap = get_cap(env, direct_buf);
+        if cap < DIRECT_TOTAL_BYTES {
+            return 0;
+        }
+        let base = get_addr(env, direct_buf) as *mut i32;
+        if base.is_null() {
+            return 0;
+        }
+        session_mgr::mtermux_rs_mgr_pack_row_render(
+            session_index,
+            scroll_offset,
+            screen_row,
+            base,
+            DIRECT_BG_INTS,
+            base.add(DIRECT_BG_INTS),
+            DIRECT_GL_INTS,
+        )
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -1311,19 +1297,6 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeGetSessionCursorStat
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativePackSessionRowRender(
-    env: *mut JNIEnv,
-    _clazz: JClass,
-    index: JInt,
-    scroll_offset: JInt,
-    screen_row: JInt,
-    out_bg_runs: JIntArray,
-    out_glyphs: JIntArray,
-) -> JInt {
-    unsafe { pack_row_via_rust(env, index, scroll_offset, screen_row, out_bg_runs, out_glyphs) }
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeTokenizeCodeSyntax(
     env: *mut JNIEnv,
     _clazz: JClass,
@@ -1570,6 +1543,55 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeDetectSshKeyAlgorith
     }
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeChmodPath(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_path: JString,
+    j_octal: JString,
+) -> JBoolean {
+    unsafe {
+        let path = JUtfGuard::new(env, j_path);
+        let octal = JUtfGuard::new(env, j_octal);
+        if app_logic::chmod_path(&path.as_str(), &octal.as_str()) {
+            JNI_TRUE
+        } else {
+            JNI_FALSE
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeIsValidAptPackageName(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_name: JString,
+) -> JBoolean {
+    unsafe {
+        let name = JUtfGuard::new(env, j_name);
+        if app_logic::is_valid_apt_package_name(&name.as_str()) {
+            JNI_TRUE
+        } else {
+            JNI_FALSE
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeSanitizeSafeFilename(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_raw: JString,
+    j_fallback: JString,
+) -> JString {
+    unsafe {
+        let raw = JUtfGuard::new(env, j_raw);
+        let fallback = JUtfGuard::new(env, j_fallback);
+        let cleaned = app_logic::sanitize_safe_filename(&raw.as_str(), &fallback.as_str());
+        to_jstring_safe(env, &cleaned)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1582,7 +1604,8 @@ mod tests {
         assert_eq!(ENV_CALL_VOID_METHOD_A, 63);
         assert_eq!(ENV_NEW_STRING, 163);
         assert_eq!(ENV_SET_INT_ARRAY_REGION, 211);
-        assert_eq!(ENV_GET_PRIMITIVE_ARRAY_CRITICAL, 222);
         assert_eq!(ENV_EXCEPTION_CHECK, 228);
+        assert_eq!(ENV_GET_DIRECT_BUFFER_ADDRESS, 230);
+        assert_eq!(ENV_GET_DIRECT_BUFFER_CAPACITY, 231);
     }
 }

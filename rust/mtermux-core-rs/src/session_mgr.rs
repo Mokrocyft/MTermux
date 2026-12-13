@@ -1273,6 +1273,35 @@ pub extern "C" fn mtermux_rs_mgr_clear_dirty_flags() {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_mgr_consume_dirty_rows_mask(
+    rows: i32,
+    out_words: *mut i64,
+    max_words: usize,
+) -> i32 {
+    if rows <= 0 || out_words.is_null() || max_words == 0 {
+        return 0;
+    }
+    let Some(s) = active_session() else {
+        return 0;
+    };
+    let Ok(mut vt) = s.vt.lock() else {
+        return 0;
+    };
+    let words = unsafe { std::slice::from_raw_parts_mut(out_words, max_words) };
+    words.fill(0);
+    let limit = (rows as usize).min(max_words * 64);
+    let mut dirty_count = 0i32;
+    for r in 0..limit {
+        if vt.is_row_dirty(r as i32) {
+            words[r >> 6] |= 1i64 << (r & 63);
+            dirty_count += 1;
+        }
+    }
+    vt.clear_dirty_flags();
+    dirty_count
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_pack_row_render(
     index: i32,
     scroll_offset: i32,

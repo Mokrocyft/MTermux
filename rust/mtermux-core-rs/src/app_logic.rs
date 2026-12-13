@@ -300,6 +300,62 @@ pub fn detect_ssh_key_algorithm_badge(priv_path: &str) -> &'static str {
     }
 }
 
+
+/// Changes Unix file permissions directly via `chmod(2)` without spawning `/system/bin/chmod`.
+pub fn chmod_path(path: &str, octal: &str) -> bool {
+    let trimmed = octal.trim();
+    if path.is_empty() || trimmed.is_empty() || trimmed.len() > 4 {
+        return false;
+    }
+    let Ok(mode) = u32::from_str_radix(trimmed, 8) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o7777)).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = mode;
+        false
+    }
+}
+
+/// Validates a Debian/APT package name (`^[a-zA-Z0-9][a-zA-Z0-9+._-]*$`).
+pub fn is_valid_apt_package_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() || !bytes[0].is_ascii_alphanumeric() {
+        return false;
+    }
+    bytes[1..]
+        .iter()
+        .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'.' | b'_' | b'-'))
+}
+
+/// Sanitizes a filename/SSH-key name to `[a-zA-Z0-9._-]`, returning `fallback` if empty or `.`/`..`.
+pub fn sanitize_safe_filename(raw: &str, fallback: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return fallback.to_string();
+    }
+    let cleaned: String = trimmed
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        fallback.to_string()
+    } else {
+        cleaned
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,5 +412,22 @@ mod tests {
         assert_eq!(detect_ssh_key_algorithm_badge("/tmp/id_ed25519"), "ED25519");
         assert_eq!(detect_ssh_key_algorithm_badge("/tmp/my_rsa_key"), "RSA");
         assert_eq!(detect_ssh_key_algorithm_badge("/tmp/unknown_key"), "SSH KEY");
+    }
+
+    #[test]
+    fn chmod_apt_and_filename_sanitizers() {
+        assert!(is_valid_apt_package_name("ripgrep"));
+        assert!(is_valid_apt_package_name("g++"));
+        assert!(!is_valid_apt_package_name("-rf"));
+        assert!(!is_valid_apt_package_name("pkg;rm"));
+        assert_eq!(sanitize_safe_filename("my key/1!.pem", "id_ed25519"), "my_key_1_.pem");
+        assert_eq!(sanitize_safe_filename("  ", "id_rsa"), "id_rsa");
+        assert_eq!(sanitize_safe_filename("..", "fallback"), "fallback");
+
+        let tmp = "/tmp/mtermux_chmod_unit_test.tmp";
+        let _ = fs::write(tmp, b"x");
+        assert!(chmod_path(tmp, "600"));
+        assert!(!chmod_path(tmp, "999"));
+        let _ = fs::remove_file(tmp);
     }
 }

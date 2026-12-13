@@ -1057,7 +1057,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                             } else {
                                 triggerHaptic(1.35f)
                                 val safePkgs = selectedPackageNames
-                                    .filter { it.matches(Regex("^[a-zA-Z0-9][a-zA-Z0-9+._-]*$")) }
+                                    .filter { TermuxActivity.nativeIsValidAptPackageName(it) }
                                     .joinToString(" ") { shellEscapeSingle(it) }
                                 selectedPackageNames.clear()
                                 trashConfirmExpanded = false
@@ -1945,7 +1945,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
     // SSH Key Vault Helper & Full-Screen Sub-Page (Item 6)
     val sshVaultDir = File(appRootDir, "home/.ssh").apply {
         if (!exists()) mkdirs()
-        ignoreErr { Runtime.getRuntime().exec(arrayOf("/system/bin/chmod", "700", absolutePath)).waitFor() }
+        TermuxActivity.nativeChmodPath(absolutePath, "700")
     }
 
 
@@ -1956,9 +1956,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
         comment: String,
         onDone: (Boolean, String, File?) -> Unit
     ) {
-        val cleanName = keyFileName.trim().replace("[^a-zA-Z0-9._-]".toRegex(), "_").ifEmpty {
-            if (algo == "rsa") "id_rsa" else "id_ed25519"
-        }
+        val cleanName = TermuxActivity.nativeSanitizeSafeFilename(keyFileName, if (algo == "rsa") "id_rsa" else "id_ed25519")
         val targetPriv = File(sshVaultDir, cleanName)
         val targetPub = File(sshVaultDir, "$cleanName.pub")
         bg {
@@ -1997,12 +1995,8 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 val stdOut = proc.inputStream.bufferedReader().readText()
                 val code = proc.waitFor()
                 if (code == 0 && targetPriv.exists()) {
-                    try {
-                        Runtime.getRuntime().exec(arrayOf("/system/bin/chmod", "600", targetPriv.absolutePath)).waitFor()
-                        if (targetPub.exists()) {
-                            Runtime.getRuntime().exec(arrayOf("/system/bin/chmod", "644", targetPub.absolutePath)).waitFor()
-                        }
-                    } catch (_: Throwable) {}
+                    TermuxActivity.nativeChmodPath(targetPriv.absolutePath, "600")
+                    if (targetPub.exists()) TermuxActivity.nativeChmodPath(targetPub.absolutePath, "644")
                     safeRunOnUiThread { onDone(true, targetPriv.absolutePath, targetPriv) }
                 } else {
                     safeRunOnUiThread {
@@ -2194,12 +2188,12 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                         launchSystemFilePickerForImport { uri ->
                             bg {
                                 try {
-                                    val rawName = queryUriDisplayName(uri).replace("[^a-zA-Z0-9._-]".toRegex(), "_").ifEmpty { "imported_key" }
+                                    val rawName = TermuxActivity.nativeSanitizeSafeFilename(queryUriDisplayName(uri), "imported_key")
                                     val content = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
                                     if (content.contains("PRIVATE KEY")) {
                                         val dst = File(sshVaultDir, rawName.removeSuffix(".pem").removeSuffix(".key"))
                                         dst.writeText(if (content.endsWith("\n")) content else "$content\n")
-                                        Runtime.getRuntime().exec(arrayOf("/system/bin/chmod", "600", dst.absolutePath)).waitFor()
+                                        TermuxActivity.nativeChmodPath(dst.absolutePath, "600")
                                         // Derive public key if possible
                                         try {
                                             val usrPrefix = File(appRootDir, "usr")
@@ -2299,14 +2293,14 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                 bRow.addView(makeChip(tr("Отмена", "Cancel"), false) { iDlg.dismiss() })
                 bRow.addView(makeChip(tr("Сохранить в хранилище", "Save to vault"), true) {
                     val pem = pemEt.text.toString().trim()
-                    val kName = nameEt.text.toString().trim().replace("[^a-zA-Z0-9._-]".toRegex(), "_").ifEmpty { "imported_key" }
+                    val kName = TermuxActivity.nativeSanitizeSafeFilename(nameEt.text.toString(), "imported_key")
                     if (!pem.contains("PRIVATE KEY")) {
                         toast(tr("Вставьте корректный приватный ключ", "Paste a valid private key"))
                         return@makeChip
                     }
                     val dst = File(sshVaultDir, kName)
                     dst.writeText(if (pem.endsWith("\n")) pem else "$pem\n")
-                    ignoreErr { Runtime.getRuntime().exec(arrayOf("/system/bin/chmod", "600", dst.absolutePath)).waitFor() }
+                    TermuxActivity.nativeChmodPath(dst.absolutePath, "600")
                     iDlg.dismiss()
                     toast(tr("Ключ сохранён: ${dst.name}", "Saved key: ${dst.name}"))
                     rebuildVaultList()
@@ -4170,12 +4164,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     val octal = curOctal
                     if (srv == null) {
                         bg {
-                            try {
-                                val p = Runtime.getRuntime().exec(arrayOf("/system/bin/chmod", octal, item.path))
-                                if (p.waitFor() != 0) {
-                                    nativeExecLocalRootCmd("chmod $octal -- ${shellEscapeSingle(item.path)}")
-                                }
-                            } catch (_: Throwable) {
+                            if (!TermuxActivity.nativeChmodPath(item.path, octal)) {
                                 nativeExecLocalRootCmd("chmod $octal -- ${shellEscapeSingle(item.path)}")
                             }
                             safeRunOnUiThread {
@@ -5484,7 +5473,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                     target.parentFile?.mkdirs()
                                     target.writeText(initTxt)
                                 }
-                                Runtime.getRuntime().exec(arrayOf("/system/bin/chmod", selectedChmod, target.absolutePath)).waitFor()
+                                TermuxActivity.nativeChmodPath(target.absolutePath, selectedChmod)
                             } catch (_: Throwable) {}
                             refreshSftpListInPlace(false, null)
                         } else {
@@ -6471,7 +6460,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                         setOnClickListener {
                             triggerHaptic(0.9f)
                             dlg.dismiss()
-                            if (pkg.name.matches(Regex("^[a-zA-Z0-9][a-zA-Z0-9+._-]*$"))) nativeSendText("apt remove -y -- ${shellEscapeSingle(pkg.name)}\n", false)
+                            if (TermuxActivity.nativeIsValidAptPackageName(pkg.name)) nativeSendText("apt remove -y -- ${shellEscapeSingle(pkg.name)}\n", false)
                         }
                     }
                     trashBtnRef = tBtn

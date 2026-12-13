@@ -76,6 +76,8 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import com.mtermux.R
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -2675,8 +2677,10 @@ class TermuxActivity : Activity() {
         private var lastDragTouchX = 0f
         private var lastDragTouchY = 0f
 
-        private val bgRunsBuf = IntArray(512 * 3)
-        private val glyphRunsBuf = IntArray(1024 * 4)
+        private val renderDirectBuf = ByteBuffer.allocateDirect((512 * 3 + 1024 * 4) * 4).order(ByteOrder.nativeOrder())
+        private val renderIntView = renderDirectBuf.asIntBuffer()
+        private val dirtyRowMask = LongArray(4)
+        private val rowCharBuf = CharArray(512)
         private val charBuf = CharArray(2)
         private val selGeomBuf = FloatArray(14)
 
@@ -3607,7 +3611,7 @@ class TermuxActivity : Activity() {
                 val topOffScroll = if (topFocused) max(0, scrollOffset) else 0
                 for (r in 0 until splitTopRows) {
                     val yTop = topPaneTop + r * cellHeight
-                    if (yTop < topPaneBot) drawSessionRow(canvas, splitTopSessionIdx, topOffScroll, r, yTop)
+                    if (yTop < topPaneBot) drawRow(canvas, splitTopSessionIdx, topOffScroll, r, yTop, false)
                 }
                 drawPaneCursorSimple(canvas, splitTopSessionIdx, topPaneTop, splitTopRows, topFocused)
                 canvas.restore()
@@ -3619,7 +3623,7 @@ class TermuxActivity : Activity() {
                 val botOffScroll = if (botFocused) max(0, scrollOffset) else 0
                 for (r in 0 until splitBotRows) {
                     val yTop = botPaneTop + r * cellHeight
-                    if (yTop < botPaneBot) drawSessionRow(canvas, splitBottomSessionIdx, botOffScroll, r, yTop)
+                    if (yTop < botPaneBot) drawRow(canvas, splitBottomSessionIdx, botOffScroll, r, yTop, false)
                 }
                 drawPaneCursorSimple(canvas, splitBottomSessionIdx, botPaneTop, splitBotRows, botFocused)
                 canvas.restore()
@@ -3939,10 +3943,15 @@ class TermuxActivity : Activity() {
                 cachedScrollOffset = scrollOffset
                 cachedMaxScrollback = nativeGetActiveScrollback()
             } else if (engineDirty) {
-                for (r in 0 until min(rows, valid.size)) {
-                    if (nativeIsRowDirty(r)) valid[r] = false
+                val limit = min(rows, valid.size)
+                if (nativeConsumeDirtyRowsMask(limit, dirtyRowMask) > 0) {
+                    for (r in 0 until limit) {
+                        val w = r ushr 6
+                        if (w < dirtyRowMask.size && ((dirtyRowMask[w] ushr (r and 63)) and 1L) != 0L) {
+                            valid[r] = false
+                        }
+                    }
                 }
-                nativeClearDirtyFlags()
             }
 
             val gridTopOffPx = computeGridTopOffsetPx()
@@ -3960,7 +3969,7 @@ class TermuxActivity : Activity() {
                 for (k in topExtraCount downTo 1) {
                     val rNeg = -k
                     val yTop = effectiveRow0Y + rNeg * cellHeight
-                    if (yTop + cellHeight > 0f && yTop < imeTopY) drawSingleRow(canvas, rNeg, yTop)
+                    if (yTop + cellHeight > 0f && yTop < imeTopY) drawRow(canvas, -1, scrollOffset, rNeg, yTop, true)
                 }
             }
 
@@ -3982,7 +3991,7 @@ class TermuxActivity : Activity() {
                     if (!valid[r] || !node.hasDisplayList()) {
                         node.setPosition(0, 0, width, rowHeightPx)
                         val rc = node.beginRecording()
-                        drawSingleRow(rc, r, 0f)
+                        drawRow(rc, -1, scrollOffset, r, 0f, true)
                         node.endRecording()
                         valid[r] = true
                     }
@@ -3993,7 +4002,7 @@ class TermuxActivity : Activity() {
                 }
             } else {
                 for (r in 0 until rows) {
-                    drawSingleRow(canvas, r, r * cellHeight)
+                    drawRow(canvas, -1, scrollOffset, r, r * cellHeight, true)
                 }
             }
             canvas.restore()
@@ -4006,7 +4015,7 @@ class TermuxActivity : Activity() {
                     for (k in 0 until botExtraCount) {
                         val rAfter = rows + k
                         val yTop = effectiveRow0Y + rAfter * cellHeight
-                        if (yTop < imeTopY) drawSingleRow(canvas, rAfter, yTop)
+                        if (yTop < imeTopY) drawRow(canvas, -1, scrollOffset, rAfter, yTop, true)
                     }
                 }
             }
@@ -4279,33 +4288,66 @@ class TermuxActivity : Activity() {
             }
         }
 
-        private fun drawSessionRow(rc: Canvas, sessionIdx: Int, paneScrollOffset: Int, r: Int, top: Float) {
+        private fun drawRow(
+            rc: Canvas,
+            sessionIdx: Int,
+            paneScrollOffset: Int,
+            r: Int,
+            top: Float,
+            withDecorations: Boolean
+        ) {
             val bottom = top + cellHeight
             val baseY = top + cellBaseline
 
-            val packed = nativePackSessionRowRender(sessionIdx, max(0, paneScrollOffset), r, bgRunsBuf, glyphRunsBuf)
+            val packed = nativePackRowDirect(sessionIdx, max(0, paneScrollOffset), r, renderDirectBuf)
             val bgCount = (packed ushr 16) and 0xFFFF
             val glCount = packed and 0xFFFF
+            val ints = renderIntView
 
             bgPaint.style = Paint.Style.FILL
             for (i in 0 until bgCount) {
                 val base = i * 3
-                val startCol = bgRunsBuf[base]
-                val endCol = bgRunsBuf[base + 1]
-                bgPaint.color = bgRunsBuf[base + 2]
+                val startCol = ints.get(base)
+                val endCol = ints.get(base + 1)
+                bgPaint.color = ints.get(base + 2)
                 rc.drawRect(startCol * cellWidth, top, endCol * cellWidth, bottom, bgPaint)
             }
 
-            var lastFlags = -1
+            val glOffset = 512 * 3
+            var lastStyleBits = -1
+            var runLen = 0
+            var runStartCol = 0
+            var runNextCol = -1
+            var runFg = 0
+            var runStyleBits = -1
+
+            fun flushRun() {
+                if (runLen <= 0) return
+                if (runStyleBits != lastStyleBits) {
+                    lastStyleBits = runStyleBits
+                    textPaint.typeface = when {
+                        (runStyleBits and 5) == 5 -> boldItalicTypeface
+                        (runStyleBits and 1) != 0 -> boldTypeface
+                        (runStyleBits and 4) != 0 -> italicTypeface
+                        else -> baseTypeface
+                    }
+                }
+                textPaint.color = runFg
+                rc.drawText(rowCharBuf, 0, runLen, runStartCol * cellWidth, baseY, textPaint)
+                runLen = 0
+                runNextCol = -1
+            }
+
             for (i in 0 until glCount) {
-                val base = i * 4
-                val cp = glyphRunsBuf[base]
-                val col = glyphRunsBuf[base + 1]
-                val fg = glyphRunsBuf[base + 2]
-                val flags = glyphRunsBuf[base + 3]
+                val base = glOffset + i * 4
+                val cp = ints.get(base)
+                val col = ints.get(base + 1)
+                val fg = ints.get(base + 2)
+                val flags = ints.get(base + 3)
                 val x = col * cellWidth
 
                 if (cp == -1) {
+                    flushRun()
                     val x0 = (flags ushr 24) and 0xFF
                     val y0 = (flags ushr 16) and 0xFF
                     val x1 = (flags ushr 8) and 0xFF
@@ -4323,109 +4365,67 @@ class TermuxActivity : Activity() {
                 }
 
                 val styleBits = flags and 5
-                if (styleBits != lastFlags) {
-                    lastFlags = styleBits
-                    textPaint.typeface = when {
-                        (styleBits and 5) == 5 -> boldItalicTypeface
-                        (styleBits and 1) != 0 -> boldTypeface
-                        (styleBits and 4) != 0 -> italicTypeface
-                        else -> baseTypeface
+                val isBatchable = (cp in 0x20..0x7E) || (cp in 0x0400..0x04FF)
+                if (isBatchable) {
+                    if (runLen > 0 && (col != runNextCol || fg != runFg || styleBits != runStyleBits || runLen >= rowCharBuf.size)) {
+                        flushRun()
+                    }
+                    if (runLen == 0) {
+                        runStartCol = col
+                        runFg = fg
+                        runStyleBits = styleBits
+                    }
+                    rowCharBuf[runLen++] = cp.toChar()
+                    runNextCol = col + 1
+                } else {
+                    flushRun()
+                    if (styleBits != lastStyleBits) {
+                        lastStyleBits = styleBits
+                        textPaint.typeface = when {
+                            (styleBits and 5) == 5 -> boldItalicTypeface
+                            (styleBits and 1) != 0 -> boldTypeface
+                            (styleBits and 4) != 0 -> italicTypeface
+                            else -> baseTypeface
+                        }
+                    }
+                    textPaint.color = fg
+                    val charCount = Character.toChars(cp, charBuf, 0)
+                    rc.drawText(charBuf, 0, charCount, x, baseY, textPaint)
+                }
+
+                if (withDecorations) {
+                    if ((flags and (8 or 1024 or 2048)) != 0) {
+                        graphicPaint.color = fg
+                        graphicPaint.strokeWidth = max(1.5f, cellHeight * 0.05f)
+                        if ((flags and 1024) != 0) {
+                            graphicPaint.style = Paint.Style.STROKE
+                            wavePath.reset()
+                            val wy = bottom - graphicPaint.strokeWidth * 1.5f
+                            val amp = max(1.5f, cellHeight * 0.06f)
+                            wavePath.moveTo(x, wy)
+                            wavePath.quadTo(x + cellWidth * 0.25f, wy - amp, x + cellWidth * 0.5f, wy)
+                            wavePath.quadTo(x + cellWidth * 0.75f, wy + amp, x + cellWidth, wy)
+                            rc.drawPath(wavePath, graphicPaint)
+                            graphicPaint.style = Paint.Style.FILL
+                        } else if ((flags and 2048) != 0) {
+                            val u1 = bottom - graphicPaint.strokeWidth * 3f
+                            val u2 = bottom - graphicPaint.strokeWidth
+                            rc.drawLine(x, u1, x + cellWidth, u1, graphicPaint)
+                            rc.drawLine(x, u2, x + cellWidth, u2, graphicPaint)
+                        } else {
+                            val u = bottom - graphicPaint.strokeWidth
+                            rc.drawLine(x, u, x + cellWidth, u, graphicPaint)
+                        }
+                    }
+                    if ((flags and 128) != 0) {
+                        graphicPaint.color = fg
+                        graphicPaint.strokeWidth = max(1.5f, cellHeight * 0.05f)
+                        val sy = top + cellHeight * 0.52f
+                        rc.drawLine(x, sy, x + cellWidth, sy, graphicPaint)
                     }
                 }
-                textPaint.color = fg
-                val charCount = Character.toChars(cp, charBuf, 0)
-                rc.drawText(charBuf, 0, charCount, x, baseY, textPaint)
             }
-        }
-
-        private fun drawSingleRow(rc: Canvas, r: Int, top: Float) {
-            val bottom = top + cellHeight
-            val baseY = top + cellBaseline
-
-            val packed = nativePackRowRender(max(0, scrollOffset), r, bgRunsBuf, glyphRunsBuf)
-            val bgCount = (packed ushr 16) and 0xFFFF
-            val glCount = packed and 0xFFFF
-
-            bgPaint.style = Paint.Style.FILL
-            for (i in 0 until bgCount) {
-                val base = i * 3
-                val startCol = bgRunsBuf[base]
-                val endCol = bgRunsBuf[base + 1]
-                bgPaint.color = bgRunsBuf[base + 2]
-                rc.drawRect(startCol * cellWidth, top, endCol * cellWidth, bottom, bgPaint)
-            }
-
-            var lastFlags = -1
-            for (i in 0 until glCount) {
-                val base = i * 4
-                val cp = glyphRunsBuf[base]
-                val col = glyphRunsBuf[base + 1]
-                val fg = glyphRunsBuf[base + 2]
-                val flags = glyphRunsBuf[base + 3]
-                val x = col * cellWidth
-
-                if (cp == -1) {
-                    val x0 = (flags ushr 24) and 0xFF
-                    val y0 = (flags ushr 16) and 0xFF
-                    val x1 = (flags ushr 8) and 0xFF
-                    val y1 = flags and 0xFF
-                    graphicPaint.color = fg
-                    graphicPaint.style = Paint.Style.FILL
-                    rc.drawRect(
-                        x + cellWidth * (x0 * 0.0625f),
-                        top + cellHeight * (y0 * 0.0625f),
-                        x + cellWidth * (x1 * 0.0625f),
-                        top + cellHeight * (y1 * 0.0625f),
-                        graphicPaint
-                    )
-                    continue
-                }
-
-                val styleBits = flags and 5
-                if (styleBits != lastFlags) {
-                    lastFlags = styleBits
-                    textPaint.typeface = when {
-                        (styleBits and 5) == 5 -> boldItalicTypeface
-                        (styleBits and 1) != 0 -> boldTypeface
-                        (styleBits and 4) != 0 -> italicTypeface
-                        else -> baseTypeface
-                    }
-                }
-                textPaint.color = fg
-                val charCount = Character.toChars(cp, charBuf, 0)
-                rc.drawText(charBuf, 0, charCount, x, baseY, textPaint)
-
-                if ((flags and (8 or 1024 or 2048)) != 0) {
-                    graphicPaint.color = fg
-                    graphicPaint.strokeWidth = max(1.5f, cellHeight * 0.05f)
-                    if ((flags and 1024) != 0) {
-                        graphicPaint.style = Paint.Style.STROKE
-                        wavePath.reset()
-                        val wy = bottom - graphicPaint.strokeWidth * 1.5f
-                        val amp = max(1.5f, cellHeight * 0.06f)
-                        wavePath.moveTo(x, wy)
-                        wavePath.quadTo(x + cellWidth * 0.25f, wy - amp, x + cellWidth * 0.5f, wy)
-                        wavePath.quadTo(x + cellWidth * 0.75f, wy + amp, x + cellWidth, wy)
-                        rc.drawPath(wavePath, graphicPaint)
-                        graphicPaint.style = Paint.Style.FILL
-                    } else if ((flags and 2048) != 0) {
-                        val u1 = bottom - graphicPaint.strokeWidth * 3f
-                        val u2 = bottom - graphicPaint.strokeWidth
-                        rc.drawLine(x, u1, x + cellWidth, u1, graphicPaint)
-                        rc.drawLine(x, u2, x + cellWidth, u2, graphicPaint)
-                    } else {
-                        val u = bottom - graphicPaint.strokeWidth
-                        rc.drawLine(x, u, x + cellWidth, u, graphicPaint)
-                    }
-                }
-
-                if ((flags and 128) != 0) {
-                    graphicPaint.color = fg
-                    graphicPaint.strokeWidth = max(1.5f, cellHeight * 0.05f)
-                    val sy = top + cellHeight * 0.52f
-                    rc.drawLine(x, sy, x + cellWidth, sy, graphicPaint)
-                }
-            }
+            flushRun()
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -5134,13 +5134,12 @@ class TermuxActivity : Activity() {
         @JvmStatic external fun nativeSendKeyEvent(keyCode: Int, unicodeChar: Int, metaState: Int): Int
         @JvmStatic external fun nativeSendMouse(button: Int, col: Int, row: Int, pressed: Boolean)
         @JvmStatic external fun nativeGetActiveScrollback(): Int
-        @JvmStatic external fun nativeIsRowDirty(screenRow: Int): Boolean
-        @JvmStatic external fun nativeClearDirtyFlags()
-        @JvmStatic external fun nativePackRowRender(
+        @JvmStatic external fun nativeConsumeDirtyRowsMask(rows: Int, outWords: LongArray): Int
+        @JvmStatic external fun nativePackRowDirect(
+            sessionIndex: Int,
             scrollOffset: Int,
             screenRow: Int,
-            outBgRuns: IntArray,
-            outGlyphs: IntArray
+            directBuf: ByteBuffer
         ): Int
         @JvmStatic external fun nativeSetPreDeleteCount(count: Int)
         @JvmStatic external fun nativeGetInputLineBeforeCursor(): String
@@ -5271,15 +5270,6 @@ class TermuxActivity : Activity() {
         @JvmStatic
         external fun nativeGetSessionCursorState(index: Int): Int
 
-        @JvmStatic
-        external fun nativePackSessionRowRender(
-            index: Int,
-            scrollOffset: Int,
-            screenRow: Int,
-            outBgRuns: IntArray,
-            outGlyphs: IntArray
-        ): Int
-
         @JvmStatic external fun nativeTokenizeCodeSyntax(codeStr: String, fileNameStr: String): IntArray
         @JvmStatic external fun nativeParseSvgDocument(svgText: String, defaultAccent: Int, targetMaxPx: Int): FloatArray
         @JvmStatic external fun nativeResolveShortcut(keyCode: Int, ctrl: Boolean, alt: Boolean, shift: Boolean): Int
@@ -5295,5 +5285,8 @@ class TermuxActivity : Activity() {
         @JvmStatic external fun nativeDetectSyntaxLanguageBadge(name: String): String
         @JvmStatic external fun nativeListSshVaultKeys(dirPath: String): String
         @JvmStatic external fun nativeDetectSshKeyAlgorithmBadge(privPath: String): String
+        @JvmStatic external fun nativeChmodPath(path: String, octal: String): Boolean
+        @JvmStatic external fun nativeIsValidAptPackageName(name: String): Boolean
+        @JvmStatic external fun nativeSanitizeSafeFilename(raw: String, fallback: String): String
     }
 }
