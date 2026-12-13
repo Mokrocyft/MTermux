@@ -57,7 +57,6 @@ use std::fs::File;
 use std::io::Read;
 use std::sync::Mutex;
 
-const BIN_PATH: &str = "/data/data/com.mtermux/file/usr/bin";
 
 const SU_CANDIDATES: &[&str] = &[
     "/data/adb/ksu/bin/su",
@@ -66,7 +65,6 @@ const SU_CANDIDATES: &[&str] = &[
     "/sbin/su",
     "/system/bin/su",
     "/system/xbin/su",
-    "/data/data/com.mtermux/file/usr/bin/su",
 ];
 
 struct RootDaemonState {
@@ -206,7 +204,7 @@ impl RootDaemonState {
             "if [ \"$(readlink /proc/1/ns/mnt 2>/dev/null)\" != \"$(readlink /proc/self/ns/mnt 2>/dev/null)\" ]; then \
              if command -v nsenter >/dev/null 2>&1; then exec nsenter -t 1 -m -- /system/bin/sh; \
              elif [ -x /system/bin/toybox ]; then exec /system/bin/toybox nsenter -t 1 -m -- /system/bin/sh; fi; fi\n\
-             export PATH=\"{BIN_PATH}:/system/bin:/system/xbin:/sbin:$PATH\"\n"
+             export PATH=\"{}:/system/bin:/system/xbin:/sbin:$PATH\"\n", crate::paths::bin_str()
         );
         let _ = unsafe {
             libc::write(
@@ -222,7 +220,8 @@ impl RootDaemonState {
 static ROOT_DAEMON: Mutex<RootDaemonState> = Mutex::new(RootDaemonState::new());
 
 pub fn resolve_su_binary() -> &'static str {
-    for &path in SU_CANDIDATES {
+    let local_su = crate::paths::get().su_bin.as_str();
+    for &path in SU_CANDIDATES.iter().chain(std::iter::once(&local_su)) {
         if let Ok(c) = CString::new(path)
             && unsafe { libc::access(c.as_ptr(), libc::X_OK) } == 0
         {
@@ -390,7 +389,6 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
-const ROOT_IO_TMP_DIR: &str = "/data/data/com.mtermux/file/usr/tmp";
 
 fn shell_escape_root(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
@@ -417,13 +415,13 @@ pub fn read_root_file_bytes(path: &str, max_bytes: i32) -> Vec<u8> {
             return buf;
         }
     }
-    let _ = std::fs::create_dir_all(ROOT_IO_TMP_DIR);
+    let _ = std::fs::create_dir_all(crate::paths::tmp_str());
     let pid = unsafe { libc::getpid() };
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let stage = format!("{ROOT_IO_TMP_DIR}/.root_r_{pid}_{nanos:x}");
+    let stage = format!("{}/.root_r_{pid}_{nanos:x}", crate::paths::tmp_str());
     let esc_src = shell_escape_root(path);
     let esc_dst = shell_escape_root(&stage);
     let cmd = format!("(head -c {cap} -- {esc_src} 2>/dev/null || cat -- {esc_src}) > {esc_dst} && chmod 644 -- {esc_dst}");
@@ -439,13 +437,13 @@ pub fn read_root_file_bytes(path: &str, max_bytes: i32) -> Vec<u8> {
 
 /// Writes raw binary `data` to `path` via the persistent root daemon (zero Base64, up to 16 MB+).
 pub fn write_root_file_bytes(path: &str, data: &[u8], octal_mode: &str) -> bool {
-    let _ = std::fs::create_dir_all(ROOT_IO_TMP_DIR);
+    let _ = std::fs::create_dir_all(crate::paths::tmp_str());
     let pid = unsafe { libc::getpid() };
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let stage = format!("{ROOT_IO_TMP_DIR}/.root_w_{pid}_{nanos:x}");
+    let stage = format!("{}/.root_w_{pid}_{nanos:x}", crate::paths::tmp_str());
     if std::fs::write(&stage, data).is_err() {
         return false;
     }

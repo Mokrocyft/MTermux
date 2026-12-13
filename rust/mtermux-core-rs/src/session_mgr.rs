@@ -18,11 +18,7 @@ use crate::ssh_net;
 use crate::vt_engine::VtEngine;
 use crate::vt_keys;
 
-const PREFIX_PATH: &str = "/data/data/com.mtermux/file/usr";
-const BIN_PATH: &str = "/data/data/com.mtermux/file/usr/bin";
-const LIB_PATH: &str = "/data/data/com.mtermux/file/usr/lib";
-const TMP_PATH: &str = "/data/data/com.mtermux/file/usr/tmp";
-const HOME_PATH: &str = "/data/data/com.mtermux/file/home";
+
 
 const MODE_APP_CURSOR_KEYS: i32 = 1 << 0;
 const MODE_BRACKETED_PASTE: i32 = 1 << 1;
@@ -548,11 +544,11 @@ impl TerminalSession {
         self.resize(rows, cols, cell_w, cell_h);
         bootstrap_installer::initialize_environment(native_lib_dir, false);
 
-        let preload_path = format!("{LIB_PATH}/libmtermux-redirect.so");
+        let preload_path = crate::paths::get().redirect_so.clone();
         let user_shells = [
-            "/data/data/com.mtermux/file/usr/bin/zsh",
-            "/data/data/com.mtermux/file/usr/bin/bash",
-            "/data/data/com.mtermux/file/usr/bin/sh",
+            &crate::paths::get().zsh_bin,
+            &crate::paths::get().bash_bin,
+            &crate::paths::get().sh_bin,
             "/system/bin/sh",
         ];
         let su_bins = [
@@ -562,33 +558,34 @@ impl TerminalSession {
             "/system/xbin/su",
             "/data/adb/ksu/bin/su",
             "/data/adb/ap/bin/su",
-            "/data/data/com.mtermux/file/usr/bin/su",
+            &crate::paths::get().su_bin,
         ];
 
         let user_shell = resolve_executable(&user_shells);
-        let login_bin = "/data/data/com.mtermux/file/usr/bin/login";
+        let login_bin = crate::paths::get().login_bin.as_str();
         let has_login = path_accessible(login_bin, sys::R_OK);
 
         let mut env_vec: Vec<String> = vec![
             "TERM=xterm-256color".into(),
             "COLORTERM=truecolor".into(),
             "TERM_PROGRAM=MTermux".into(),
-            format!("HOME={HOME_PATH}"),
-            format!("PREFIX={PREFIX_PATH}"),
-            format!("TERMUX_PREFIX={PREFIX_PATH}"),
+            format!("HOME={}", crate::paths::home_str()),
+            format!("PREFIX={}", crate::paths::prefix_str()),
+            format!("TERMUX_PREFIX={}", crate::paths::prefix_str()),
             "TERMUX_APP__PACKAGE_NAME=com.mtermux".into(),
             "TERMUX_MAIN_PACKAGE_FORMAT=debian".into(),
-            format!("TMPDIR={TMP_PATH}"),
-            format!("TMP={TMP_PATH}"),
-            format!("PROOT_TMP_DIR={TMP_PATH}"),
+            format!("TMPDIR={}", crate::paths::tmp_str()),
+            format!("TMP={}", crate::paths::tmp_str()),
+            format!("PROOT_TMP_DIR={}", crate::paths::tmp_str()),
             "LANG=en_US.UTF-8".into(),
-            format!("PATH={BIN_PATH}:{BIN_PATH}/applets:/system/bin:/system/xbin:/sbin"),
-            format!("LD_LIBRARY_PATH={LIB_PATH}"),
+            format!("PATH={0}:{0}/applets:/system/bin:/system/xbin:/sbin", crate::paths::bin_str()),
+            format!("LD_LIBRARY_PATH={}", crate::paths::lib_str()),
             "ANDROID_DATA=/data".into(),
             "ANDROID_ROOT=/system".into(),
             "ANDROID__BUILD_VERSION_SDK=37".into(),
             "TERMUX_VERSION=0.119.0".into(),
-            "BROWSER=/data/data/com.mtermux/file/usr/bin/termux-open-url".into(),
+            format!("BROWSER={}", crate::paths::get().browser_bin),
+            format!("MTERMUX_APP_ROOT={}", crate::paths::root_str()),
             format!("SHELL={user_shell}"),
         ];
         if path_accessible(&preload_path, sys::R_OK) {
@@ -600,16 +597,18 @@ impl TerminalSession {
 
         let (exec_path, arg_vec): (String, Vec<String>) = if self.is_root {
             let su = resolve_executable(&su_bins).to_string();
+            let ap = crate::paths::get();
             let root_cmd = format!(
-                "export PATH=\"{BIN_PATH}:{BIN_PATH}/applets:/sbin:/system/bin:/system/xbin:$PATH\"; \
-                 export LD_LIBRARY_PATH=\"{LIB_PATH}\"; export PREFIX=\"{PREFIX_PATH}\"; \
-                 export HOME=\"{HOME_PATH}\"; export TMPDIR=\"{TMP_PATH}\"; \
+                "export PATH=\"{0}:{0}/applets:/sbin:/system/bin:/system/xbin:$PATH\"; \
+                 export LD_LIBRARY_PATH=\"{1}\"; export PREFIX=\"{2}\"; \
+                 export HOME=\"{3}\"; export TMPDIR=\"{4}\"; \
                  export TERM=xterm-256color; export COLORTERM=truecolor; unset LD_PRELOAD; \
-                 cd \"{HOME_PATH}\" 2>/dev/null || true; \
+                 cd \"{3}\" 2>/dev/null || true; \
                  if [ \"$(readlink /proc/1/ns/mnt 2>/dev/null)\" != \"$(readlink /proc/self/ns/mnt 2>/dev/null)\" ]; then \
-                 if command -v nsenter >/dev/null 2>&1; then exec nsenter -t 1 -m -- \"{user_shell}\" -l; \
-                 elif [ -x /system/bin/toybox ]; then exec /system/bin/toybox nsenter -t 1 -m -- \"{user_shell}\" -l; fi; fi; \
-                 exec \"{user_shell}\" -l"
+                 if command -v nsenter >/dev/null 2>&1; then exec nsenter -t 1 -m -- \"{5}\" -l; \
+                 elif [ -x /system/bin/toybox ]; then exec /system/bin/toybox nsenter -t 1 -m -- \"{5}\" -l; fi; fi; \
+                 exec \"{5}\" -l",
+                ap.bin, ap.lib, ap.prefix, ap.home, ap.tmp, user_shell
             );
             let mut args = vec![su.clone()];
             if su.contains("/ksu/") || su.contains("/ap/") || su.contains("/debug_ramdisk/") || su.contains("/sbin/") {
@@ -677,7 +676,7 @@ impl TerminalSession {
         let mut envp_ptrs: Vec<*const c_char> = c_envs.iter().map(|s| s.as_ptr()).collect();
         envp_ptrs.push(std::ptr::null());
 
-        let c_home = c"/data/data/com.mtermux/file/home";
+        let c_home = crate::paths::get().home_cstr.as_c_str();
         let c_root = c"/";
         let c_linker = c"/system/bin/linker64";
         let c_user_shell = CString::new(user_shell).unwrap_or_else(|_| c"/system/bin/sh".to_owned());
@@ -838,9 +837,10 @@ pub extern "C" fn mtermux_rs_mgr_init_and_poll_bootstrap(
                 let b_addr = blob_ptr as usize;
                 BOOTSTRAP_STATE.store(1, Ordering::Release);
                 let _ = thread::Builder::new().name("mtermux-boot".into()).spawn(move || {
-                    let has_bash = Path::new("/data/data/com.mtermux/file/usr/bin/bash").symlink_metadata().is_ok()
-                        || Path::new("/data/data/com.mtermux/file/usr/bin/.mtermux-real/bash").symlink_metadata().is_ok();
-                    let has_dpkg = path_accessible("/data/data/com.mtermux/file/usr/var/lib/dpkg/status", sys::R_OK);
+                    let ap = crate::paths::get();
+                    let has_bash = Path::new(&ap.bash_bin).symlink_metadata().is_ok()
+                        || Path::new(&format!("{}/.mtermux-real/bash", ap.bin)).symlink_metadata().is_ok();
+                    let has_dpkg = path_accessible(&ap.dpkg_status, sys::R_OK);
                     let mut extracted = false;
                     if (!has_bash || !has_dpkg) && b_addr != 0 && blob_len > 0 {
                         let slice = unsafe { std::slice::from_raw_parts(b_addr as *const u8, blob_len) };

@@ -10,12 +10,7 @@ pub const NEW_FILES_16: &[u8; 16] = b"com.mtermux/file";
 pub const OLD_CACHE_16: &[u8; 16] = b"com.termux/cache";
 pub const NEW_CACHE_16: &[u8; 16] = b"com.mtermux/cach";
 
-const REDIRECT_SO_PATH: &str = "/data/data/com.mtermux/file/usr/lib/libmtermux-redirect.so";
-const USR_LIB_PATH: &str = "/data/data/com.mtermux/file/usr/lib";
-const USR_BIN_PATH: &str = "/data/data/com.mtermux/file/usr/bin";
-const USR_TMP_PATH: &str = "/data/data/com.mtermux/file/usr/tmp";
-const USR_SH_PATH: &str = "/data/data/com.mtermux/file/usr/bin/sh";
-const USR_ENV_PATH: &str = "/data/data/com.mtermux/file/usr/bin/env";
+
 
 const AT_FDCWD: c_int = -100;
 const F_OK: c_int = 0;
@@ -285,40 +280,40 @@ pub fn resolve_redirect_path_into(in_cstr: &CStr, out_buf: &mut [u8]) -> bool {
     if (bytes == b"/bin/sh" || bytes == b"/usr/bin/sh")
         && unsafe { raw_access_at(AT_FDCWD, in_cstr.as_ptr(), F_OK) } != 0
     {
-        return write_cstr_pair(USR_SH_PATH.as_bytes(), b"", out_buf).is_some();
+        return write_cstr_pair(crate::paths::get().sh_bin.as_bytes(), b"", out_buf).is_some();
     }
     if bytes == b"/system/bin/sh"
-        && unsafe { raw_access_at(AT_FDCWD, c"/data/data/com.mtermux/file/usr/bin/sh".as_ptr(), R_OK) }
+        && unsafe { raw_access_at(AT_FDCWD, crate::paths::get().sh_cstr.as_ptr(), R_OK) }
             == 0
     {
-        return write_cstr_pair(USR_SH_PATH.as_bytes(), b"", out_buf).is_some();
+        return write_cstr_pair(crate::paths::get().sh_bin.as_bytes(), b"", out_buf).is_some();
     }
     if (bytes == b"/usr/bin/env" || bytes == b"/bin/env")
         && unsafe { raw_access_at(AT_FDCWD, in_cstr.as_ptr(), F_OK) } != 0
     {
-        return write_cstr_pair(USR_ENV_PATH.as_bytes(), b"", out_buf).is_some();
+        return write_cstr_pair(crate::paths::get().env_bin.as_bytes(), b"", out_buf).is_some();
     }
     if let Some(rest) = bytes.strip_prefix(b"/bin/")
         && !rest.is_empty()
         && unsafe { raw_access_at(AT_FDCWD, in_cstr.as_ptr(), F_OK) } != 0
     {
-        return write_cstr_pair(b"/data/data/com.mtermux/file/usr/bin/", rest, out_buf).is_some();
+        return write_cstr_pair(crate::paths::get().bin_slash.as_bytes(), rest, out_buf).is_some();
     }
     if let Some(rest) = bytes.strip_prefix(b"/usr/bin/")
         && !rest.is_empty()
         && unsafe { raw_access_at(AT_FDCWD, in_cstr.as_ptr(), F_OK) } != 0
     {
-        return write_cstr_pair(b"/data/data/com.mtermux/file/usr/bin/", rest, out_buf).is_some();
+        return write_cstr_pair(crate::paths::get().bin_slash.as_bytes(), rest, out_buf).is_some();
     }
     if (bytes == b"/tmp" || bytes == b"/tmp/")
         && unsafe { raw_access_at(AT_FDCWD, c"/tmp".as_ptr(), W_OK) } != 0
     {
-        return write_cstr_pair(USR_TMP_PATH.as_bytes(), b"", out_buf).is_some();
+        return write_cstr_pair(crate::paths::tmp_str().as_bytes(), b"", out_buf).is_some();
     }
     if let Some(rest) = bytes.strip_prefix(b"/tmp/")
         && unsafe { raw_access_at(AT_FDCWD, c"/tmp".as_ptr(), W_OK) } != 0
     {
-        return write_cstr_pair(b"/data/data/com.mtermux/file/usr/tmp/", rest, out_buf).is_some();
+        return write_cstr_pair(crate::paths::get().tmp_slash.as_bytes(), rest, out_buf).is_some();
     }
 
     rewrite_termux_path_into(bytes, out_buf).is_some()
@@ -372,7 +367,7 @@ pub fn replace_all_16(data: &mut [u8], old_tok: &[u8; 16], new_tok: &[u8; 16]) -
         if i > limit {
             break;
         }
-        if data[i] == first && u128::from_ne_bytes(data[i..i + 16].try_into().unwrap()) == target {
+        if data[i] == first && let Ok(arr) = <[u8; 16]>::try_from(&data[i..i + 16]) && u128::from_ne_bytes(arr) == target {
             data[i..i + 16].copy_from_slice(new_tok);
             changed = true;
             i += 16;
@@ -451,31 +446,31 @@ pub fn sanitize_env_entries(entries: &[&str], target_path: Option<&str>) -> Vec<
             has_preload = true;
             if !val.contains("libmtermux-redirect.so") && !val.contains("libtermux-exec") {
                 if val.is_empty() {
-                    entry = format!("LD_PRELOAD={REDIRECT_SO_PATH}");
+                    entry = format!("LD_PRELOAD={}", crate::paths::get().redirect_so);
                 } else {
-                    entry = format!("LD_PRELOAD={REDIRECT_SO_PATH}:{val}");
+                    entry = format!("LD_PRELOAD={}:{val}", crate::paths::get().redirect_so);
                 }
             } else {
-                entry = format!("LD_PRELOAD={REDIRECT_SO_PATH}");
+                entry = format!("LD_PRELOAD={}", crate::paths::get().redirect_so);
             }
         } else if let Some(rest) = entry.strip_prefix("LD_LIBRARY_PATH=") {
             has_lib_path = true;
-            if !rest.contains(USR_LIB_PATH) {
+            if !rest.contains(crate::paths::lib_str()) {
                 if rest.is_empty() {
-                    entry = format!("LD_LIBRARY_PATH={USR_LIB_PATH}");
+                    entry = format!("LD_LIBRARY_PATH={}", crate::paths::lib_str());
                 } else {
-                    entry = format!("LD_LIBRARY_PATH={USR_LIB_PATH}:{rest}");
+                    entry = format!("LD_LIBRARY_PATH={}:{rest}", crate::paths::lib_str());
                 }
             }
         } else if entry.starts_with("PREFIX=") {
             has_prefix = true;
-            entry = "PREFIX=/data/data/com.mtermux/file/usr".to_string();
+            entry = crate::paths::get().prefix_env.clone();
         } else if entry.starts_with("TMPDIR=") {
             has_tmpdir = true;
         } else if let Some(rest) = entry.strip_prefix("PATH=") {
             has_path = true;
-            if !rest.contains(USR_BIN_PATH) {
-                entry = format!("PATH={USR_BIN_PATH}:{USR_BIN_PATH}/applets:{rest}");
+            if !rest.contains(crate::paths::bin_str()) {
+                entry = format!("PATH={0}:{0}/applets:{rest}", crate::paths::bin_str());
             }
         }
         out.push(entry);
@@ -484,22 +479,22 @@ pub fn sanitize_env_entries(entries: &[&str], target_path: Option<&str>) -> Vec<
     let skip_bionic_preload = target_path.is_some_and(is_proot_or_chroot_exec);
     if skip_bionic_preload {
         out.retain(|s| !(s.starts_with("LD_PRELOAD=") && s.contains("libmtermux-redirect.so")));
-        out.push(format!("PROOT_TMP_DIR={USR_TMP_PATH}"));
+        out.push(format!("PROOT_TMP_DIR={}", crate::paths::tmp_str()));
     } else if !has_preload {
-        out.push(format!("LD_PRELOAD={REDIRECT_SO_PATH}"));
+        out.push(format!("LD_PRELOAD={}", crate::paths::get().redirect_so));
     }
     if !has_lib_path {
-        out.push(format!("LD_LIBRARY_PATH={USR_LIB_PATH}"));
+        out.push(format!("LD_LIBRARY_PATH={}", crate::paths::lib_str()));
     }
     if !has_prefix {
-        out.push("PREFIX=/data/data/com.mtermux/file/usr".to_string());
+        out.push(crate::paths::get().prefix_env.clone());
     }
     if !has_tmpdir {
-        out.push(format!("TMPDIR={USR_TMP_PATH}"));
+        out.push(format!("TMPDIR={}", crate::paths::tmp_str()));
     }
     if !has_path {
         out.push(format!(
-            "PATH={USR_BIN_PATH}:{USR_BIN_PATH}/applets:/system/bin:/system/xbin"
+            "PATH={0}:{0}/applets:/system/bin:/system/xbin", crate::paths::bin_str()
         ));
     }
     out
@@ -567,7 +562,7 @@ fn ensure_direct_exec_wrapped() {
         } else {
             let fd = raw_open_at(
                 AT_FDCWD,
-                c"/data/data/com.mtermux/file/usr/etc/.mtermux_native_lib_dir".as_ptr(),
+                crate::paths::get().native_lib_marker_cstr.as_ptr(),
                 O_RDONLY | O_CLOEXEC,
                 0,
             );
@@ -592,12 +587,12 @@ fn ensure_direct_exec_wrapped() {
     if unsafe { raw_access_at(AT_FDCWD, exec_proxy.as_ptr(), X_OK) } != 0 {
         return;
     }
-    let real_dir = format!("{USR_BIN_PATH}/.mtermux-real");
+    let real_dir = format!("{}/.mtermux-real", crate::paths::bin_str());
     if let Ok(real_dir_c) = CString::new(real_dir.as_str()) {
         unsafe { syscall(sys_nr::MKDIRAT, AT_FDCWD, real_dir_c.as_ptr(), 0o700 as c_uint) };
     }
     for name in ["git", "ssh", "scp", "sftp", "ssh-keygen", "gpg", "gpgv"] {
-        let Ok(bin_c) = CString::new(format!("{USR_BIN_PATH}/{name}")) else {
+        let Ok(bin_c) = CString::new(format!("{}/{name}", crate::paths::bin_str())) else {
             continue;
         };
         let mut lbuf = [0u8; 4096];
@@ -740,7 +735,7 @@ pub fn execute_resolved_path(
     };
 
     let mut orig_argv = collect_argv_ptrs(argv);
-    let gh_path_c = c"/data/data/com.mtermux/file/usr/bin/gh";
+    let gh_path_c = crate::paths::get().gh_cstr.as_c_str();
     if target_str == "/system/bin/linker64" && orig_argv.len() >= 3 {
         let a1 = unsafe { CStr::from_ptr(orig_argv[1]) }.to_bytes();
         let a2 = unsafe { CStr::from_ptr(orig_argv[2]) }.to_bytes();
@@ -816,7 +811,7 @@ pub fn execute_resolved_path(
 
     let mut rc = unsafe { raw_execve(target_c.as_ptr(), eff_argv.as_ptr(), env_ptrs.as_ptr()) };
     if rc < 0 && get_errno() == ENOEXEC {
-        let sh_c = c"/data/data/com.mtermux/file/usr/bin/sh";
+        let sh_c = crate::paths::get().sh_cstr.as_c_str();
         let mut sh_args = Vec::with_capacity(eff_argv.len() + 2);
         sh_args.push(sh_c.as_ptr() as *mut c_char);
         sh_args.push(target_c.as_ptr() as *mut c_char);
@@ -853,7 +848,7 @@ pub fn execute_resolved_path(
                 l_args.push(std::ptr::null_mut());
                 return unsafe { raw_execve(linker_c.as_ptr(), l_args.as_ptr(), env_ptrs.as_ptr()) };
             } else {
-                let sh_c = c"/data/data/com.mtermux/file/usr/bin/sh";
+                let sh_c = crate::paths::get().sh_cstr.as_c_str();
                 let mut sh_args = Vec::with_capacity(eff_argv.len() + 2);
                 sh_args.push(sh_c.as_ptr() as *mut c_char);
                 sh_args.push(target_c.as_ptr() as *mut c_char);
@@ -914,7 +909,7 @@ pub fn search_path_and_execute(
             i += 1;
         }
     }
-    let path_str = path_env.unwrap_or_else(|| format!("{USR_BIN_PATH}:/system/bin"));
+    let path_str = path_env.unwrap_or_else(|| format!("{}:/system/bin", crate::paths::bin_str()));
     let file_str = file_cstr.to_string_lossy();
 
     for dir in path_str.split(':') {

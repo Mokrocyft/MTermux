@@ -1,0 +1,16 @@
+[package]
+name = "mtermux-redirect-rs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Pure-Rust LD_PRELOAD libc/syscall path-redirection library for MTermux (zero C/C++, zero external crates)"
+
+[lib]
+name = "mtermux_redirect_rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+
+[lints]
+workspace = true

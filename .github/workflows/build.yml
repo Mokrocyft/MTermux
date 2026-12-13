@@ -76,12 +76,6 @@ jobs:
           key: mtermux-bootstrap-v8-${{ hashFiles('rust/mtermux-bootstrap/src/main.rs', 'gradle.properties') }}
           restore-keys: mtermux-bootstrap-v8-
 
-      - name: Cache CMake 4.5.1
-        uses: actions/cache@main
-        with:
-          path: ${{ env.ANDROID_HOME }}/cmake/4.5.1
-          key: mtermux-cmake-v3-4.5.1-${{ runner.os }}
-
       - name: Cache NDK 31
         uses: actions/cache@main
         with:
@@ -97,13 +91,7 @@ jobs:
           key: mtermux-gradle-v11-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml') }}
           restore-keys: mtermux-gradle-v11-${{ runner.os }}-
 
-      - name: CCache
-        uses: hendrikmuhs/ccache-action@main
-        with:
-          key: mtermux-ccache
-          max-size: 2G
-
-      - name: Setup Rust, CMake & Android SDK
+      - name: Setup Rust & Android SDK
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
@@ -114,24 +102,6 @@ jobs:
           if ! rustup target list --installed | grep -qx 'aarch64-linux-android'; then
             rustup target add aarch64-linux-android
           fi
-
-          CMAKE_DIR="${ANDROID_HOME}/cmake/4.5.1"
-          if [ ! -x "${CMAKE_DIR}/bin/cmake.real" ]; then
-            mkdir -p "${CMAKE_DIR}"
-            TMP_TAR="/tmp/cmake-4.5.1-linux-x86_64.tar.gz"
-            curl -fsSL "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-linux-x86_64.tar.gz" -o "${TMP_TAR}"
-            echo "83b71181fb62b4fe8f26067a9321448572e7a43bd04ff6c7f54a24c33698f16d  ${TMP_TAR}" | sha256sum -c -
-            tar -xzf "${TMP_TAR}" --strip-components=1 -C "${CMAKE_DIR}"
-            rm -f "${TMP_TAR}"
-            mv "${CMAKE_DIR}/bin/cmake" "${CMAKE_DIR}/bin/cmake.real"
-            # shellcheck disable=SC2016
-            printf '%s\n' '#!/usr/bin/env bash' 'args=()' 'for a in "$@"; do' '  case "$a" in' '    -H*) args+=("-S${a#-H}") ;;' '    *)   args+=("$a") ;;' '  esac' 'done' 'exec "$(dirname "$0")/cmake.real" "${args[@]}"' > "${CMAKE_DIR}/bin/cmake"
-            chmod +x "${CMAKE_DIR}/bin/cmake"
-          fi
-          echo "${CMAKE_DIR}/bin" >> "$GITHUB_PATH"
-          grep -v '^cmake.dir=' local.properties 2>/dev/null > local.properties.tmp || true
-          echo "cmake.dir=${CMAKE_DIR}" >> local.properties.tmp
-          mv local.properties.tmp local.properties
 
           SDKM="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
           JAVA_HOME="${JAVA_HOME_25_X64:-$JAVA_HOME}" yes 2>/dev/null | "$SDKM" --channel=1 --licenses >/dev/null 2>&1 || true
@@ -168,10 +138,13 @@ jobs:
 
           RUSTFLAGS="$BASE_RUSTFLAGS" cargo build --manifest-path rust/Cargo.toml --release --target aarch64-linux-android -p mtermux-bins
           RUSTFLAGS="$BASE_RUSTFLAGS -C link-arg=-Wl,-soname,libmtermux-core.so" cargo build --manifest-path rust/Cargo.toml --release --target aarch64-linux-android -p mtermux-core-rs
+          RUSTFLAGS="$BASE_RUSTFLAGS -C link-arg=-Wl,-soname,libmtermux-redirect.so" cargo build --manifest-path rust/Cargo.toml --release --target aarch64-linux-android -p mtermux-redirect-rs
 
           mkdir -p app/src/main/jniLibs/arm64-v8a
           cp -f "rust/target/aarch64-linux-android/release/libmtermux_core_rs.so" "app/src/main/jniLibs/arm64-v8a/libmtermux-core.so"
           chmod 755 "app/src/main/jniLibs/arm64-v8a/libmtermux-core.so"
+          cp -f "rust/target/aarch64-linux-android/release/libmtermux_redirect_rs.so" "app/src/main/jniLibs/arm64-v8a/libmtermux-redirect.so"
+          chmod 755 "app/src/main/jniLibs/arm64-v8a/libmtermux-redirect.so"
           for bin in open clip exec; do
             cp -f "rust/target/aarch64-linux-android/release/mtermux-${bin}" "app/src/main/jniLibs/arm64-v8a/libmtermux-${bin}.so"
             chmod 755 "app/src/main/jniLibs/arm64-v8a/libmtermux-${bin}.so"

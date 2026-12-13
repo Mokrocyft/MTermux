@@ -19,3 +19,7 @@ dependencies = [
 [[package]]
 name = "mtermux-core-rs"
 version = "7.7.0-beta1"
+
+[[package]]
+name = "mtermux-redirect-rs"
+version = "7.7.0-beta1"

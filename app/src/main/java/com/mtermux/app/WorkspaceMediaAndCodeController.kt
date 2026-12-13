@@ -32,10 +32,9 @@ internal fun isImageFileName(name: String): Boolean =
 internal fun detectSyntaxLanguageBadge(name: String): String =
     TermuxActivity.nativeDetectSyntaxLanguageBadge(name)
 
-private const val SSH_VAULT_DIR_PATH = "/data/data/com.mtermux/file/home/.ssh"
-
-internal fun listSshVaultPrivateKeys(): List<File> {
-    val raw = TermuxActivity.nativeListSshVaultKeys(SSH_VAULT_DIR_PATH)
+internal fun TermuxActivity.listSshVaultPrivateKeys(): List<File> {
+    val vaultPath = File(appRootDir, "home/.ssh").absolutePath
+    val raw = TermuxActivity.nativeListSshVaultKeys(vaultPath)
     return if (raw.isEmpty()) emptyList() else raw.split("\n").map(::File)
 }
 

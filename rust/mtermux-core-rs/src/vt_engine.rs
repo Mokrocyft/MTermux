@@ -1681,7 +1681,8 @@ fn count_printable_ascii(bytes: &[u8]) -> usize {
         }
         _ => {
             while i + 8 <= len {
-                let word = u64::from_ne_bytes(bytes[i..i + 8].try_into().unwrap());
+                let Ok(arr) = <[u8; 8]>::try_from(&bytes[i..i + 8]) else { break };
+                let word = u64::from_ne_bytes(arr);
                 // Check high bit clear (< 0x80), >= 0x20, and != 0x7F across all 8 lanes in parallel
                 let has_high = word & 0x8080_8080_8080_8080;
                 let below_space = word.wrapping_sub(0x2020_2020_2020_2020) & !word & 0x8080_8080_8080_8080;

@@ -15,17 +15,42 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
 
 use crate::{md5, redirect, security};
 
-const APP_ROOT_PATH: &str = "/data/data/com.mtermux";
-const FILES_REAL_PATH: &str = "/data/data/com.mtermux/file";
-const FILES_LINK_PATH: &str = "/data/data/com.mtermux/files";
-const PREFIX_PATH: &str = "/data/data/com.mtermux/file/usr";
-const STAGING_PATH: &str = "/data/data/com.mtermux/file/usr-staging";
-const HOME_PATH: &str = "/data/data/com.mtermux/file/home";
-const BIN_PATH: &str = "/data/data/com.mtermux/file/usr/bin";
-const LIB_PATH: &str = "/data/data/com.mtermux/file/usr/lib";
-const TMP_PATH: &str = "/data/data/com.mtermux/file/usr/tmp";
-const APT_ARCHIVES_PARTIAL: &str = "/data/data/com.mtermux/cach/apt/archives/partial";
-const SECOND_STAGE_MARKER: &str = "/data/data/com.mtermux/file/usr/etc/.mtermux_second_stage_v4";
+#[inline]
+fn app_root_path() -> String {
+    let root = crate::paths::root_str();
+    Path::new(root)
+        .parent()
+        .and_then(|p| p.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(root)
+        .to_string()
+}
+#[inline]
+fn files_real_path() -> &'static str { crate::paths::root_str() }
+#[inline]
+fn files_link_path() -> String { format!("{}/files", app_root_path()) }
+#[inline]
+fn prefix_path() -> &'static str { crate::paths::prefix_str() }
+#[inline]
+fn staging_path() -> String { format!("{}/usr-staging", files_real_path()) }
+#[inline]
+fn home_path() -> &'static str { crate::paths::home_str() }
+#[inline]
+fn bin_path() -> &'static str { crate::paths::bin_str() }
+#[inline]
+fn lib_path() -> &'static str { crate::paths::lib_str() }
+#[inline]
+fn tmp_path() -> &'static str { crate::paths::tmp_str() }
+#[inline]
+fn apt_archives_partial() -> String { format!("{}/cach/apt/archives/partial", app_root_path()) }
+#[inline]
+fn second_stage_marker() -> String { format!("{}/etc/.mtermux_second_stage_v4", prefix_path()) }
+#[inline]
+fn expand_script(tpl: &str) -> String {
+    tpl.replace("__PREFIX__", prefix_path())
+        .replace("__HOME__", home_path())
+        .replace("__APP_ROOT__", &app_root_path())
+}
 
 // Raw DEFLATE decompression is handled directly by `crate::deflate::inflate_raw_into`.
 
@@ -327,13 +352,13 @@ pub fn extract_bootstrap_zip_to(
 pub fn extract_bootstrap_zip(zip_data: &[u8]) -> bool {
     extract_bootstrap_zip_to(
         zip_data,
-        Path::new(STAGING_PATH),
-        Path::new(PREFIX_PATH),
+        Path::new(&staging_path()),
+        Path::new(prefix_path()),
     )
 }
 
 fn install_unified_redirect_library(native_lib_dir: &str) {
-    let dst_so = PathBuf::from(LIB_PATH).join("libmtermux-redirect.so");
+    let dst_so = PathBuf::from(lib_path()).join("libmtermux-redirect.so");
     if !native_lib_dir.is_empty() {
         let src_so = Path::new(native_lib_dir).join("libmtermux-redirect.so");
         if let Ok(bytes) = fs::read(&src_so) {
@@ -344,10 +369,10 @@ fn install_unified_redirect_library(native_lib_dir: &str) {
         #[cfg(unix)]
         let _ = fs::set_permissions(&dst_so, fs::Permissions::from_mode(0o700));
         const EXEC_ALIASES: &[&str] = &[
-            "/data/data/com.mtermux/file/usr/lib/libtermux-exec.so",
-            "/data/data/com.mtermux/file/usr/lib/libtermux-exec-ld-preload.so",
-            "/data/data/com.mtermux/file/usr/lib/libtermux-exec-direct-ld-preload.so",
-            "/data/data/com.mtermux/file/usr/lib/libtermux-exec-nosandbox-ld-preload.so",
+            "__PREFIX__/lib/libtermux-exec.so",
+            "__PREFIX__/lib/libtermux-exec-ld-preload.so",
+            "__PREFIX__/lib/libtermux-exec-direct-ld-preload.so",
+            "__PREFIX__/lib/libtermux-exec-nosandbox-ld-preload.so",
         ];
         for alias in EXEC_ALIASES {
             force_symlink("libmtermux-redirect.so", Path::new(alias));
@@ -356,8 +381,9 @@ fn install_unified_redirect_library(native_lib_dir: &str) {
 }
 
 fn wrap_binary_for_direct_exec(bin_name: &str, exec_proxy_path: &str) {
-    let bin_path = Path::new(BIN_PATH).join(bin_name);
-    let real_dir = Path::new(BIN_PATH).join(".mtermux-real");
+    let bin_dir = bin_path();
+    let bin_path = Path::new(bin_dir).join(bin_name);
+    let real_dir = Path::new(bin_dir).join(".mtermux-real");
     let real_path = real_dir.join(bin_name);
 
     let Ok(meta) = fs::symlink_metadata(&bin_path) else {
@@ -385,7 +411,7 @@ fn wrap_binary_for_direct_exec(bin_name: &str, exec_proxy_path: &str) {
                 let abs_target = if target_str.starts_with('/') {
                     target_str
                 } else {
-                    format!("{BIN_PATH}/{target_str}")
+                    format!("{bin_dir}/{target_str}")
                 };
                 force_symlink(&abs_target, &real_path);
             }
@@ -402,8 +428,9 @@ fn wrap_binary_for_direct_exec(bin_name: &str, exec_proxy_path: &str) {
 }
 
 fn unwrap_binary_from_direct_exec(bin_name: &str) {
-    let bin_path = Path::new(BIN_PATH).join(bin_name);
-    let real_path = Path::new(BIN_PATH).join(".mtermux-real").join(bin_name);
+    let bin_dir = bin_path();
+    let bin_path = Path::new(bin_dir).join(bin_name);
+    let real_path = Path::new(bin_dir).join(".mtermux-real").join(bin_name);
 
     let Ok(meta) = fs::symlink_metadata(&bin_path) else {
         return;
@@ -437,9 +464,9 @@ fn unwrap_binary_from_direct_exec(bin_name: &str) {
 
 fn wrap_common_direct_exec_binaries(native_lib_dir: &str) {
     if !native_lib_dir.is_empty() {
-        mkdir_p(Path::new("/data/data/com.mtermux/file/usr/etc"), 0o700);
+        mkdir_p(Path::new(&crate::paths::get().etc), 0o700);
         write_file_mode(
-            Path::new("/data/data/com.mtermux/file/usr/etc/.mtermux_native_lib_dir"),
+            Path::new(&crate::paths::get().native_lib_marker),
             native_lib_dir.as_bytes(),
             0o644,
         );
@@ -461,7 +488,7 @@ fn wrap_common_direct_exec_binaries(native_lib_dir: &str) {
         return;
     }
     let exec_proxy_str = exec_proxy.to_string_lossy().into_owned();
-    mkdir_p(&Path::new(BIN_PATH).join(".mtermux-real"), 0o700);
+    mkdir_p(&Path::new(bin_path()).join(".mtermux-real"), 0o700);
 
     const DIRECT_EXEC_BINS: &[&str] = &["git", "ssh", "scp", "sftp", "ssh-keygen", "gpg", "gpgv"];
     for name in DIRECT_EXEC_BINS {
@@ -470,7 +497,7 @@ fn wrap_common_direct_exec_binaries(native_lib_dir: &str) {
 }
 
 fn install_builtin_wrappers(native_lib_dir: &str) {
-    const SUDO_SCRIPT: &str = r#"#!/data/data/com.mtermux/file/usr/bin/sh
+    const SUDO_SCRIPT: &str = r#"#!__PREFIX__/bin/sh
 for s in /data/adb/ksu/bin/su /data/adb/ap/bin/su /debug_ramdisk/su /sbin/su /system/bin/su /system/xbin/su; do
   if [ -x "$s" ]; then SU_BIN="$s"; break; fi
 done
@@ -479,9 +506,9 @@ MM_FLAG=""
 case "$SU_BIN" in /data/adb/ksu/*|/data/adb/ap/*|/debug_ramdisk/*|/sbin/*) MM_FLAG="--mount-master" ;; esac
 unset LD_PRELOAD
 sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\''/g")"; }
-ENV_PREFIX='unset LD_PRELOAD; export PATH=/data/data/com.mtermux/file/usr/bin:/data/data/com.mtermux/file/usr/bin/applets:/sbin:/system/bin:/system/xbin; export LD_LIBRARY_PATH=/data/data/com.mtermux/file/usr/lib; export PREFIX=/data/data/com.mtermux/file/usr; export HOME=/data/data/com.mtermux/file/home; export TMPDIR=/data/data/com.mtermux/file/usr/tmp'
+ENV_PREFIX='unset LD_PRELOAD; export PATH=__PREFIX__/bin:__PREFIX__/bin/applets:/sbin:/system/bin:/system/xbin; export LD_LIBRARY_PATH=__PREFIX__/lib; export PREFIX=__PREFIX__; export HOME=__HOME__; export TMPDIR=__PREFIX__/tmp'
 if [ $# -eq 0 ] || [ "$1" = "-s" ] || [ "$1" = "-i" ]; then
-  INNER="$ENV_PREFIX; exec /data/data/com.mtermux/file/usr/bin/bash -l"
+  INNER="$ENV_PREFIX; exec __PREFIX__/bin/bash -l"
 else
   CMD="exec"
   for arg in "$@"; do
@@ -493,12 +520,12 @@ INNER_SQ=$(sq "$INNER")
 exec "$SU_BIN" $MM_FLAG -c "if [ \"\$(readlink /proc/1/ns/mnt 2>/dev/null)\" != \"\$(readlink /proc/self/ns/mnt 2>/dev/null)\" ]; then if command -v nsenter >/dev/null 2>&1; then exec nsenter -t 1 -m -- /system/bin/sh -c $INNER_SQ; elif [ -x /system/bin/toybox ]; then exec /system/bin/toybox nsenter -t 1 -m -- /system/bin/sh -c $INNER_SQ; fi; fi; exec /system/bin/sh -c $INNER_SQ"
 "#;
     write_file_mode(
-        Path::new("/data/data/com.mtermux/file/usr/bin/sudo"),
-        SUDO_SCRIPT.as_bytes(),
+        &Path::new(bin_path()).join("sudo"),
+        expand_script(SUDO_SCRIPT).as_bytes(),
         0o700,
     );
 
-    const SU_SCRIPT: &str = r#"#!/data/data/com.mtermux/file/usr/bin/sh
+    const SU_SCRIPT: &str = r#"#!__PREFIX__/bin/sh
 for s in /data/adb/ksu/bin/su /data/adb/ap/bin/su /debug_ramdisk/su /sbin/su /system/bin/su /system/xbin/su; do
   if [ -x "$s" ]; then SU_BIN="$s"; break; fi
 done
@@ -517,12 +544,12 @@ fi
 exec "$SU_BIN" $MM_FLAG "$@"
 "#;
     write_file_mode(
-        Path::new("/data/data/com.mtermux/file/usr/bin/su"),
-        SU_SCRIPT.as_bytes(),
+        &Path::new(bin_path()).join("su"),
+        expand_script(SU_SCRIPT).as_bytes(),
         0o700,
     );
 
-    const OPEN_URL_SCRIPT: &str = r#"#!/data/data/com.mtermux/file/usr/bin/sh
+    const OPEN_URL_SCRIPT: &str = r#"#!__PREFIX__/bin/sh
 if [ $# -eq 0 ]; then
   echo "Usage: termux-open-url <url>" >&2
   exit 1
@@ -545,23 +572,24 @@ exit 0
     };
     let has_native_open = native_open.is_file();
     const OPEN_ALIASES: &[&str] = &[
-        "/data/data/com.mtermux/file/usr/bin/termux-open-url",
-        "/data/data/com.mtermux/file/usr/bin/xdg-open",
-        "/data/data/com.mtermux/file/usr/bin/termux-open",
-        "/data/data/com.mtermux/file/usr/bin/sensible-browser",
-        "/data/data/com.mtermux/file/usr/bin/www-browser",
-        "/data/data/com.mtermux/file/usr/bin/x-www-browser",
+        "termux-open-url",
+        "xdg-open",
+        "termux-open",
+        "sensible-browser",
+        "www-browser",
+        "x-www-browser",
     ];
-    for p in OPEN_ALIASES {
+    for name in OPEN_ALIASES {
+        let p = Path::new(bin_path()).join(name);
         if has_native_open {
-            force_symlink(&native_open.to_string_lossy(), Path::new(p));
+            force_symlink(&native_open.to_string_lossy(), &p);
         } else {
-            let _ = fs::remove_file(p);
-            write_file_mode(Path::new(p), OPEN_URL_SCRIPT.as_bytes(), 0o755);
+            let _ = fs::remove_file(&p);
+            write_file_mode(&p, expand_script(OPEN_URL_SCRIPT).as_bytes(), 0o755);
         }
     }
 
-    const CLIP_SET_SCRIPT: &str = r#"#!/data/data/com.mtermux/file/usr/bin/sh
+    const CLIP_SET_SCRIPT: &str = r#"#!__PREFIX__/bin/sh
 for arg in "$@"; do
   case "$arg" in
     -version|--version|-v)
@@ -595,36 +623,35 @@ exit 0
     };
     let has_native_clip = native_clip.is_file();
     const CLIP_ALIASES: &[&str] = &[
-        "/data/data/com.mtermux/file/usr/bin/termux-clipboard-set",
-        "/data/data/com.mtermux/file/usr/bin/xclip",
-        "/data/data/com.mtermux/file/usr/bin/xsel",
-        "/data/data/com.mtermux/file/usr/bin/wl-copy",
-        "/data/data/com.mtermux/file/usr/bin/pbcopy",
+        "termux-clipboard-set",
+        "xclip",
+        "xsel",
+        "wl-copy",
+        "pbcopy",
     ];
-    for p in CLIP_ALIASES {
+    for name in CLIP_ALIASES {
+        let p = Path::new(bin_path()).join(name);
         if has_native_clip {
-            force_symlink(&native_clip.to_string_lossy(), Path::new(p));
+            force_symlink(&native_clip.to_string_lossy(), &p);
         } else {
-            let _ = fs::remove_file(p);
-            write_file_mode(Path::new(p), CLIP_SET_SCRIPT.as_bytes(), 0o755);
+            let _ = fs::remove_file(&p);
+            write_file_mode(&p, expand_script(CLIP_SET_SCRIPT).as_bytes(), 0o755);
         }
     }
 
-    let reload_path = Path::new("/data/data/com.mtermux/file/usr/bin/termux-reload-settings");
-    let _ = fs::remove_file(reload_path);
-    write_file_mode(
-        reload_path,
-        b"#!/data/data/com.mtermux/file/usr/bin/sh\nexit 0\n",
-        0o755,
-    );
+    let reload_path = Path::new(bin_path()).join("termux-reload-settings");
+    let _ = fs::remove_file(&reload_path);
+    let reload_body = format!("#!{}/sh\nexit 0\n", bin_path());
+    write_file_mode(&reload_path, reload_body.as_bytes(), 0o755);
 }
 
 fn run_second_stage_bootstrap_silently(preload_path: &Path, force_run: bool) {
-    let marker = Path::new(SECOND_STAGE_MARKER);
+    let marker_str = second_stage_marker();
+    let marker = Path::new(&marker_str);
     if !force_run && marker.exists() {
         return;
     }
-    let bash_bin = Path::new("/data/data/com.mtermux/file/usr/bin/bash");
+    let bash_bin = Path::new(&crate::paths::get().bash_bin);
     if !bash_bin.is_file() {
         return;
     }
@@ -634,15 +661,15 @@ fn run_second_stage_bootstrap_silently(preload_path: &Path, force_run: bool) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .current_dir(HOME_PATH)
-        .env("PREFIX", PREFIX_PATH)
-        .env("HOME", HOME_PATH)
-        .env("TMPDIR", TMP_PATH)
+        .current_dir(home_path())
+        .env("PREFIX", prefix_path())
+        .env("HOME", home_path())
+        .env("TMPDIR", tmp_path())
         .env(
             "PATH",
-            "/data/data/com.mtermux/file/usr/bin:/data/data/com.mtermux/file/usr/bin/applets:/system/bin",
+            format!("{0}:{0}/applets:/system/bin", bin_path()),
         )
-        .env("LD_LIBRARY_PATH", LIB_PATH)
+        .env("LD_LIBRARY_PATH", lib_path())
         .env("ANDROID__BUILD_VERSION_SDK", "37");
     if preload_path.is_file() {
         cmd.env("LD_PRELOAD", preload_path);
@@ -652,19 +679,19 @@ fn run_second_stage_bootstrap_silently(preload_path: &Path, force_run: bool) {
     if status.is_err() {
         // Fallback via Android dynamic linker64
         let mut lcmd = Command::new("/system/bin/linker64");
-        lcmd.args(["/data/data/com.mtermux/file/usr/bin/bash", "-l", "-c", "true"])
+        lcmd.args([crate::paths::get().bash_bin.as_str(), "-l", "-c", "true"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .current_dir(HOME_PATH)
-            .env("PREFIX", PREFIX_PATH)
-            .env("HOME", HOME_PATH)
-            .env("TMPDIR", TMP_PATH)
+            .current_dir(home_path())
+            .env("PREFIX", prefix_path())
+            .env("HOME", home_path())
+            .env("TMPDIR", tmp_path())
             .env(
                 "PATH",
-                "/data/data/com.mtermux/file/usr/bin:/data/data/com.mtermux/file/usr/bin/applets:/system/bin",
+                format!("{0}:{0}/applets:/system/bin", bin_path()),
             )
-            .env("LD_LIBRARY_PATH", LIB_PATH)
+            .env("LD_LIBRARY_PATH", lib_path())
             .env("ANDROID__BUILD_VERSION_SDK", "37");
         if preload_path.is_file() {
             lcmd.env("LD_PRELOAD", preload_path);
@@ -685,57 +712,59 @@ pub fn initialize_environment(native_lib_dir: &str, just_extracted: bool) {
         return;
     }
 
+    let cache_apt = format!("{}/cache/apt/archives/partial", app_root_path());
+    let proot_rootfs = format!("{}/var/lib/proot-distro/installed-rootfs", prefix_path());
     for dir in [
-        APP_ROOT_PATH,
-        FILES_REAL_PATH,
-        FILES_LINK_PATH,
-        HOME_PATH,
-        TMP_PATH,
-        APT_ARCHIVES_PARTIAL,
-        "/data/data/com.mtermux/cache/apt/archives/partial",
-        "/data/data/com.mtermux/file/usr/var/lib/proot-distro/installed-rootfs",
+        app_root_path().as_str(),
+        files_real_path(),
+        files_link_path().as_str(),
+        home_path(),
+        tmp_path(),
+        apt_archives_partial().as_str(),
+        cache_apt.as_str(),
+        proot_rootfs.as_str(),
     ] {
         mkdir_p(Path::new(dir), 0o700);
     }
 
-    force_symlink(PREFIX_PATH, Path::new("/data/data/com.mtermux/files/usr"));
-    force_symlink(HOME_PATH, Path::new("/data/data/com.mtermux/files/home"));
+    force_symlink(prefix_path(), &Path::new(&files_link_path()).join("usr"));
+    force_symlink(home_path(), &Path::new(&files_link_path()).join("home"));
 
-    let chosen_mirrors = Path::new("/data/data/com.mtermux/file/usr/etc/termux/chosen_mirrors");
-    let default_mirrors = Path::new("/data/data/com.mtermux/file/usr/etc/termux/mirrors/default");
+    let chosen_mirrors_pb = Path::new(prefix_path()).join("etc/termux/chosen_mirrors");
+    let chosen_mirrors = chosen_mirrors_pb.as_path();
+    let default_mirrors_pb = Path::new(prefix_path()).join("etc/termux/mirrors/default");
+    let default_mirrors = default_mirrors_pb.as_path();
     if fs::symlink_metadata(chosen_mirrors).is_err() && default_mirrors.exists() {
         force_symlink(&default_mirrors.to_string_lossy(), chosen_mirrors);
     }
 
-    ensure_executable_permissions_in_dir(Path::new(BIN_PATH));
-    ensure_executable_permissions_in_dir(Path::new("/data/data/com.mtermux/file/usr/libexec"));
-    ensure_executable_permissions_in_dir(Path::new("/data/data/com.mtermux/file/usr/lib/apt"));
+    ensure_executable_permissions_in_dir(Path::new(bin_path()));
+    ensure_executable_permissions_in_dir(&Path::new(prefix_path()).join("libexec"));
+    ensure_executable_permissions_in_dir(&Path::new(lib_path()).join("apt"));
 
     install_unified_redirect_library(native_lib_dir);
     install_builtin_wrappers(native_lib_dir);
     wrap_common_direct_exec_binaries(native_lib_dir);
-    let dst_so = PathBuf::from(LIB_PATH).join("libmtermux-redirect.so");
+    let dst_so = PathBuf::from(lib_path()).join("libmtermux-redirect.so");
 
-    ensure_executable_permissions_in_dir(Path::new(
-        "/data/data/com.mtermux/file/usr/var/lib/dpkg/info",
-    ));
-    mkdir_p(Path::new("/data/data/com.mtermux/file/usr/var/log/apt"), 0o700);
+    ensure_executable_permissions_in_dir(&Path::new(prefix_path()).join("var/lib/dpkg/info"));
+    mkdir_p(&Path::new(prefix_path()).join("var/log/apt"), 0o700);
     mkdir_p(
-        Path::new("/data/data/com.mtermux/file/usr/etc/apt/apt.conf.d"),
+        &Path::new(prefix_path()).join("etc/apt/apt.conf.d"),
         0o700,
     );
 
     const APT_CONF: &str = concat!(
         "Dir \"/\";\n",
-        "Dir::State \"/data/data/com.mtermux/file/usr/var/lib/apt\";\n",
-        "Dir::State::status \"/data/data/com.mtermux/file/usr/var/lib/dpkg/status\";\n",
-        "Dir::Cache \"/data/data/com.mtermux/cach/apt\";\n",
-        "Dir::Cache::archives \"/data/data/com.mtermux/cach/apt/archives\";\n",
-        "Dir::Log \"/data/data/com.mtermux/file/usr/var/log/apt\";\n",
-        "Dir::Etc \"/data/data/com.mtermux/file/usr/etc/apt\";\n",
-        "Dir::Bin::dpkg \"/data/data/com.mtermux/file/usr/bin/dpkg\";\n",
-        "Dir::Bin::Methods \"/data/data/com.mtermux/file/usr/lib/apt/methods\";\n",
-        "Dir::Bin::gpg \"/data/data/com.mtermux/file/usr/bin/gpgv\";\n",
+        "Dir::State \"__PREFIX__/var/lib/apt\";\n",
+        "Dir::State::status \"__PREFIX__/var/lib/dpkg/status\";\n",
+        "Dir::Cache \"__APP_ROOT__/cach/apt\";\n",
+        "Dir::Cache::archives \"__APP_ROOT__/cach/apt/archives\";\n",
+        "Dir::Log \"__PREFIX__/var/log/apt\";\n",
+        "Dir::Etc \"__PREFIX__/etc/apt\";\n",
+        "Dir::Bin::dpkg \"__PREFIX__/bin/dpkg\";\n",
+        "Dir::Bin::Methods \"__PREFIX__/lib/apt/methods\";\n",
+        "Dir::Bin::gpg \"__PREFIX__/bin/gpgv\";\n",
         "Acquire::Sandbox::User \"root\";\n",
         "Dpkg::Options {\n",
         "   \"--force-not-root\";\n",
@@ -745,37 +774,38 @@ pub fn initialize_environment(native_lib_dir: &str, just_extracted: bool) {
         "   \"--force-confold\";\n",
         "};\n"
     );
-    let apt_conf_path = Path::new("/data/data/com.mtermux/file/usr/etc/apt/apt.conf.d/00mtermux");
+    let apt_conf_pb = Path::new(prefix_path()).join("etc/apt/apt.conf.d/00mtermux");
+    let apt_conf_path = apt_conf_pb.as_path();
     let _ = fs::remove_file(apt_conf_path);
-    write_file_mode(apt_conf_path, APT_CONF.as_bytes(), 0o644);
+    write_file_mode(apt_conf_path, expand_script(APT_CONF).as_bytes(), 0o644);
 
-    mkdir_p(Path::new("/data/data/com.mtermux/file/usr/etc/profile.d"), 0o700);
+    mkdir_p(&Path::new(prefix_path()).join("etc/profile.d"), 0o700);
     const PROF_TEXT: &str = concat!(
-        "if [ -f \"/data/data/com.mtermux/file/usr/lib/libmtermux-redirect.so\" ]; then\n",
-        "  export LD_PRELOAD=\"/data/data/com.mtermux/file/usr/lib/libmtermux-redirect.so\"\n",
+        "if [ -f \"__PREFIX__/lib/libmtermux-redirect.so\" ]; then\n",
+        "  export LD_PRELOAD=\"__PREFIX__/lib/libmtermux-redirect.so\"\n",
         "fi\n",
         "export HISTCONTROL=ignoredups:erasedups\n",
         "export HISTSIZE=10000\n",
         "export HISTFILESIZE=20000\n",
-        "export PROOT_TMP_DIR=/data/data/com.mtermux/file/usr/tmp\n"
+        "export PROOT_TMP_DIR=__PREFIX__/tmp\n"
     );
     write_file_mode(
-        Path::new("/data/data/com.mtermux/file/usr/etc/profile.d/99-mtermux-preload.sh"),
-        PROF_TEXT.as_bytes(),
+        &Path::new(prefix_path()).join("etc/profile.d/99-mtermux-preload.sh"),
+        expand_script(PROF_TEXT).as_bytes(),
         0o644,
     );
 
     run_second_stage_bootstrap_silently(&dst_so, just_extracted);
     install_unified_redirect_library(native_lib_dir);
 
-    let bashrc_path = Path::new(HOME_PATH).join(".bashrc");
+    let bashrc_path = Path::new(home_path()).join(".bashrc");
     const RC_TEXT: &str = concat!(
         "export TERM=xterm-256color\n",
         "export COLORTERM=truecolor\n",
-        "export PREFIX=/data/data/com.mtermux/file/usr\n",
-        "export HOME=/data/data/com.mtermux/file/home\n",
-        "export TMPDIR=/data/data/com.mtermux/file/usr/tmp\n",
-        "export PROOT_TMP_DIR=/data/data/com.mtermux/file/usr/tmp\n",
+        "export PREFIX=__PREFIX__\n",
+        "export HOME=__HOME__\n",
+        "export TMPDIR=__PREFIX__/tmp\n",
+        "export PROOT_TMP_DIR=__PREFIX__/tmp\n",
         "export PATH=\"$PREFIX/bin:$PREFIX/bin/applets:/system/bin:/system/xbin\"\n",
         "export LD_LIBRARY_PATH=\"$PREFIX/lib\"\n",
         "if [ -f \"$PREFIX/lib/libmtermux-redirect.so\" ]; then\n",
@@ -791,9 +821,9 @@ pub fn initialize_environment(native_lib_dir: &str, just_extracted: bool) {
         "PS1='\\[\\e[1;38;2;110;148;204m\\]\\w\\[\\e[0m\\] \\[\\e[1;90m\\]›\\[\\e[0m\\] '\n"
     );
     if just_extracted || !bashrc_path.exists() {
-        write_file_mode(&bashrc_path, RC_TEXT.as_bytes(), 0o600);
+        write_file_mode(&bashrc_path, expand_script(RC_TEXT).as_bytes(), 0o600);
     }
 
-    let _ = fs::remove_file("/data/data/com.mtermux/file/usr/etc/motd");
+    let _ = fs::remove_file(Path::new(prefix_path()).join("etc/motd"));
     *initialized = true;
 }

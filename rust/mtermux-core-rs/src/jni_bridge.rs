@@ -17,7 +17,7 @@ use crate::{
     mtermux_rs_ping_host_ms, mtermux_rs_power_is_background, mtermux_rs_power_set_background,
     mtermux_rs_power_set_power_save, mtermux_rs_run_remote_sftp_command,
     mtermux_rs_stage_key_or_parse_filezilla, mtermux_rs_tokenize_code_syntax,
-    mtermux_rs_translate_ui, app_logic, icons, root_daemon, session_mgr, ssh, ssh_net, svg, vt_keys,
+    mtermux_rs_translate_ui, app_logic, icons, paths, root_daemon, session_mgr, ssh, ssh_net, svg, vt_keys, fs_ops, zip_writer,
 };
 
 pub type JBoolean = u8;
@@ -96,7 +96,6 @@ const ENV_EXCEPTION_CHECK: usize = 228;
 const ENV_GET_DIRECT_BUFFER_ADDRESS: usize = 230;
 const ENV_GET_DIRECT_BUFFER_CAPACITY: usize = 231;
 
-const PREFIX_CSTR: *const c_char = c"/data/data/com.mtermux/file/usr".as_ptr();
 const SIGPIPE: c_int = 13;
 const SIG_IGN: usize = 1;
 
@@ -1031,7 +1030,7 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeGetInstalledPackages
     env: *mut JNIEnv,
     _clazz: JClass,
 ) -> JString {
-    unsafe { take_rust_string(env, mtermux_rs_get_installed_packages(PREFIX_CSTR), "") }
+    unsafe { take_rust_string(env, mtermux_rs_get_installed_packages(paths::get().prefix_cstr.as_ptr()), "") }
 }
 
 #[unsafe(no_mangle)]
@@ -1865,6 +1864,130 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeFindPromptRow(
     direction: JInt,
 ) -> JInt {
     session_mgr::find_prompt_row(session_idx, from_logical_row, direction)
+}
+
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeInitPaths(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_root_dir: JString,
+) {
+    unsafe {
+        let root = JUtfGuard::new(env, j_root_dir);
+        paths::init_app_paths(&root.as_str());
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeCompressPathsToZip(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_paths_nl: JString,
+    j_out_zip: JString,
+) -> JBoolean {
+    unsafe {
+        let paths_nl = JUtfGuard::new(env, j_paths_nl);
+        let out_zip = JUtfGuard::new(env, j_out_zip);
+        let paths_str = paths_nl.as_str();
+        let list: Vec<&str> = paths_str.lines().filter(|s| !s.trim().is_empty()).collect();
+        if zip_writer::compress_paths_to_zip(&list, &out_zip.as_str()) {
+            JNI_TRUE
+        } else {
+            JNI_FALSE
+        }
+    }
+}
+
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeFsDelete(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_path: JString,
+    allow_root: JBoolean,
+) -> JBoolean {
+    unsafe {
+        let path = JUtfGuard::new(env, j_path);
+        if fs_ops::fs_delete(&path.as_str(), allow_root != 0) {
+            JNI_TRUE
+        } else {
+            JNI_FALSE
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeFsCopyMove(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_src: JString,
+    j_dst: JString,
+    is_move: JBoolean,
+    allow_root: JBoolean,
+) -> JBoolean {
+    unsafe {
+        let src = JUtfGuard::new(env, j_src);
+        let dst = JUtfGuard::new(env, j_dst);
+        if fs_ops::fs_copy_move(&src.as_str(), &dst.as_str(), is_move != 0, allow_root != 0) {
+            JNI_TRUE
+        } else {
+            JNI_FALSE
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeFsRename(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_src: JString,
+    j_dst: JString,
+    allow_root: JBoolean,
+) -> JBoolean {
+    unsafe {
+        let src = JUtfGuard::new(env, j_src);
+        let dst = JUtfGuard::new(env, j_dst);
+        if fs_ops::fs_rename(&src.as_str(), &dst.as_str(), allow_root != 0) {
+            JNI_TRUE
+        } else {
+            JNI_FALSE
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeFsMkdirTouch(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_path: JString,
+    is_dir: JBoolean,
+    j_octal_mode: JString,
+    allow_root: JBoolean,
+) -> JBoolean {
+    unsafe {
+        let path = JUtfGuard::new(env, j_path);
+        let mode = JUtfGuard::new(env, j_octal_mode);
+        if fs_ops::fs_mkdir_touch(&path.as_str(), is_dir != 0, &mode.as_str(), allow_root != 0) {
+            JNI_TRUE
+        } else {
+            JNI_FALSE
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeSetupStorageSymlinks(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_home_dir: JString,
+    j_pairs_tsv: JString,
+) -> JInt {
+    unsafe {
+        let home = JUtfGuard::new(env, j_home_dir);
+        let pairs = JUtfGuard::new(env, j_pairs_tsv);
+        fs_ops::setup_storage_symlinks(&home.as_str(), &pairs.as_str())
+    }
 }
 
 #[cfg(test)]

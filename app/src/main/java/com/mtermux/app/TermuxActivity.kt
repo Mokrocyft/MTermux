@@ -313,8 +313,12 @@ class TermuxActivity : Activity() {
         }
     }
 
+    internal val appRootDir: File
+        get() = File(applicationInfo.dataDir, "file").also { if (!it.exists()) it.mkdirs() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        nativeInitPaths(appRootDir.absolutePath)
 
         activeInstance = this
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
@@ -572,28 +576,18 @@ class TermuxActivity : Activity() {
 
     internal fun setupTermuxStorageSymlinks() {
         bg {
-            try {
-                val home = File("/data/data/com.mtermux/file/home")
-                if (!home.exists()) home.mkdirs()
-                val storageDir = File(home, "storage")
-                if (!storageDir.exists()) storageDir.mkdirs()
-                val sd = Environment.getExternalStorageDirectory()
-                val links = listOf(
-                    "shared" to sd,
-                    "downloads" to Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                    "dcim" to Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM),
-                    "documents" to Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
-                    "pictures" to Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
-                    "music" to Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
-                    "movies" to Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
-                )
-                for ((name, target) in links) {
-                    val linkFile = File(storageDir, name)
-                    if (!linkFile.exists()) {
-                        ignoreErr { android.system.Os.symlink(target.absolutePath, linkFile.absolutePath) }
-                    }
+            ignoreErr {
+                val home = File(appRootDir, "home").absolutePath
+                val pairsTsv = buildString {
+                    append("shared\t").append(Environment.getExternalStorageDirectory().absolutePath).append('\n')
+                    append("downloads\t").append(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath).append('\n')
+                    append("dcim\t").append(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM).absolutePath).append('\n')
+                    append("documents\t").append(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS).absolutePath).append('\n')
+                    append("pictures\t").append(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath).append('\n')
+                    append("music\t").append(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC).absolutePath).append('\n')
+                    append("movies\t").append(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES).absolutePath).append('\n')
                 }
-            } catch (_: Throwable) {
+                nativeSetupStorageSymlinks(home, pairsTsv)
             }
         }
     }
@@ -5352,5 +5346,12 @@ class TermuxActivity : Activity() {
         @JvmStatic external fun nativeGetSessionCwd(sessionIdx: Int): String
         @JvmStatic external fun nativeGetSessionLastExitCode(sessionIdx: Int): Int
         @JvmStatic external fun nativeFindPromptRow(sessionIdx: Int, fromLogicalRow: Int, direction: Int): Int
+        @JvmStatic external fun nativeInitPaths(rootDir: String)
+        @JvmStatic external fun nativeCompressPathsToZip(targetPathsNewline: String, outZipPath: String): Boolean
+        @JvmStatic external fun nativeFsDelete(path: String, allowRoot: Boolean): Boolean
+        @JvmStatic external fun nativeFsCopyMove(src: String, dst: String, isMove: Boolean, allowRoot: Boolean): Boolean
+        @JvmStatic external fun nativeFsRename(src: String, dst: String, allowRoot: Boolean): Boolean
+        @JvmStatic external fun nativeFsMkdirTouch(path: String, isDir: Boolean, octalMode: String, allowRoot: Boolean): Boolean
+        @JvmStatic external fun nativeSetupStorageSymlinks(homeDir: String, pairsTsv: String): Int
     }
 }

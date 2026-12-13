@@ -153,11 +153,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
     var activeTab = initialTab.coerceIn(0, 2) // 0 = SSH, 1 = Файлы, 2 = Пакеты
     var previousTab = activeTab
     var activeSftpServer: SshServerProfile? = null
-    // Unified App root directory (/data/data/com.mtermux/file) containing both home and usr!
-    val appRootDir = File("/data/data/com.mtermux/file").let {
-        if (!it.exists()) it.mkdirs()
-        if (it.exists()) it else File(applicationInfo.dataDir)
-    }
+    // Unified dynamic App root directory from TermuxActivity.appRootDir (Work Profile & multi-user safe)
     val sdDirGlobal = Environment.getExternalStorageDirectory()
     val fsRootDir = File("/")
     val savedSftpPath = prefs.getString(KEY_SFTP_LAST_SAVED_PATH, null)
@@ -207,7 +203,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
     var activeSftpPopulateRowsCallback: ((String?, List<SftpItemEntry>) -> Unit)? = null
     var activePackagesPopulateCallback: (() -> Unit)? = null
 
-    // Reliable local & remote .zip archive creator (pure JVM ZipOutputStream with CLI/Python fallback)
+    // Native Rust streaming ZIP archive creator (zero JVM ZipOutputStream, with root fallback for protected paths)
     fun compressPathsToZipAsync(
         srv: SshServerProfile?,
         baseDirStr: String,
@@ -217,37 +213,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
     ) {
         bg {
             if (srv == null) {
-                var okZip = false
-                try {
-                    val outFile = File(outZipPath)
-                    if (outFile.parentFile?.canWrite() == true && targetPaths.all { File(it).canRead() }) {
-                        java.util.zip.ZipOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(outFile))).use { zos ->
-                            fun addFileToZip(f: File, relPrefix: String) {
-                                val entryName = if (relPrefix.isEmpty()) f.name else "$relPrefix/${f.name}"
-                                if (f.isDirectory) {
-                                    val children = f.listFiles()
-                                    if (children.isNullOrEmpty()) {
-                                        zos.putNextEntry(java.util.zip.ZipEntry("$entryName/"))
-                                        zos.closeEntry()
-                                    } else {
-                                        for (ch in children) addFileToZip(ch, entryName)
-                                    }
-                                } else if (f.isFile) {
-                                    zos.putNextEntry(java.util.zip.ZipEntry(entryName))
-                                    java.io.FileInputStream(f).use { fis -> fis.copyTo(zos) }
-                                    zos.closeEntry()
-                                }
-                            }
-                            for (p in targetPaths) {
-                                val f = File(p)
-                                if (f.exists() && f.absolutePath != outFile.absolutePath) addFileToZip(f, "")
-                            }
-                        }
-                        okZip = outFile.exists() && outFile.length() > 0L
-                    }
-                } catch (_: Throwable) {
-                    okZip = false
-                }
+                var okZip = TermuxActivity.nativeCompressPathsToZip(targetPaths.joinToString("\n"), outZipPath)
                 if (!okZip) {
                     val relNames = targetPaths.map { it.substringAfterLast('/') }.filter { it.isNotEmpty() }
                     val joinedArgs = relNames.joinToString(" ") { shellEscapeSingle(it) }
@@ -774,19 +740,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                     bg {
                         for (srcFile in sources) {
                             val dst = File(localCurrentDir, srcFile.name)
-                            var handledDirect = false
-                            try {
-                                if (srcFile.exists() && localCurrentDir.canWrite()) {
-                                    if (srcFile.isDirectory) srcFile.copyRecursively(dst, overwrite = true)
-                                    else srcFile.copyTo(dst, overwrite = true)
-                                    if (isMove) srcFile.deleteRecursively()
-                                    handledDirect = true
-                                }
-                            } catch (_: Throwable) {}
-                            if (!handledDirect) {
-                                val op = if (isMove) "mv -f" else "cp -rf"
-                                nativeExecLocalRootCmd("$op -- ${shellEscapeSingle(srcFile.absolutePath)} ${shellEscapeSingle(dst.absolutePath)}")
-                            }
+                            TermuxActivity.nativeFsCopyMove(srcFile.absolutePath, dst.absolutePath, isMove, true)
                         }
                         safeRunOnUiThread {
                             fileClipSource = null
@@ -957,17 +911,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                                         }
                                     } else {
                                         for (p in targets) {
-                                            val f = File(p)
-                                            var ok = false
-                                            try {
-                                                if (f.exists()) {
-                                                    if (f.isDirectory) f.deleteRecursively() else f.delete()
-                                                    ok = !f.exists()
-                                                }
-                                            } catch (_: Throwable) {}
-                                            if (!ok && f.exists()) {
-                                                nativeExecLocalRootCmd("rm -rf -- ${shellEscapeSingle(p)}")
-                                            }
+                                            TermuxActivity.nativeFsDelete(p, true)
                                         }
                                     }
                                     safeRunOnUiThread { activeSftpRefreshCallback?.invoke(true, null) }
@@ -3676,21 +3620,12 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     if (!dlDir.exists()) dlDir.mkdirs()
                     val dst = File(dlDir, item.name)
                     if (srv == null) {
-                        try {
-                            val srcFile = File(item.path)
-                            if (srcFile.canRead()) {
-                                srcFile.copyTo(dst, overwrite = true)
-                                toast(tr("Сохранено: ${dst.absolutePath}", "Saved: ${dst.absolutePath}"))
-                            } else {
-                                bg {
-                                    nativeExecLocalRootCmd("cp -f -- ${shellEscapeSingle(item.path)} ${shellEscapeSingle(dst.absolutePath)}")
-                                    safeRunOnUiThread {
-                                        toast(tr("Сохранено: ${dst.absolutePath}", "Saved: ${dst.absolutePath}"))
-                                    }
-                                }
+                        bg {
+                            val ok = TermuxActivity.nativeFsCopyMove(item.path, dst.absolutePath, false, true)
+                            safeRunOnUiThread {
+                                if (ok) toast(tr("Сохранено: ${dst.absolutePath}", "Saved: ${dst.absolutePath}"))
+                                else toast(tr("Ошибка сохранения", "Save failed"))
                             }
-                        } catch (e: Throwable) {
-                            toast("Error: ${e.message}")
                         }
                     } else {
                         toast(tr("Скачивание ${item.name}…", "Downloading ${item.name}…"))
@@ -3941,15 +3876,9 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                         val parentDir = item.path.substringBeforeLast('/').ifEmpty { "/" }
                         val newTarget = if (parentDir == "/") "/$newName" else "$parentDir/$newName"
                         if (srv == null) {
-                            val srcFile = File(item.path)
-                            val dst = File(newTarget)
-                            if (srcFile.renameTo(dst)) {
-                                refreshSftpListInPlace(false, null)
-                            } else {
-                                bg {
-                                    nativeExecLocalRootCmd("mv -f -- ${shellEscapeSingle(item.path)} ${shellEscapeSingle(newTarget)}")
-                                    safeRunOnUiThread { refreshSftpListInPlace(false, null) }
-                                }
+                            bg {
+                                TermuxActivity.nativeFsRename(item.path, newTarget, true)
+                                safeRunOnUiThread { refreshSftpListInPlace(false, null) }
                             }
                         } else {
                             bg {
@@ -4006,14 +3935,9 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
             actions.add(Triple(M3Icon.TRASH, tr("Удалить", "Delete")) {
                 mDlg.dismiss()
                 if (srv == null) {
-                    val f = File(item.path)
-                    if (f.deleteRecursively()) {
-                        refreshSftpListInPlace(false, null)
-                    } else {
-                        bg {
-                            nativeExecLocalRootCmd("rm -rf -- ${shellEscapeSingle(item.path)}")
-                            safeRunOnUiThread { refreshSftpListInPlace(false, null) }
-                        }
+                    bg {
+                        TermuxActivity.nativeFsDelete(item.path, true)
+                        safeRunOnUiThread { refreshSftpListInPlace(false, null) }
                     }
                 } else {
                     bg {
@@ -4532,7 +4456,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                 val targetDir = localCurrentDir
                 val pathStr = targetDir.absolutePath
                 val isRootSystemPath = pathStr == "/" ||
-                    (pathStr.startsWith("/data") && !pathStr.startsWith("/data/data/com.mtermux")) ||
+                    (pathStr.startsWith("/data") && !pathStr.startsWith(applicationInfo.dataDir)) ||
                     pathStr.startsWith("/system") ||
                     pathStr.startsWith("/vendor") ||
                     pathStr.startsWith("/product") ||
@@ -4899,29 +4823,23 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                     if (srv == null) {
                         val target = File(localCurrentDir, n)
                         cDlg.dismiss()
-                        if (localCurrentDir.canWrite()) {
-                            try {
-                                if (isFolder) {
-                                    target.mkdirs()
-                                } else {
+                        bg {
+                            val fullLocal = target.absolutePath
+                            if (isFolder || initTxt.isEmpty()) {
+                                TermuxActivity.nativeFsMkdirTouch(fullLocal, isFolder, selectedChmod, true)
+                            } else {
+                                var wrote = false
+                                try {
                                     target.parentFile?.mkdirs()
                                     target.writeText(initTxt)
-                                }
-                                TermuxActivity.nativeChmodPath(target.absolutePath, selectedChmod)
-                            } catch (_: Throwable) {}
-                            refreshSftpListInPlace(false, null)
-                        } else {
-                            bg {
-                                val fullLocal = target.absolutePath
-                                if (isFolder) {
-                                    nativeExecLocalRootCmd("mkdir -p -- ${shellEscapeSingle(fullLocal)} && chmod $selectedChmod -- ${shellEscapeSingle(fullLocal)}")
-                                } else if (initTxt.isEmpty()) {
-                                    nativeExecLocalRootCmd("touch -- ${shellEscapeSingle(fullLocal)} && chmod $selectedChmod -- ${shellEscapeSingle(fullLocal)}")
-                                } else {
+                                    TermuxActivity.nativeChmodPath(fullLocal, selectedChmod)
+                                    wrote = true
+                                } catch (_: Throwable) {}
+                                if (!wrote) {
                                     TermuxActivity.nativeRootWriteBytes(fullLocal, initTxt.toByteArray(Charsets.UTF_8), selectedChmod)
                                 }
-                                safeRunOnUiThread { refreshSftpListInPlace(false, null) }
                             }
+                            safeRunOnUiThread { refreshSftpListInPlace(false, null) }
                         }
                     } else {
                         val fullRemote = if (remoteCurrentPath == "/") "/$n" else "$remoteCurrentPath/$n"

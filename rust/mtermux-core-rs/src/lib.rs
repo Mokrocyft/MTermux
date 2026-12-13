@@ -3,10 +3,13 @@
 
 pub mod anim;
 pub mod app_logic;
+pub mod paths;
+pub mod zip_writer;
 pub mod bootstrap_blob;
 pub mod bootstrap_installer;
 pub mod deflate;
 pub mod dpkg;
+pub mod fs_ops;
 pub mod fs_utils;
 pub mod geometry;
 pub mod i18n;

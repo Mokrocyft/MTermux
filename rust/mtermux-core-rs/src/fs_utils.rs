@@ -98,15 +98,16 @@ pub fn calculate_dir_weight(dir_path: &str) -> (i64, i64) {
 }
 
 pub fn discover_custom_fonts() -> String {
-    const SEARCH_DIRS: &[&str] = &[
-        "/data/data/com.mtermux/file/home/.termux",
-        "/data/data/com.mtermux/file/home",
+    let ap = crate::paths::get();
+    let search_dirs: [&str; 5] = [
+        &ap.home_termux,
+        &ap.home,
         "/sdcard/Download",
         "/sdcard/Fonts",
         "/sdcard/Documents",
     ];
     let mut out = String::new();
-    for dir_path in SEARCH_DIRS {
+    for dir_path in search_dirs {
         let Ok(entries) = fs::read_dir(dir_path) else {
             continue;
         };

@@ -21,13 +21,6 @@ android {
             abiFilters += setOf("arm64-v8a")
         }
 
-        externalNativeBuild {
-            cmake {
-                arguments += listOf(
-                    "-DANDROID_STL=none"
-                )
-            }
-        }
     }
 
     signingConfigs {
@@ -64,11 +57,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_21
     }
 
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-        }
-    }
 
     lint {
         disable += setOf("ProtectedPermissions", "ExpiredTargetSdkVersion")
