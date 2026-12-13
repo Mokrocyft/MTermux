@@ -389,3 +389,81 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     }
     haystack.windows(needle.len()).position(|w| w == needle)
 }
+
+const ROOT_IO_TMP_DIR: &str = "/data/data/com.mtermux/file/usr/tmp";
+
+fn shell_escape_root(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for ch in s.chars() {
+        if ch == '\'' {
+            out.push_str("'\"'\"'");
+        } else {
+            out.push(ch);
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// Reads up to `max_bytes` raw binary bytes from `path` via the persistent root daemon (zero Base64).
+pub fn read_root_file_bytes(path: &str, max_bytes: i32) -> Vec<u8> {
+    let cap = max_bytes.clamp(1024, 32 * 1024 * 1024) as usize;
+    // Fast path: direct read if already accessible without root
+    if let Ok(mut f) = File::open(path) {
+        let mut buf = Vec::new();
+        let mut take = f.by_ref().take(cap as u64);
+        if take.read_to_end(&mut buf).is_ok() {
+            return buf;
+        }
+    }
+    let _ = std::fs::create_dir_all(ROOT_IO_TMP_DIR);
+    let pid = unsafe { libc::getpid() };
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let stage = format!("{ROOT_IO_TMP_DIR}/.root_r_{pid}_{nanos:x}");
+    let esc_src = shell_escape_root(path);
+    let esc_dst = shell_escape_root(&stage);
+    let cmd = format!("(head -c {cap} -- {esc_src} 2>/dev/null || cat -- {esc_src}) > {esc_dst} && chmod 644 -- {esc_dst}");
+    let (ok, _) = exec_root_shell_command(&cmd, 25_000);
+    let bytes = if ok {
+        std::fs::read(&stage).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let _ = std::fs::remove_file(&stage);
+    bytes
+}
+
+/// Writes raw binary `data` to `path` via the persistent root daemon (zero Base64, up to 16 MB+).
+pub fn write_root_file_bytes(path: &str, data: &[u8], octal_mode: &str) -> bool {
+    let _ = std::fs::create_dir_all(ROOT_IO_TMP_DIR);
+    let pid = unsafe { libc::getpid() };
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let stage = format!("{ROOT_IO_TMP_DIR}/.root_w_{pid}_{nanos:x}");
+    if std::fs::write(&stage, data).is_err() {
+        return false;
+    }
+    let _ = crate::app_logic::chmod_path(&stage, "600");
+    let esc_src = shell_escape_root(&stage);
+    let esc_dst = shell_escape_root(path);
+    let mode_clean: String = octal_mode
+        .trim()
+        .chars()
+        .filter(|c| ('0'..='7').contains(c))
+        .take(4)
+        .collect();
+    let cmd = if mode_clean.len() >= 3 {
+        format!("cat -- {esc_src} > {esc_dst} && chmod {mode_clean} -- {esc_dst}")
+    } else {
+        format!("cat -- {esc_src} > {esc_dst}")
+    };
+    let (ok, _) = exec_root_shell_command(&cmd, 25_000);
+    let _ = std::fs::remove_file(&stage);
+    ok
+}

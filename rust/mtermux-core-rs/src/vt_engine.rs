@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 
 use crate::vt_core::{
-    self, VtCell, FLAG_WIDE_LEAD, FLAG_WIDE_TRAIL,
+    self, CellExtra, VtCell, FLAG_WIDE_LEAD, FLAG_WIDE_TRAIL,
 };
 use crate::vt_helpers;
 
@@ -28,8 +28,7 @@ fn blank_cell(fg: u32, bg: u32, flags: u16) -> VtCell {
         fg,
         bg,
         flags,
-        reserved: 0,
-        underline_rgb565: 0,
+        extra_id: 0,
     }
 }
 
@@ -172,6 +171,11 @@ pub struct VtEngine {
     pub osc52_changed: bool,
     cur_hyperlink_id: u16,
     hyperlinks: Vec<String>,
+    cell_extras: Vec<CellExtra>,
+    cur_extra_id: u16,
+    pub cwd: String,
+    pub last_exit_code: i32,
+    prompt_rows: Vec<i32>,
     pub frame_dirty: bool,
 }
 
@@ -250,6 +254,11 @@ impl VtEngine {
             osc52_changed: false,
             cur_hyperlink_id: 0,
             hyperlinks: Vec::new(),
+            cell_extras: Vec::new(),
+            cur_extra_id: 0,
+            cwd: String::new(),
+            last_exit_code: 0,
+            prompt_rows: Vec::new(),
             frame_dirty: true,
         }
     }
@@ -257,6 +266,42 @@ impl VtEngine {
     #[inline]
     fn is_alt(&self) -> bool {
         (self.modes & MODE_ALT_SCREEN) != 0
+    }
+
+    #[inline]
+    fn sync_cur_extra_id(&mut self) {
+        if self.cur_hyperlink_id == 0 && self.cur_underline_rgb565 == 0 {
+            self.cur_extra_id = 0;
+            return;
+        }
+        let target = CellExtra {
+            hyperlink_id: self.cur_hyperlink_id,
+            underline_rgb565: self.cur_underline_rgb565,
+        };
+        if let Some(pos) = self.cell_extras.iter().position(|e| *e == target) {
+            self.cur_extra_id = (pos + 1) as u16;
+        } else if self.cell_extras.len() < 8192 {
+            self.cell_extras.push(target);
+            self.cur_extra_id = self.cell_extras.len() as u16;
+        }
+    }
+
+    pub fn get_cwd(&self) -> &str {
+        &self.cwd
+    }
+
+    pub fn last_exit_code(&self) -> i32 {
+        self.last_exit_code
+    }
+
+    /// Finds the nearest OSC 133 prompt logical row before (`direction < 0`) or after (`direction > 0`)
+    /// `from_logical_row`. Returns `-1` if none exists.
+    pub fn find_prompt_row(&self, from_logical_row: i32, direction: i32) -> i32 {
+        if direction < 0 {
+            self.prompt_rows.iter().rev().copied().find(|&r| r < from_logical_row).unwrap_or(-1)
+        } else {
+            self.prompt_rows.iter().copied().find(|&r| r > from_logical_row).unwrap_or(-1)
+        }
     }
 
     /// Returns active Kitty Keyboard Protocol enhancement flags (top of primary/alt stack).
@@ -464,6 +509,7 @@ impl VtEngine {
 
         vt_core::pack_row_render(
             &row.cells[..cols],
+            &self.cell_extras,
             sel_start,
             sel_end,
             logical_y == self.cursor_row,
@@ -776,6 +822,9 @@ impl VtEngine {
         self.kitty_stack_primary.clear();
         self.kitty_stack_alt.clear();
         self.cur_hyperlink_id = 0;
+        self.cur_extra_id = 0;
+        self.cell_extras.clear();
+        self.prompt_rows.clear();
         self.cursor_row = 0;
         self.cursor_col = 0;
         self.cursor_shape = self.default_cursor_shape;
@@ -1090,7 +1139,7 @@ impl VtEngine {
         let cr = self.cursor_row as usize;
         let cc = self.cursor_col;
         let cols = self.cols;
-        let (fg, bg, fl, ul, hl) = (self.cur_fg, self.cur_bg, self.cur_flags, self.cur_underline_rgb565, self.cur_hyperlink_id);
+        let (fg, bg, fl, ex) = (self.cur_fg, self.cur_bg, self.cur_flags, self.cur_extra_id);
         {
             let row = &mut self.active_grid_mut()[cr];
             row.dirty = true;
@@ -1103,8 +1152,7 @@ impl VtEngine {
                 fg,
                 bg,
                 flags: fl | if w == 2 { FLAG_WIDE_LEAD } else { 0 },
-                reserved: hl,
-                underline_rgb565: ul,
+                extra_id: ex,
             };
             if w == 2 && cc + 1 < cols {
                 row.cells[(cc + 1) as usize] = VtCell {
@@ -1112,8 +1160,7 @@ impl VtEngine {
                     fg,
                     bg,
                     flags: fl | FLAG_WIDE_TRAIL,
-                    reserved: hl,
-                    underline_rgb565: ul,
+                    extra_id: ex,
                 };
             }
         }
@@ -1461,6 +1508,7 @@ impl VtEngine {
                     &mut self.cur_flags,
                     &mut self.cur_underline_rgb565,
                 );
+                self.sync_cur_extra_id();
             }
             b's' => {
                 if self.is_alt() {
@@ -1516,6 +1564,65 @@ impl VtEngine {
     }
 
     fn handle_osc_complete(&mut self) {
+        if let Some(rest) = self.osc_buffer.strip_prefix("7;") {
+            // OSC 7: Current Working Directory (file://host/path with %XX percent-encoding)
+            if let Some(after_scheme) = rest.trim().strip_prefix("file://")
+                && let Some(slash_idx) = after_scheme.find('/')
+            {
+                let raw_path = &after_scheme[slash_idx..];
+                let mut decoded = Vec::with_capacity(raw_path.len());
+                let bytes = raw_path.as_bytes();
+                let mut k = 0;
+                while k < bytes.len() {
+                    if bytes[k] == b'%'
+                        && k + 2 < bytes.len()
+                        && let (Some(hi), Some(lo)) = (
+                            (bytes[k + 1] as char).to_digit(16),
+                            (bytes[k + 2] as char).to_digit(16),
+                        )
+                    {
+                        decoded.push(((hi << 4) | lo) as u8);
+                        k += 3;
+                    } else {
+                        decoded.push(bytes[k]);
+                        k += 1;
+                    }
+                }
+                if let Ok(path_str) = String::from_utf8(decoded)
+                    && !path_str.is_empty()
+                    && path_str.len() <= 4096
+                {
+                    self.cwd = path_str;
+                }
+            }
+            return;
+        }
+        if let Some(rest) = self.osc_buffer.strip_prefix("133;") {
+            // OSC 133: FinalTerm / Shell Integration (A=prompt start, D;code=command exit)
+            let mut parts = rest.split(';');
+            match parts.next().unwrap_or("") {
+                "A" => {
+                    let logical_row = self.scrollback.len() as i32 + self.cursor_row;
+                    if self.prompt_rows.last().copied() != Some(logical_row) {
+                        if self.prompt_rows.len() >= 1024 {
+                            self.prompt_rows.remove(0);
+                        }
+                        self.prompt_rows.push(logical_row);
+                    }
+                }
+                "D" => {
+                    if let Some(code_str) = parts.next()
+                        && let Ok(code) = code_str.trim().parse::<i32>()
+                    {
+                        self.last_exit_code = code;
+                    } else {
+                        self.last_exit_code = 0;
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         if let Some(rest) = self.osc_buffer.strip_prefix("8;") {
             if let Some((_, uri)) = rest.split_once(';') {
                 let uri = uri.trim();
@@ -1533,6 +1640,7 @@ impl VtEngine {
                         self.cur_hyperlink_id = self.hyperlinks.len() as u16;
                     }
                 }
+                self.sync_cur_extra_id();
             }
             return;
         }
@@ -1612,8 +1720,8 @@ fn count_printable_ascii(bytes: &[u8]) -> usize {
                     if run > 0 {
                         let cr = self.cursor_row as usize;
                         let start_cc = self.cursor_col as usize;
-                        let (fg, bg, fl, hl, ul) =
-                            (self.cur_fg, self.cur_bg, self.cur_flags, self.cur_hyperlink_id, self.cur_underline_rgb565);
+                        let (fg, bg, fl, ex) =
+                            (self.cur_fg, self.cur_bg, self.cur_flags, self.cur_extra_id);
                         let row = &mut self.active_grid_mut()[cr];
                         row.dirty = true;
                         Self::clear_wide_pair_if_split(row, start_cc as i32);
@@ -1628,8 +1736,7 @@ fn count_printable_ascii(bytes: &[u8]) -> usize {
                                 fg,
                                 bg,
                                 flags: fl,
-                                reserved: hl,
-                                underline_rgb565: ul,
+                                extra_id: ex,
                             };
                         }
                         self.cursor_col += run as i32;
@@ -1730,6 +1837,7 @@ fn count_printable_ascii(bytes: &[u8]) -> usize {
                                 self.cur_bg = self.saved_bg;
                                 self.cur_flags = self.saved_flags;
                                 self.cur_underline_rgb565 = self.saved_underline_rgb565;
+                                self.sync_cur_extra_id();
                                 self.pending_wrap = false;
                             }
                             b'D' => self.line_feed(),
@@ -1920,8 +2028,10 @@ fn count_printable_ascii(bytes: &[u8]) -> usize {
         let target_y = screen_row - clamped_off;
         let target_row = self.get_row_by_logical_y(target_y);
         if let Some(cell) = target_row.cells.get(col as usize)
-            && cell.reserved > 0
-            && let Some(uri) = self.hyperlinks.get((cell.reserved - 1) as usize)
+            && cell.extra_id > 0
+            && let Some(ex) = self.cell_extras.get((cell.extra_id - 1) as usize)
+            && ex.hyperlink_id > 0
+            && let Some(uri) = self.hyperlinks.get((ex.hyperlink_id - 1) as usize)
         {
             return Some(uri.clone());
         }
@@ -2207,5 +2317,18 @@ mod tests {
         vt.process_stream(b"\x1b[?2026l");
         assert_eq!(vt.modes & MODE_SYNC_OUTPUT, 0);
         assert!(vt.consume_frame_dirty());
+    }
+
+    #[test]
+    fn vtcell_is_16_bytes_and_osc7_osc133_work() {
+        assert_eq!(std::mem::size_of::<VtCell>(), 16);
+        let mut vt = VtEngine::new(6, 40, 100, 0);
+        vt.process_stream(b"\x1b]7;file://localhost/data/data/com.mtermux/my%20dir\x07");
+        assert_eq!(vt.get_cwd(), "/data/data/com.mtermux/my dir");
+        vt.process_stream(b"\x1b]133;A\x07$ ls\r\nfile1\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ false\r\n\x1b]133;D;1\x07");
+        assert_eq!(vt.last_exit_code(), 1);
+        assert_eq!(vt.find_prompt_row(3, -1), 2);
+        assert_eq!(vt.find_prompt_row(2, -1), 0);
+        assert_eq!(vt.find_prompt_row(0, 1), 2);
     }
 }

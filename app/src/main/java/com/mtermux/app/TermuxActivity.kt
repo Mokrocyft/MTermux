@@ -2670,6 +2670,8 @@ class TermuxActivity : Activity() {
 
         private val renderDirectBuf = ByteBuffer.allocateDirect((512 * 3 + 1024 * 4) * 4).order(ByteOrder.nativeOrder())
         private val renderIntView = renderDirectBuf.asIntBuffer()
+        private val frameDirectBuf = ByteBuffer.allocateDirect(65536 * 4).order(ByteOrder.nativeOrder())
+        private val frameIntView = frameDirectBuf.asIntBuffer()
         private val dirtyRowMask = LongArray(4)
         private val rowCharBuf = CharArray(512)
         private val charBuf = CharArray(2)
@@ -3974,6 +3976,46 @@ class TermuxActivity : Activity() {
             canvas.translate(0f, effectiveRow0Y + switchSlideY)
             if (canvas.isHardwareAccelerated) {
                 val rowHeightPx = ceil(cellHeight.toDouble()).toInt()
+                var needLo = 0L
+                var needHi = 0L
+                val maxBatchRows = min(rows, 128)
+                for (r in 0 until maxBatchRows) {
+                    val screenY = effectiveRow0Y + r * cellHeight
+                    if (screenY + cellHeight < 0f || screenY > height) continue
+                    var node = nodes[r]
+                    if (node == null) {
+                        node = RenderNode("row_$r").apply { setClipToBounds(true) }
+                        nodes[r] = node
+                        valid[r] = false
+                    }
+                    if (!valid[r] || !node.hasDisplayList()) {
+                        if (r < 64) needLo = needLo or (1L shl r)
+                        else needHi = needHi or (1L shl (r - 64))
+                    }
+                }
+                if (needLo != 0L || needHi != 0L) {
+                    val packedRows = nativePackFrameDirect(
+                        -1, max(0, scrollOffset), 0, maxBatchRows, needLo, needHi, false, frameDirectBuf
+                    )
+                    var cursor = 1
+                    for (idx in 0 until packedRows) {
+                        val r = frameIntView.get(cursor)
+                        val packed = frameIntView.get(cursor + 1)
+                        val bgCount = (packed ushr 16) and 0xFFFF
+                        val glCount = packed and 0xFFFF
+                        val bgBase = cursor + 2
+                        val glBase = bgBase + bgCount * 3
+                        cursor = glBase + glCount * 4
+                        if (r in 0 until rows) {
+                            val node = nodes[r] ?: RenderNode("row_$r").apply { setClipToBounds(true) }.also { nodes[r] = it }
+                            node.setPosition(0, 0, width, rowHeightPx)
+                            val rc = node.beginRecording()
+                            drawRowFromBuffer(rc, frameIntView, bgBase, glBase, packed, 0f, true)
+                            node.endRecording()
+                            valid[r] = true
+                        }
+                    }
+                }
                 for (r in 0 until rows) {
                     val top = r * cellHeight
                     val screenY = effectiveRow0Y + top
@@ -4292,24 +4334,33 @@ class TermuxActivity : Activity() {
             top: Float,
             withDecorations: Boolean
         ) {
+            val packed = nativePackRowDirect(sessionIdx, max(0, paneScrollOffset), r, renderDirectBuf)
+            drawRowFromBuffer(rc, renderIntView, 0, 512 * 3, packed, top, withDecorations)
+        }
+
+        private fun drawRowFromBuffer(
+            rc: Canvas,
+            ints: java.nio.IntBuffer,
+            bgBase: Int,
+            glOffset: Int,
+            packed: Int,
+            top: Float,
+            withDecorations: Boolean
+        ) {
             val bottom = top + cellHeight
             val baseY = top + cellBaseline
 
-            val packed = nativePackRowDirect(sessionIdx, max(0, paneScrollOffset), r, renderDirectBuf)
             val bgCount = (packed ushr 16) and 0xFFFF
             val glCount = packed and 0xFFFF
-            val ints = renderIntView
 
             bgPaint.style = Paint.Style.FILL
             for (i in 0 until bgCount) {
-                val base = i * 3
+                val base = bgBase + i * 3
                 val startCol = ints.get(base)
                 val endCol = ints.get(base + 1)
                 bgPaint.color = ints.get(base + 2)
                 rc.drawRect(startCol * cellWidth, top, endCol * cellWidth, bottom, bgPaint)
             }
-
-            val glOffset = 512 * 3
             var lastStyleBits = -1
             var runLen = 0
             var runStartCol = 0
@@ -5295,5 +5346,11 @@ class TermuxActivity : Activity() {
         @JvmStatic external fun nativeSftpDownloadFile(host: String, port: Int, user: String, authType: Int, secret: String, jumpHost: String, remotePath: String, localDstPath: String): String
         @JvmStatic external fun nativeSftpReadBytes(host: String, port: Int, user: String, authType: Int, secret: String, jumpHost: String, remotePath: String, maxBytes: Int): ByteArray
         @JvmStatic external fun nativeSftpWriteBytes(host: String, port: Int, user: String, authType: Int, secret: String, jumpHost: String, remotePath: String, data: ByteArray, octalMode: String): Boolean
+        @JvmStatic external fun nativePackFrameDirect(sessionIdx: Int, scrollOffset: Int, startRow: Int, endRow: Int, dirtyMaskLo: Long, dirtyMaskHi: Long, forceAll: Boolean, directBuf: ByteBuffer): Int
+        @JvmStatic external fun nativeRootReadBytes(path: String, maxBytes: Int): ByteArray
+        @JvmStatic external fun nativeRootWriteBytes(path: String, data: ByteArray, octalMode: String): Boolean
+        @JvmStatic external fun nativeGetSessionCwd(sessionIdx: Int): String
+        @JvmStatic external fun nativeGetSessionLastExitCode(sessionIdx: Int): Int
+        @JvmStatic external fun nativeFindPromptRow(sessionIdx: Int, fromLogicalRow: Int, direction: Int): Int
     }
 }

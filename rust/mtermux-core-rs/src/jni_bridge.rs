@@ -17,7 +17,7 @@ use crate::{
     mtermux_rs_ping_host_ms, mtermux_rs_power_is_background, mtermux_rs_power_set_background,
     mtermux_rs_power_set_power_save, mtermux_rs_run_remote_sftp_command,
     mtermux_rs_stage_key_or_parse_filezilla, mtermux_rs_tokenize_code_syntax,
-    mtermux_rs_translate_ui, app_logic, icons, session_mgr, ssh, ssh_net, svg, vt_keys,
+    mtermux_rs_translate_ui, app_logic, icons, root_daemon, session_mgr, ssh, ssh_net, svg, vt_keys,
 };
 
 pub type JBoolean = u8;
@@ -1756,6 +1756,115 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeSftpWriteBytes(
             JNI_FALSE
         }
     }
+}
+
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativePackFrameDirect(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    session_idx: JInt,
+    scroll_offset: JInt,
+    start_row: JInt,
+    end_row: JInt,
+    dirty_mask_lo: JLong,
+    dirty_mask_hi: JLong,
+    force_all: JBoolean,
+    direct_buf: JObject,
+) -> JInt {
+    unsafe {
+        if direct_buf.is_null() {
+            return 0;
+        }
+        let get_addr: extern "C" fn(*mut JNIEnv, JObject) -> *mut c_void =
+            env_fn(env, ENV_GET_DIRECT_BUFFER_ADDRESS);
+        let get_cap: extern "C" fn(*mut JNIEnv, JObject) -> JLong =
+            env_fn(env, ENV_GET_DIRECT_BUFFER_CAPACITY);
+        let ptr_raw = get_addr(env, direct_buf);
+        let cap_bytes = get_cap(env, direct_buf);
+        if ptr_raw.is_null() || cap_bytes < 64 {
+            return 0;
+        }
+        let int_cap = (cap_bytes as usize) / 4;
+        let out_ints = std::slice::from_raw_parts_mut(ptr_raw as *mut i32, int_cap);
+        session_mgr::pack_frame_direct(
+            session_idx,
+            scroll_offset,
+            start_row,
+            end_row,
+            dirty_mask_lo,
+            dirty_mask_hi,
+            force_all != JNI_FALSE,
+            out_ints,
+        )
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeRootReadBytes(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_path: JString,
+    max_bytes: JInt,
+) -> JByteArray {
+    unsafe {
+        let path = JUtfGuard::new(env, j_path);
+        let bytes = root_daemon::read_root_file_bytes(&path.as_str(), max_bytes);
+        vec_to_jbyte_array(env, &bytes)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeRootWriteBytes(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_path: JString,
+    j_data: JByteArray,
+    j_octal_mode: JString,
+) -> JBoolean {
+    unsafe {
+        let path = JUtfGuard::new(env, j_path);
+        let data = jbyte_array_to_vec(env, j_data);
+        let octal = JUtfGuard::new(env, j_octal_mode);
+        if root_daemon::write_root_file_bytes(&path.as_str(), &data, &octal.as_str()) {
+            JNI_TRUE
+        } else {
+            JNI_FALSE
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeGetSessionCwd(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    session_idx: JInt,
+) -> JString {
+    unsafe {
+        let cwd = session_mgr::get_session_cwd(session_idx);
+        to_jstring_safe(env, &cwd)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeGetSessionLastExitCode(
+    _env: *mut JNIEnv,
+    _clazz: JClass,
+    session_idx: JInt,
+) -> JInt {
+    session_mgr::get_session_last_exit_code(session_idx)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeFindPromptRow(
+    _env: *mut JNIEnv,
+    _clazz: JClass,
+    session_idx: JInt,
+    from_logical_row: JInt,
+    direction: JInt,
+) -> JInt {
+    session_mgr::find_prompt_row(session_idx, from_logical_row, direction)
 }
 
 #[cfg(test)]

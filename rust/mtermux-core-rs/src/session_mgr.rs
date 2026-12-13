@@ -1321,6 +1321,97 @@ pub extern "C" fn mtermux_rs_mgr_pack_row_render(
     vt.pack_row_render(screen_row, scroll_offset, bg_slice, gl_slice)
 }
 
+
+/// Packs multiple dirty rows into a single contiguous `DirectByteBuffer` int stream using
+/// **1 `RwLock::read()`** acquisition and **1 JNI crossing** for the entire 120 Hz frame.
+///
+/// Layout in `out_ints`:
+///   `[packed_row_count, (screen_row, packed_counts, bg_runs[bg*3], glyphs[gl*4]) ...]`
+/// Returns the number of rows packed into `out_ints`.
+pub fn pack_frame_direct(
+    index: i32,
+    scroll_offset: i32,
+    start_row: i32,
+    end_row: i32,
+    dirty_mask_lo: i64,
+    dirty_mask_hi: i64,
+    force_all: bool,
+    out_ints: &mut [i32],
+) -> i32 {
+    if out_ints.len() < 16 {
+        return 0;
+    }
+    let s = if index < 0 { active_session() } else { session_at(index) };
+    let Some(s) = s else { return 0 };
+    let Ok(vt) = s.vt.read() else { return 0 };
+
+    let r0 = start_row.max(0);
+    let r1 = end_row.min(vt.rows).min(128);
+    if r0 >= r1 {
+        out_ints[0] = 0;
+        return 0;
+    }
+
+    let mut bg_tmp = [0i32; 256 * 3];
+    let mut gl_tmp = [0i32; 512 * 4];
+    let mut cursor = 1usize;
+    let mut row_count = 0i32;
+
+    for r in r0..r1 {
+        if !force_all {
+            let bit = if r < 64 {
+                (dirty_mask_lo >> r) & 1
+            } else {
+                (dirty_mask_hi >> (r - 64)) & 1
+            };
+            if bit == 0 {
+                continue;
+            }
+        }
+        let packed = vt.pack_row_render(r, scroll_offset, &mut bg_tmp, &mut gl_tmp);
+        let bg_count = ((packed as u32) >> 16) as usize;
+        let gl_count = (packed & 0xFFFF) as usize;
+        let needed = 2 + bg_count * 3 + gl_count * 4;
+        if cursor + needed > out_ints.len() {
+            break;
+        }
+        out_ints[cursor] = r;
+        out_ints[cursor + 1] = packed;
+        cursor += 2;
+        if bg_count > 0 {
+            let n = bg_count * 3;
+            out_ints[cursor..cursor + n].copy_from_slice(&bg_tmp[..n]);
+            cursor += n;
+        }
+        if gl_count > 0 {
+            let n = gl_count * 4;
+            out_ints[cursor..cursor + n].copy_from_slice(&gl_tmp[..n]);
+            cursor += n;
+        }
+        row_count += 1;
+    }
+    out_ints[0] = row_count;
+    row_count
+}
+
+pub fn get_session_cwd(index: i32) -> String {
+    let s = if index < 0 { active_session() } else { session_at(index) };
+    s.and_then(|x| x.vt.read().ok().map(|vt| vt.get_cwd().to_string()))
+        .unwrap_or_default()
+}
+
+pub fn get_session_last_exit_code(index: i32) -> i32 {
+    let s = if index < 0 { active_session() } else { session_at(index) };
+    s.and_then(|x| x.vt.read().ok().map(|vt| vt.last_exit_code()))
+        .unwrap_or(0)
+}
+
+pub fn find_prompt_row(index: i32, from_logical_row: i32, direction: i32) -> i32 {
+    let s = if index < 0 { active_session() } else { session_at(index) };
+    s.and_then(|x| x.vt.read().ok().map(|vt| vt.find_prompt_row(from_logical_row, direction)))
+        .unwrap_or(-1)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_set_default_cursor_shape(shape: i32) {
     let clamped = shape.clamp(0, 2);

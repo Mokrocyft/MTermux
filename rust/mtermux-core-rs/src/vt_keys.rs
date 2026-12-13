@@ -39,24 +39,53 @@ fn write_bytes(out: &mut [u8], src: &[u8]) -> usize {
     n
 }
 
+#[inline]
+fn push_byte(out: &mut [u8], pos: &mut usize, b: u8) {
+    if *pos < out.len() {
+        out[*pos] = b;
+        *pos += 1;
+    }
+}
+
+#[inline]
+fn push_u32(out: &mut [u8], pos: &mut usize, val: u32) {
+    let mut num = std::fmt::NumBuffer::new();
+    let bytes = val.format_into(&mut num).as_bytes();
+    let n = bytes.len().min(out.len().saturating_sub(*pos));
+    out[*pos..*pos + n].copy_from_slice(&bytes[..n]);
+    *pos += n;
+}
+
 fn write_csi_tilde(out: &mut [u8], code: u8, modifier: i32) -> usize {
-    let s = if modifier > 1 {
-        format!("\x1b[{code};{modifier}~")
-    } else {
-        format!("\x1b[{code}~")
-    };
-    write_bytes(out, s.as_bytes())
+    let mut pos = 0;
+    push_byte(out, &mut pos, 0x1B);
+    push_byte(out, &mut pos, b'[');
+    push_u32(out, &mut pos, code as u32);
+    if modifier > 1 {
+        push_byte(out, &mut pos, b';');
+        push_u32(out, &mut pos, modifier as u32);
+    }
+    push_byte(out, &mut pos, b'~');
+    pos
 }
 
 fn write_cursor_key(out: &mut [u8], letter: char, app_cursor: bool, modifier: i32) -> usize {
-    let s = if modifier > 1 {
-        format!("\x1b[1;{modifier}{letter}")
+    let mut pos = 0;
+    push_byte(out, &mut pos, 0x1B);
+    if modifier > 1 {
+        push_byte(out, &mut pos, b'[');
+        push_byte(out, &mut pos, b'1');
+        push_byte(out, &mut pos, b';');
+        push_u32(out, &mut pos, modifier as u32);
+        push_byte(out, &mut pos, letter as u8);
     } else if app_cursor {
-        format!("\x1bO{letter}")
+        push_byte(out, &mut pos, b'O');
+        push_byte(out, &mut pos, letter as u8);
     } else {
-        format!("\x1b[{letter}")
-    };
-    write_bytes(out, s.as_bytes())
+        push_byte(out, &mut pos, b'[');
+        push_byte(out, &mut pos, letter as u8);
+    }
+    pos
 }
 
 /// Encodes an Android `KeyEvent` into VT100/xterm bytes inside `out`. Returns byte length (0 if unhandled).
@@ -163,12 +192,16 @@ pub fn encode_key_event_kitty(
         _ => None,
     };
     if let Some(cp) = csi_u_code {
-        let s = if modifier > 1 {
-            format!("\x1b[{cp};{modifier}u")
-        } else {
-            format!("\x1b[{cp}u")
-        };
-        return write_bytes(out, s.as_bytes());
+        let mut pos = 0;
+        push_byte(out, &mut pos, 0x1B);
+        push_byte(out, &mut pos, b'[');
+        push_u32(out, &mut pos, cp);
+        if modifier > 1 {
+            push_byte(out, &mut pos, b';');
+            push_u32(out, &mut pos, modifier as u32);
+        }
+        push_byte(out, &mut pos, b'u');
+        return pos;
     }
     encode_key_event(key_code, meta_state, app_cursor, out)
 }
@@ -190,8 +223,14 @@ pub fn encode_codepoint_kitty(
         };
         let shift = (b'A' as u32..=b'Z' as u32).contains(&cp);
         let modifier = 1 + if shift { 1 } else { 0 } + if alt_down { 2 } else { 0 } + if ctrl_down { 4 } else { 0 };
-        let s = format!("\x1b[{base_cp};{modifier}u");
-        return write_bytes(out, s.as_bytes());
+        let mut pos = 0;
+        push_byte(out, &mut pos, 0x1B);
+        push_byte(out, &mut pos, b'[');
+        push_u32(out, &mut pos, base_cp);
+        push_byte(out, &mut pos, b';');
+        push_u32(out, &mut pos, modifier as u32);
+        push_byte(out, &mut pos, b'u');
+        return pos;
     }
     encode_codepoint(cp, ctrl_down, alt_down, out)
 }

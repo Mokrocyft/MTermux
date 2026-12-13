@@ -282,15 +282,23 @@ pub const SELECTION_FG: u32 = 0xFFFF_FFFF;
 pub const PREDELETE_BG: u32 = 0xFF5C_1D24;
 pub const PREDELETE_FG: u32 = 0xFFFF_DAD6;
 
-/// Terminal grid cell storing codepoint, TrueColor fg/bg, SGR flags, OSC 8 hyperlink id (`reserved`), and SGR 58 RGB565 underline color.
+/// Rare per-cell attributes (OSC 8 hyperlink id + SGR 58 RGB565 underline color),
+/// interned in `VtEngine::cell_extras` so `VtCell` stays exactly 16 bytes (4 cells per 64B cache line).
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct CellExtra {
+    pub hyperlink_id: u16,
+    pub underline_rgb565: u16,
+}
+
+/// Cache-line-aligned 16-byte terminal grid cell (4 cells per 64-byte ARM64 cache line).
+#[repr(C, align(16))]
 #[derive(Clone, Copy)]
 pub struct VtCell {
     pub codepoint: u32,
     pub fg: u32,
     pub bg: u32,
     pub flags: u16,
-    pub reserved: u16,
-    pub underline_rgb565: u16,
+    pub extra_id: u16,
 }
 
 #[inline]
@@ -343,6 +351,7 @@ pub fn find_prompt_end_col(cells: &[VtCell], cursor_col: i32) -> i32 {
 #[allow(clippy::too_many_arguments)]
 pub fn pack_row_render(
     cells: &[VtCell],
+    cell_extras: &[CellExtra],
     sel_start_col: i32,
     sel_end_col: i32,
     is_cursor_row: bool,
@@ -445,7 +454,12 @@ pub fn pack_row_render(
             out_glyphs[base] = cell.codepoint as i32;
             out_glyphs[base + 1] = ci;
             out_glyphs[base + 2] = fg as i32;
-            out_glyphs[base + 3] = ((cell.underline_rgb565 as i32) << 16) | (cell.flags as i32);
+            let ul_rgb565 = if cell.extra_id != 0 {
+                cell_extras.get((cell.extra_id - 1) as usize).map(|e| e.underline_rgb565).unwrap_or(0)
+            } else {
+                0
+            };
+            out_glyphs[base + 3] = ((ul_rgb565 as i32) << 16) | (cell.flags as i32);
             gl_count += 1;
         }
     }

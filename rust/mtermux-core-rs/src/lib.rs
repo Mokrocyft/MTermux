@@ -887,15 +887,15 @@ Description: Fast grep alternative
         assert!(env_proot.iter().any(|s| s.starts_with("PROOT_TMP_DIR=")));
 
         let cells = [
-            vt_core::VtCell { codepoint: '$' as u32, fg: 0xFFD0D6E0, bg: vt_core::DEFAULT_BG, flags: 0, reserved: 0, underline_rgb565: 0 },
-            vt_core::VtCell { codepoint: ' ' as u32, fg: 0xFFD0D6E0, bg: vt_core::DEFAULT_BG, flags: 0, reserved: 0, underline_rgb565: 0 },
-            vt_core::VtCell { codepoint: 'l' as u32, fg: 0xFFD0D6E0, bg: 0xFF112233, flags: 0, reserved: 0, underline_rgb565: 0 },
-            vt_core::VtCell { codepoint: 's' as u32, fg: 0xFFD0D6E0, bg: 0xFF112233, flags: 0, reserved: 0, underline_rgb565: 0 },
+            vt_core::VtCell { codepoint: '$' as u32, fg: 0xFFD0D6E0, bg: vt_core::DEFAULT_BG, flags: 0, extra_id: 0 },
+            vt_core::VtCell { codepoint: ' ' as u32, fg: 0xFFD0D6E0, bg: vt_core::DEFAULT_BG, flags: 0, extra_id: 0 },
+            vt_core::VtCell { codepoint: 'l' as u32, fg: 0xFFD0D6E0, bg: 0xFF112233, flags: 0, extra_id: 0 },
+            vt_core::VtCell { codepoint: 's' as u32, fg: 0xFFD0D6E0, bg: 0xFF112233, flags: 0, extra_id: 0 },
         ];
         assert_eq!(vt_core::find_prompt_end_col(&cells, 4), 2);
         let mut bg = [0i32; 30];
         let mut gl = [0i32; 40];
-        let packed = vt_core::pack_row_render(&cells, -1, -1, true, 4, 0, &mut bg, 10, &mut gl, 10);
+        let packed = vt_core::pack_row_render(&cells, &[], -1, -1, true, 4, 0, &mut bg, 10, &mut gl, 10);
         let bg_cnt = (packed >> 16) & 0xFFFF;
         let gl_cnt = packed & 0xFFFF;
         assert_eq!(bg_cnt, 1);
