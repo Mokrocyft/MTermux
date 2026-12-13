@@ -1,8 +1,14 @@
 //! Pure-Rust application helpers offloaded from Kotlin UI controllers:
 //! - Extra-keys token parser (`parse_extra_key_token`)
 //! - Human-readable byte size formatter (`format_byte_size`)
+//! - UTC timestamp formatter (`format_timestamp_utc`)
 //! - IME local-buffer diff calculator (`compute_ime_diff`)
-//! - SVG `<svg viewBox/width/height>` viewport parser (`parse_svg_viewport`)
+//! - i18n language code resolution & picker labels (`resolve_lang_code`, `language_picker_labels`)
+//! - File & SSH key classifiers (`is_image_file_name`, `detect_syntax_language_badge`, `list_ssh_vault_keys`, `detect_ssh_key_algorithm_badge`)
+
+use std::fs;
+use std::path::Path;
+use std::time::UNIX_EPOCH;
 
 /// Parses an extra-key spec token (`"LABEL::ACTION"` or shorthand like `"UP"`/`"SPACE"`).
 /// Returns `"display\taction"`.
@@ -44,6 +50,33 @@ pub fn format_byte_size(bytes: i64) -> String {
     format!("{gb:.2} GB")
 }
 
+/// Formats a Unix epoch timestamp in milliseconds as `YYYY-MM-DD HH:MM` (UTC) using
+/// Howard Hinnant's civil-from-days algorithm (zero libc timezone/SimpleDateFormat overhead).
+pub fn format_timestamp_utc(epoch_ms: i64) -> String {
+    if epoch_ms <= 0 {
+        return String::new();
+    }
+    let total_secs = epoch_ms / 1000;
+    let days = total_secs.div_euclid(86_400);
+    let secs_of_day = total_secs.rem_euclid(86_400);
+    let hour = secs_of_day / 3600;
+    let minute = (secs_of_day % 3600) / 60;
+
+    // Howard Hinnant civil_from_days
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64; // [0, 146096]
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365; // [0, 399]
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
+    let year = y + i64::from(m <= 2);
+
+    format!("{year:04}-{m:02}-{d:02} {hour:02}:{minute:02}")
+}
+
 /// Computes the minimal UTF-16 backspace count & insertion offset between `sent` and `current`.
 /// Returns `[del_count, common_u16_len, has_newline (0/1), last_nl_u16_idx]`.
 pub fn compute_ime_diff(sent: &[u16], current: &[u16], grid_len: i32) -> [i32; 4] {
@@ -76,115 +109,195 @@ pub fn compute_ime_diff(sent: &[u16], current: &[u16], grid_len: i32) -> [i32; 4
     ]
 }
 
-fn find_ascii_ci(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || needle.len() > haystack.len() {
-        return None;
-    }
-    haystack
-        .windows(needle.len())
-        .position(|w| w.eq_ignore_ascii_case(needle))
-}
-
-fn extract_attr_value<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
-    let bytes = tag.as_bytes();
-    let nbytes = name.as_bytes();
-    let mut pos = 0usize;
-    while pos + nbytes.len() < bytes.len() {
-        let rel = find_ascii_ci(&bytes[pos..], nbytes)?;
-        let idx = pos + rel;
-        let prev_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric() && bytes[idx - 1] != b'-';
-        let mut after = idx + nbytes.len();
-        if prev_ok {
-            while after < bytes.len() && bytes[after].is_ascii_whitespace() {
-                after += 1;
-            }
-            if after < bytes.len() && bytes[after] == b'=' {
-                after += 1;
-                while after < bytes.len() && bytes[after].is_ascii_whitespace() {
-                    after += 1;
-                }
-                if after < bytes.len() && (bytes[after] == b'"' || bytes[after] == b'\'') {
-                    let q = bytes[after];
-                    let start = after + 1;
-                    if let Some(end_rel) = bytes[start..].iter().position(|&b| b == q) {
-                        return tag.get(start..start + end_rel);
-                    }
-                }
+/// Resolves the active UI language code from `app_lang_pref` (`0..=10`) and system locale language.
+pub fn resolve_lang_code(app_lang_pref: i32, system_lang: &str) -> &'static str {
+    match app_lang_pref {
+        1 => "ru",
+        2 => "uk",
+        3 => "en",
+        4 => "de",
+        5 => "es",
+        6 => "fr",
+        7 => "pl",
+        8 => "pt",
+        9 => "tr",
+        10 => "zh",
+        _ => {
+            let sys = system_lang.to_ascii_lowercase();
+            if sys.starts_with("uk") {
+                "uk"
+            } else if sys.starts_with("ru") || sys.starts_with("be") || sys.starts_with("kk") {
+                "ru"
+            } else if sys.starts_with("de") {
+                "de"
+            } else if sys.starts_with("es") {
+                "es"
+            } else if sys.starts_with("fr") {
+                "fr"
+            } else if sys.starts_with("pl") {
+                "pl"
+            } else if sys.starts_with("pt") {
+                "pt"
+            } else if sys.starts_with("tr") {
+                "tr"
+            } else if sys.starts_with("zh") {
+                "zh"
+            } else {
+                "en"
             }
         }
-        pos = idx + 1;
     }
-    None
 }
 
-fn parse_leading_f32(s: &str) -> Option<f32> {
-    let s = s.trim_start();
-    let bytes = s.as_bytes();
-    let mut i = 0usize;
-    if i < bytes.len() && (bytes[i] == b'-' || bytes[i] == b'+') {
-        i += 1;
-    }
-    let mut dot = false;
-    while i < bytes.len() {
-        let c = bytes[i];
-        if c.is_ascii_digit() {
-            i += 1;
-        } else if c == b'.' && !dot {
-            dot = true;
-            i += 1;
-        } else {
-            break;
-        }
-    }
-    s.get(..i)?.parse::<f32>().ok()
-}
-
-/// Parses `<svg ...>` `viewBox`, `width`, `height` and computes bitmap dimensions.
-/// Returns `[valid (1/0), vbX, vbY, vbW, vbH, bmpW, bmpH]`.
-pub fn parse_svg_viewport(svg_text: &str, target_max_px: i32) -> [f32; 7] {
-    let Some(svg_pos) = find_ascii_ci(svg_text.as_bytes(), b"<svg") else {
-        return [0.0; 7];
+/// Returns the 11 newline-separated labels for the language picker dialog.
+pub fn language_picker_labels(active_lang: &str) -> String {
+    let auto_label = match active_lang {
+        "ru" => "Системный (Авто)",
+        "uk" => "Системна (Авто)",
+        "de" => "Systemstandard (Auto)",
+        "es" => "Predeterminado del sistema",
+        "fr" => "Par défaut du système",
+        "pl" => "Domyślny systemowy",
+        "pt" => "Padrão do sistema",
+        "tr" => "Sistem varsayılanı",
+        "zh" => "跟随系统 (自动)",
+        _ => "System default",
     };
-    let rest = &svg_text[svg_pos..];
-    let head = rest.split('>').next().unwrap_or(rest);
+    format!(
+        "{auto_label}\nРусский\nУкраїнська\nEnglish\nDeutsch\nEspañol\nFrançais\nPolski\nPortuguês\nTürkçe\n中文 (简体)"
+    )
+}
 
-    let mut vb_x = 0.0f32;
-    let mut vb_y = 0.0f32;
-    let mut vb_w: Option<f32> = None;
-    let mut vb_h: Option<f32> = None;
+/// Checks whether a filename has a supported previewable image extension.
+pub fn is_image_file_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".png")
+        || lower.ends_with(".jpg")
+        || lower.ends_with(".jpeg")
+        || lower.ends_with(".webp")
+        || lower.ends_with(".gif")
+        || lower.ends_with(".bmp")
+        || lower.ends_with(".ico")
+        || lower.ends_with(".svg")
+}
 
-    if let Some(vb) = extract_attr_value(head, "viewBox") {
-        let nums: Vec<f32> = vb
-            .split(|c: char| c.is_ascii_whitespace() || c == ',')
-            .filter(|t| !t.is_empty())
-            .filter_map(|t| t.parse::<f32>().ok())
-            .collect();
-        if nums.len() >= 4 {
-            vb_x = nums[0];
-            vb_y = nums[1];
-            vb_w = Some(nums[2]);
-            vb_h = Some(nums[3]);
-        }
-    }
-
-    let w = vb_w
-        .or_else(|| extract_attr_value(head, "width").and_then(parse_leading_f32))
-        .unwrap_or(24.0)
-        .max(1.0);
-    let h = vb_h
-        .or_else(|| extract_attr_value(head, "height").and_then(parse_leading_f32))
-        .unwrap_or(24.0)
-        .max(1.0);
-
-    let aspect = (w / h).clamp(0.1, 10.0);
-    let max_px = target_max_px.max(64) as f32;
-    let (bmp_w, bmp_h) = if aspect >= 1.0 {
-        (max_px, (max_px / aspect).round().max(64.0))
+/// Detects the human-readable syntax badge label for the code viewer header.
+pub fn detect_syntax_language_badge(name: &str) -> &'static str {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".sh")
+        || lower.ends_with(".bash")
+        || lower.ends_with(".zsh")
+        || lower == ".bashrc"
+        || lower == ".profile"
+    {
+        "Shell / Bash"
+    } else if lower.ends_with(".py") || lower.ends_with(".pyw") {
+        "Python"
+    } else if lower.ends_with(".cpp")
+        || lower.ends_with(".cc")
+        || lower.ends_with(".cxx")
+        || lower.ends_with(".hpp")
+        || lower.ends_with(".h")
+        || lower.ends_with(".c")
+    {
+        "C / C++"
+    } else if lower.ends_with(".kt") || lower.ends_with(".kts") {
+        "Kotlin"
+    } else if lower.ends_with(".rs") {
+        "Rust"
+    } else if lower.ends_with(".go") {
+        "Go"
+    } else if lower.ends_with(".java") {
+        "Java"
+    } else if lower.ends_with(".js")
+        || lower.ends_with(".ts")
+        || lower.ends_with(".jsx")
+        || lower.ends_with(".tsx")
+    {
+        "JS / TS"
+    } else if lower.ends_with(".json") {
+        "JSON"
+    } else if lower.ends_with(".yaml") || lower.ends_with(".yml") {
+        "YAML"
+    } else if lower.ends_with(".toml")
+        || lower.ends_with(".ini")
+        || lower.ends_with(".conf")
+        || lower.ends_with(".cfg")
+    {
+        "Config / INI"
+    } else if lower.ends_with(".xml")
+        || lower.ends_with(".html")
+        || lower.ends_with(".htm")
+        || lower.ends_with(".svg")
+    {
+        "XML / SVG"
+    } else if lower.ends_with(".md") || lower.ends_with(".markdown") {
+        "Markdown"
     } else {
-        ((max_px * aspect).round().max(64.0), max_px)
-    };
+        "Code"
+    }
+}
 
-    [1.0, vb_x, vb_y, w, h, bmp_w, bmp_h]
+/// Lists private SSH key files in `dir`, filtered and sorted newest-first by mtime.
+/// Returns newline-separated absolute paths.
+pub fn list_ssh_vault_keys(dir: &str) -> String {
+    let dir_path = Path::new(dir);
+    if !dir_path.exists() {
+        let _ = fs::create_dir_all(dir_path);
+    }
+    let Ok(entries) = fs::read_dir(dir_path) else {
+        return String::new();
+    };
+    let mut keys: Vec<(u128, String)> = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.')
+            || name.to_ascii_lowercase().ends_with(".pub")
+            || matches!(
+                name.as_str(),
+                "known_hosts" | "known_hosts.old" | "authorized_keys" | "config" | "environment"
+            )
+        {
+            continue;
+        }
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        keys.push((mtime, entry.path().to_string_lossy().into_owned()));
+    }
+    keys.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    keys.into_iter()
+        .map(|(_, p)| p)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Detects the SSH key algorithm badge (`ED25519` / `RSA` / `ECDSA` / `SSH KEY`) from `<priv_path>.pub` and filename.
+pub fn detect_ssh_key_algorithm_badge(priv_path: &str) -> &'static str {
+    let pub_path = format!("{priv_path}.pub");
+    let pub_txt = fs::read_to_string(&pub_path).unwrap_or_default();
+    let name_low = Path::new(priv_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if pub_txt.starts_with("ssh-ed25519") || name_low.contains("ed25519") {
+        "ED25519"
+    } else if pub_txt.starts_with("ssh-rsa") || name_low.contains("rsa") {
+        "RSA"
+    } else if pub_txt.starts_with("ecdsa-") || name_low.contains("ecdsa") {
+        "ECDSA"
+    } else {
+        "SSH KEY"
+    }
 }
 
 #[cfg(test)]
@@ -206,6 +319,13 @@ mod tests {
     }
 
     #[test]
+    fn formats_utc_timestamps() {
+        assert_eq!(format_timestamp_utc(0), "");
+        assert_eq!(format_timestamp_utc(1_700_000_000_000), "2023-11-14 22:13");
+        assert_eq!(format_timestamp_utc(1_709_164_800_000), "2024-02-29 00:00");
+    }
+
+    #[test]
     fn computes_ime_diff_cleanly() {
         let sent: Vec<u16> = "echo hi".encode_utf16().collect();
         let cur: Vec<u16> = "echo hello".encode_utf16().collect();
@@ -216,12 +336,25 @@ mod tests {
     }
 
     #[test]
-    fn parses_svg_viewbox_and_dimensions() {
-        let vp = parse_svg_viewport(r#"<svg viewBox="0 0 48 24" width="100">"#, 1024);
-        assert_eq!(vp[0], 1.0);
-        assert_eq!(vp[3], 48.0);
-        assert_eq!(vp[4], 24.0);
-        assert_eq!(vp[5], 1024.0);
-        assert_eq!(vp[6], 512.0);
+    fn resolves_languages_and_picker_labels() {
+        assert_eq!(resolve_lang_code(1, "en"), "ru");
+        assert_eq!(resolve_lang_code(0, "be"), "ru");
+        assert_eq!(resolve_lang_code(0, "uk_UA"), "uk");
+        assert_eq!(resolve_lang_code(0, "ja"), "en");
+        let raw_labels = language_picker_labels("ru");
+        let labels: Vec<&str> = raw_labels.lines().collect();
+        assert_eq!(labels.len(), 11);
+        assert_eq!(labels[0], "Системный (Авто)");
+    }
+
+    #[test]
+    fn classifies_files_and_ssh_keys() {
+        assert!(is_image_file_name("logo.SVG"));
+        assert!(!is_image_file_name("main.rs"));
+        assert_eq!(detect_syntax_language_badge("main.rs"), "Rust");
+        assert_eq!(detect_syntax_language_badge(".bashrc"), "Shell / Bash");
+        assert_eq!(detect_ssh_key_algorithm_badge("/tmp/id_ed25519"), "ED25519");
+        assert_eq!(detect_ssh_key_algorithm_badge("/tmp/my_rsa_key"), "RSA");
+        assert_eq!(detect_ssh_key_algorithm_badge("/tmp/unknown_key"), "SSH KEY");
     }
 }

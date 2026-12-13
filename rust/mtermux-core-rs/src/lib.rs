@@ -10,6 +10,7 @@ pub mod dpkg;
 pub mod fs_utils;
 pub mod geometry;
 pub mod i18n;
+pub mod icons;
 pub mod jni_bridge;
 pub mod md5;
 pub mod net_utils;

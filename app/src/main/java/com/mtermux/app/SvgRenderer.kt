@@ -8,17 +8,32 @@ import android.graphics.RectF
 import kotlin.math.min
 
 /**
- * Native SVG preview renderer (path & color parsing runs in Rust `svg.rs`).
+ * Thin Android Bitmap/Canvas executor for SVG previews.
+ * All XML tag, attribute, viewport, CSS color, and `<path d>` parsing runs in pure Rust (`svg.rs`).
  */
 object SvgRenderer {
-    fun parseSvgColor(raw: String?, fallback: Int): Int =
-        TermuxActivity.nativeParseSvgColor(raw.orEmpty(), fallback)
+    fun renderSvgBytesToBitmap(svgBytes: ByteArray, defaultAccent: Int, targetMaxPx: Int = 1024): Bitmap? {
+        val svgText = try { String(svgBytes, Charsets.UTF_8) } catch (_: Throwable) { return null }
+        val cmds = TermuxActivity.nativeParseSvgDocument(svgText, defaultAccent, targetMaxPx)
+        if (cmds.size < 7 || cmds[0] == 0f) return null
 
-    fun parseSvgPathData(d: String): Path {
+        val vbX = cmds[1]; val vbY = cmds[2]; val vbW = cmds[3]; val vbH = cmds[4]
+        val bmpW = cmds[5].toInt().coerceAtLeast(64); val bmpH = cmds[6].toInt().coerceAtLeast(64)
+
+        val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val scale = min(bmpW / vbW, bmpH / vbH)
+        canvas.translate((bmpW - vbW * scale) * 0.5f - vbX * scale, (bmpH - vbH * scale) * 0.5f - vbY * scale)
+        canvas.scale(scale, scale)
+
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
         val path = Path()
-        val cmds = TermuxActivity.nativeParseSvgPath(d)
-        var i = 0
+        val rect = RectF()
         val n = cmds.size
+        var i = 7
         while (i < n) {
             when (cmds[i].toInt()) {
                 0 -> {
@@ -31,9 +46,7 @@ object SvgRenderer {
                 }
                 2 -> {
                     if (i + 6 < n) path.cubicTo(
-                        cmds[i + 1], cmds[i + 2],
-                        cmds[i + 3], cmds[i + 4],
-                        cmds[i + 5], cmds[i + 6],
+                        cmds[i + 1], cmds[i + 2], cmds[i + 3], cmds[i + 4], cmds[i + 5], cmds[i + 6]
                     )
                     i += 7
                 }
@@ -45,85 +58,49 @@ object SvgRenderer {
                     path.close()
                     i += 1
                 }
+                5 -> {
+                    if (i + 5 < n) {
+                        val x = cmds[i + 1]; val y = cmds[i + 2]
+                        val rx = cmds[i + 5]
+                        rect.set(x, y, x + cmds[i + 3], y + cmds[i + 4])
+                        path.addRoundRect(rect, rx, rx, Path.Direction.CW)
+                    }
+                    i += 6
+                }
+                6 -> {
+                    if (i + 3 < n) path.addCircle(cmds[i + 1], cmds[i + 2], cmds[i + 3], Path.Direction.CW)
+                    i += 4
+                }
+                7 -> {
+                    if (i + 4 < n) {
+                        val cx = cmds[i + 1]; val cy = cmds[i + 2]
+                        val rx = cmds[i + 3]; val ry = cmds[i + 4]
+                        rect.set(cx - rx, cy - ry, cx + rx, cy + ry)
+                        path.addOval(rect, Path.Direction.CW)
+                    }
+                    i += 5
+                }
+                8 -> {
+                    if (i + 5 < n) {
+                        val fillCol = (cmds[i + 1].toInt() shl 16) or (cmds[i + 2].toInt() and 0xFFFF)
+                        val strokeCol = (cmds[i + 3].toInt() shl 16) or (cmds[i + 4].toInt() and 0xFFFF)
+                        val strokeW = cmds[i + 5]
+                        if (fillCol != 0) {
+                            paint.style = Paint.Style.FILL
+                            paint.color = fillCol
+                            canvas.drawPath(path, paint)
+                        }
+                        if (strokeCol != 0) {
+                            paint.style = Paint.Style.STROKE
+                            paint.strokeWidth = strokeW
+                            paint.color = strokeCol
+                            canvas.drawPath(path, paint)
+                        }
+                        path.reset()
+                    }
+                    i += 6
+                }
                 else -> break
-            }
-        }
-        return path
-    }
-
-    fun renderSvgBytesToBitmap(svgBytes: ByteArray, defaultAccent: Int, targetMaxPx: Int = 1024): Bitmap? {
-        val svgText = try { String(svgBytes, Charsets.UTF_8) } catch (_: Throwable) { return null }
-        val vp = TermuxActivity.nativeParseSvgViewport(svgText, targetMaxPx)
-        if (vp.size < 7 || vp[0] == 0f) return null
-        val vbX = vp[1]; val vbY = vp[2]; val vbW = vp[3]; val vbH = vp[4]
-        val bmpW = vp[5].toInt().coerceAtLeast(64); val bmpH = vp[6].toInt().coerceAtLeast(64)
-
-        val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val scale = min(bmpW / vbW, bmpH / vbH)
-        canvas.translate((bmpW - vbW * scale) * 0.5f - vbX * scale, (bmpH - vbH * scale) * 0.5f - vbY * scale)
-        canvas.scale(scale, scale)
-
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-        val tagRegex = Regex("<(path|rect|circle|ellipse|line)\\b([^>]*)/?>", RegexOption.IGNORE_CASE)
-        fun attrVal(attrs: String, name: String): String? =
-            Regex("\\b$name\\s*=\\s*[\"']([^\"']*)[\"']", RegexOption.IGNORE_CASE).find(attrs)?.groupValues?.getOrNull(1)
-
-        val rootFill = attrVal(svgText.substringBefore(">"), "fill")
-        val rootStroke = attrVal(svgText.substringBefore(">"), "stroke")
-
-        for (m in tagRegex.findAll(svgText)) {
-            val tag = m.groupValues[1].lowercase()
-            val attrs = m.groupValues[2]
-            val p = when (tag) {
-                "path" -> parseSvgPathData(attrVal(attrs, "d").orEmpty())
-                "rect" -> Path().apply {
-                    val x = attrVal(attrs, "x")?.toFloatOrNull() ?: 0f
-                    val y = attrVal(attrs, "y")?.toFloatOrNull() ?: 0f
-                    val w = attrVal(attrs, "width")?.toFloatOrNull() ?: 0f
-                    val h = attrVal(attrs, "height")?.toFloatOrNull() ?: 0f
-                    val rx = attrVal(attrs, "rx")?.toFloatOrNull() ?: 0f
-                    if (w > 0f && h > 0f) addRoundRect(RectF(x, y, x + w, y + h), rx, rx, Path.Direction.CW)
-                }
-                "circle" -> Path().apply {
-                    val cx = attrVal(attrs, "cx")?.toFloatOrNull() ?: 0f
-                    val cy = attrVal(attrs, "cy")?.toFloatOrNull() ?: 0f
-                    val r = attrVal(attrs, "r")?.toFloatOrNull() ?: 0f
-                    if (r > 0f) addCircle(cx, cy, r, Path.Direction.CW)
-                }
-                "ellipse" -> Path().apply {
-                    val cx = attrVal(attrs, "cx")?.toFloatOrNull() ?: 0f
-                    val cy = attrVal(attrs, "cy")?.toFloatOrNull() ?: 0f
-                    val rx = attrVal(attrs, "rx")?.toFloatOrNull() ?: 0f
-                    val ry = attrVal(attrs, "ry")?.toFloatOrNull() ?: 0f
-                    if (rx > 0f && ry > 0f) addOval(RectF(cx - rx, cy - ry, cx + rx, cy + ry), Path.Direction.CW)
-                }
-                "line" -> Path().apply {
-                    moveTo(attrVal(attrs, "x1")?.toFloatOrNull() ?: 0f, attrVal(attrs, "y1")?.toFloatOrNull() ?: 0f)
-                    lineTo(attrVal(attrs, "x2")?.toFloatOrNull() ?: 0f, attrVal(attrs, "y2")?.toFloatOrNull() ?: 0f)
-                }
-                else -> null
-            } ?: continue
-
-            val fillRaw = attrVal(attrs, "fill") ?: rootFill
-            val strokeRaw = attrVal(attrs, "stroke") ?: rootStroke
-            val fillCol = if (fillRaw == null && strokeRaw == null) defaultAccent else parseSvgColor(fillRaw, defaultAccent)
-            val strokeCol = parseSvgColor(strokeRaw, 0)
-            val strokeW = attrVal(attrs, "stroke-width")?.toFloatOrNull() ?: 1.8f
-
-            if (fillCol != 0) {
-                paint.style = Paint.Style.FILL
-                paint.color = fillCol
-                canvas.drawPath(p, paint)
-            }
-            if (strokeCol != 0) {
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = strokeW
-                paint.color = strokeCol
-                canvas.drawPath(p, paint)
             }
         }
         return bmp

@@ -5,9 +5,6 @@ import com.mtermux.app.TermuxActivity.Companion.nativeBuildSshCommand
 import com.mtermux.app.TermuxActivity.Companion.nativeExecRemoteSftp
 import com.mtermux.app.TermuxActivity.Companion.nativeGetInstalledPackages
 import com.mtermux.app.TermuxActivity.Companion.nativeSendText
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 internal fun TermuxActivity.encryptSshSecret(plain: String): String = SshCryptoStore.encryptSecret(plain)
 internal fun TermuxActivity.decryptSshSecret(stored: String): String = SshCryptoStore.decryptSecret(stored)
@@ -130,14 +127,7 @@ internal fun TermuxActivity.runRemoteSftp(server: SshServerProfile, remoteShComm
 
 internal fun TermuxActivity.formatSize(bytes: Long): String = TermuxActivity.nativeFormatByteSize(bytes)
 
-internal fun TermuxActivity.formatTimestamp(epochMs: Long): String {
-    if (epochMs <= 0L) return ""
-    return try {
-        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(epochMs))
-    } catch (_: Throwable) {
-        ""
-    }
-}
+internal fun TermuxActivity.formatTimestamp(epochMs: Long): String = TermuxActivity.nativeFormatTimestamp(epochMs)
 
 internal fun TermuxActivity.parseInstalledDpkgPackages(): List<DpkgPackageInfo> {
     val raw = nativeGetInstalledPackages()

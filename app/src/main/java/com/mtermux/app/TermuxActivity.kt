@@ -5281,13 +5281,19 @@ class TermuxActivity : Activity() {
         ): Int
 
         @JvmStatic external fun nativeTokenizeCodeSyntax(codeStr: String, fileNameStr: String): IntArray
-        @JvmStatic external fun nativeParseSvgPath(pathD: String): FloatArray
-        @JvmStatic external fun nativeParseSvgColor(raw: String, fallback: Int): Int
+        @JvmStatic external fun nativeParseSvgDocument(svgText: String, defaultAccent: Int, targetMaxPx: Int): FloatArray
         @JvmStatic external fun nativeResolveShortcut(keyCode: Int, ctrl: Boolean, alt: Boolean, shift: Boolean): Int
         @JvmStatic external fun nativeParseExtraKeyToken(raw: String): String
         @JvmStatic external fun nativeFormatByteSize(bytes: Long): String
         @JvmStatic external fun nativeShellEscapeSingle(input: String): String
         @JvmStatic external fun nativeComputeImeDiff(sent: String, current: String, gridLen: Int): IntArray
-        @JvmStatic external fun nativeParseSvgViewport(svgText: String, targetMaxPx: Int): FloatArray
+        @JvmStatic external fun nativeGetM3IconCommands(iconOrdinal: Int): FloatArray
+        @JvmStatic external fun nativeResolveLangCode(appLangPref: Int, systemLang: String): String
+        @JvmStatic external fun nativeLanguagePickerLabels(activeLangCode: String): String
+        @JvmStatic external fun nativeFormatTimestamp(epochMs: Long): String
+        @JvmStatic external fun nativeIsImageFileName(name: String): Boolean
+        @JvmStatic external fun nativeDetectSyntaxLanguageBadge(name: String): String
+        @JvmStatic external fun nativeListSshVaultKeys(dirPath: String): String
+        @JvmStatic external fun nativeDetectSshKeyAlgorithmBadge(privPath: String): String
     }
 }

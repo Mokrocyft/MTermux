@@ -26,65 +26,21 @@ import com.mtermux.app.TermuxActivity.Companion.nativeTokenizeCodeSyntax
 
 // Extracted Code Editor, Image Viewer, and SSH Vault/File helper functions from WorkspaceHubController.kt
 
-internal fun isImageFileName(name: String): Boolean {
-    val lower = name.lowercase()
-    return lower.endsWith(".png") ||
-        lower.endsWith(".jpg") ||
-        lower.endsWith(".jpeg") ||
-        lower.endsWith(".webp") ||
-        lower.endsWith(".gif") ||
-        lower.endsWith(".bmp") ||
-        lower.endsWith(".ico") ||
-        lower.endsWith(".svg")
-}
+internal fun isImageFileName(name: String): Boolean =
+    TermuxActivity.nativeIsImageFileName(name)
 
-internal fun detectSyntaxLanguageBadge(name: String): String {
-    val lower = name.lowercase()
-    return when {
-        lower.endsWith(".sh") || lower.endsWith(".bash") || lower.endsWith(".zsh") || lower == ".bashrc" || lower == ".profile" -> "Shell / Bash"
-        lower.endsWith(".py") || lower.endsWith(".pyw") -> "Python"
-        lower.endsWith(".cpp") || lower.endsWith(".cc") || lower.endsWith(".cxx") || lower.endsWith(".hpp") || lower.endsWith(".h") || lower.endsWith(".c") -> "C / C++"
-        lower.endsWith(".kt") || lower.endsWith(".kts") -> "Kotlin"
-        lower.endsWith(".rs") -> "Rust"
-        lower.endsWith(".go") -> "Go"
-        lower.endsWith(".java") -> "Java"
-        lower.endsWith(".js") || lower.endsWith(".ts") || lower.endsWith(".jsx") || lower.endsWith(".tsx") -> "JS / TS"
-        lower.endsWith(".json") -> "JSON"
-        lower.endsWith(".yaml") || lower.endsWith(".yml") -> "YAML"
-        lower.endsWith(".toml") || lower.endsWith(".ini") || lower.endsWith(".conf") || lower.endsWith(".cfg") -> "Config / INI"
-        lower.endsWith(".xml") || lower.endsWith(".html") || lower.endsWith(".htm") || lower.endsWith(".svg") -> "XML / SVG"
-        lower.endsWith(".md") || lower.endsWith(".markdown") -> "Markdown"
-        else -> "Code"
-    }
-}
+internal fun detectSyntaxLanguageBadge(name: String): String =
+    TermuxActivity.nativeDetectSyntaxLanguageBadge(name)
 
-private val sshVaultDir = File("/data/data/com.mtermux/file/home/.ssh")
+private const val SSH_VAULT_DIR_PATH = "/data/data/com.mtermux/file/home/.ssh"
 
 internal fun listSshVaultPrivateKeys(): List<File> {
-    if (!sshVaultDir.exists()) sshVaultDir.mkdirs()
-    val ignoredNames = setOf("known_hosts", "known_hosts.old", "authorized_keys", "config", "environment")
-    return sshVaultDir.listFiles()
-        ?.filter { f ->
-            f.isFile &&
-                !f.name.endsWith(".pub", ignoreCase = true) &&
-                !f.name.startsWith(".") &&
-                f.name !in ignoredNames
-        }
-        ?.sortedByDescending { it.lastModified() }
-        ?: emptyList()
+    val raw = TermuxActivity.nativeListSshVaultKeys(SSH_VAULT_DIR_PATH)
+    return if (raw.isEmpty()) emptyList() else raw.split("\n").map(::File)
 }
 
-internal fun detectSshKeyAlgorithmBadge(privFile: File): String {
-    val pubFile = File(privFile.parentFile, "${privFile.name}.pub")
-    val pubTxt = try { if (pubFile.exists()) pubFile.readText() else "" } catch (_: Throwable) { "" }
-    val nameLow = privFile.name.lowercase()
-    return when {
-        pubTxt.startsWith("ssh-ed25519") || nameLow.contains("ed25519") -> "ED25519"
-        pubTxt.startsWith("ssh-rsa") || nameLow.contains("rsa") -> "RSA"
-        pubTxt.startsWith("ecdsa-") || nameLow.contains("ecdsa") -> "ECDSA"
-        else -> "SSH KEY"
-    }
-}
+internal fun detectSshKeyAlgorithmBadge(privFile: File): String =
+    TermuxActivity.nativeDetectSshKeyAlgorithmBadge(privFile.absolutePath)
 
 internal fun TermuxActivity.openCodeViewerAndEditorSubPage(
     fileName: String,

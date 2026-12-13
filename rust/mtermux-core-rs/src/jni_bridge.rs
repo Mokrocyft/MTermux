@@ -17,7 +17,7 @@ use crate::{
     mtermux_rs_ping_host_ms, mtermux_rs_power_is_background, mtermux_rs_power_set_background,
     mtermux_rs_power_set_power_save, mtermux_rs_run_remote_sftp_command,
     mtermux_rs_stage_key_or_parse_filezilla, mtermux_rs_tokenize_code_syntax,
-    mtermux_rs_translate_ui, app_logic, session_mgr, ssh, svg, vt_keys,
+    mtermux_rs_translate_ui, app_logic, icons, session_mgr, ssh, svg, vt_keys,
 };
 
 pub type JBoolean = u8;
@@ -1369,28 +1369,17 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeTokenizeCodeSyntax(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeParseSvgPath(
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeParseSvgDocument(
     env: *mut JNIEnv,
     _clazz: JClass,
-    j_path_d: JString,
+    j_svg: JString,
+    default_accent: JInt,
+    target_max_px: JInt,
 ) -> JFloatArray {
     unsafe {
-        let d = JUtfGuard::new(env, j_path_d);
-        let cmds = svg::parse_svg_path_data(&d.as_str());
+        let svg_text = JUtfGuard::new(env, j_svg);
+        let cmds = svg::parse_svg_document(&svg_text.as_str(), default_accent, target_max_px);
         new_float_array_from_slice(env, &cmds)
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeParseSvgColor(
-    env: *mut JNIEnv,
-    _clazz: JClass,
-    j_raw: JString,
-    fallback: JInt,
-) -> JInt {
-    unsafe {
-        let raw = JUtfGuard::new(env, j_raw);
-        svg::parse_svg_color(&raw.as_str(), fallback)
     }
 }
 
@@ -1480,16 +1469,104 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeComputeImeDiff(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeParseSvgViewport(
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeGetM3IconCommands(
     env: *mut JNIEnv,
     _clazz: JClass,
-    j_svg: JString,
-    target_max_px: JInt,
+    icon_ordinal: JInt,
 ) -> JFloatArray {
+    let cmds = icons::build_m3_icon_commands(icon_ordinal);
+    unsafe { new_float_array_from_slice(env, &cmds) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeResolveLangCode(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    app_lang_pref: JInt,
+    j_sys_lang: JString,
+) -> JString {
     unsafe {
-        let svg_text = JUtfGuard::new(env, j_svg);
-        let vp = app_logic::parse_svg_viewport(&svg_text.as_str(), target_max_px);
-        new_float_array_from_slice(env, &vp)
+        let sys = JUtfGuard::new(env, j_sys_lang);
+        let code = app_logic::resolve_lang_code(app_lang_pref, &sys.as_str());
+        to_jstring_safe(env, code)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeLanguagePickerLabels(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_active_lang: JString,
+) -> JString {
+    unsafe {
+        let lang = JUtfGuard::new(env, j_active_lang);
+        let labels = app_logic::language_picker_labels(&lang.as_str());
+        to_jstring_safe(env, &labels)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeFormatTimestamp(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    epoch_ms: JLong,
+) -> JString {
+    let formatted = app_logic::format_timestamp_utc(epoch_ms);
+    unsafe { to_jstring_safe(env, &formatted) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeIsImageFileName(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_name: JString,
+) -> JBoolean {
+    unsafe {
+        let name = JUtfGuard::new(env, j_name);
+        if app_logic::is_image_file_name(&name.as_str()) {
+            JNI_TRUE
+        } else {
+            JNI_FALSE
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeDetectSyntaxLanguageBadge(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_name: JString,
+) -> JString {
+    unsafe {
+        let name = JUtfGuard::new(env, j_name);
+        let badge = app_logic::detect_syntax_language_badge(&name.as_str());
+        to_jstring_safe(env, badge)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeListSshVaultKeys(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_dir: JString,
+) -> JString {
+    unsafe {
+        let dir = JUtfGuard::new(env, j_dir);
+        let list = app_logic::list_ssh_vault_keys(&dir.as_str());
+        to_jstring_safe(env, &list)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeDetectSshKeyAlgorithmBadge(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_priv_path: JString,
+) -> JString {
+    unsafe {
+        let path = JUtfGuard::new(env, j_priv_path);
+        let badge = app_logic::detect_ssh_key_algorithm_badge(&path.as_str());
+        to_jstring_safe(env, badge)
     }
 }
 
