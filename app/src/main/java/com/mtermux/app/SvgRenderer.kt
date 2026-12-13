@@ -6,7 +6,6 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 /**
  * Native SVG preview renderer (path & color parsing runs in Rust `svg.rs`).
@@ -54,19 +53,10 @@ object SvgRenderer {
 
     fun renderSvgBytesToBitmap(svgBytes: ByteArray, defaultAccent: Int, targetMaxPx: Int = 1024): Bitmap? {
         val svgText = try { String(svgBytes, Charsets.UTF_8) } catch (_: Throwable) { return null }
-        if (!svgText.contains("<svg", ignoreCase = true)) return null
-        val vbMatch = Regex("viewBox\\s*=\\s*[\"']\\s*([-\\d.]+)[,\\s]+([-\\d.]+)[,\\s]+([\\d.]+)[,\\s]+([\\d.]+)\\s*[\"']", RegexOption.IGNORE_CASE).find(svgText)
-        val wMatch = Regex("\\bwidth\\s*=\\s*[\"']\\s*([\\d.]+)", RegexOption.IGNORE_CASE).find(svgText)
-        val hMatch = Regex("\\bheight\\s*=\\s*[\"']\\s*([\\d.]+)", RegexOption.IGNORE_CASE).find(svgText)
-
-        val vbX = vbMatch?.groupValues?.getOrNull(1)?.toFloatOrNull() ?: 0f
-        val vbY = vbMatch?.groupValues?.getOrNull(2)?.toFloatOrNull() ?: 0f
-        val vbW = (vbMatch?.groupValues?.getOrNull(3)?.toFloatOrNull() ?: wMatch?.groupValues?.getOrNull(1)?.toFloatOrNull() ?: 24f).coerceAtLeast(1f)
-        val vbH = (vbMatch?.groupValues?.getOrNull(4)?.toFloatOrNull() ?: hMatch?.groupValues?.getOrNull(1)?.toFloatOrNull() ?: 24f).coerceAtLeast(1f)
-
-        val aspect = (vbW / vbH).coerceIn(0.1f, 10f)
-        val bmpW = if (aspect >= 1f) targetMaxPx else (targetMaxPx * aspect).roundToInt().coerceAtLeast(64)
-        val bmpH = if (aspect >= 1f) (targetMaxPx / aspect).roundToInt().coerceAtLeast(64) else targetMaxPx
+        val vp = TermuxActivity.nativeParseSvgViewport(svgText, targetMaxPx)
+        if (vp.size < 7 || vp[0] == 0f) return null
+        val vbX = vp[1]; val vbY = vp[2]; val vbW = vp[3]; val vbH = vp[4]
+        val bmpW = vp[5].toInt().coerceAtLeast(64); val bmpH = vp[6].toInt().coerceAtLeast(64)
 
         val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)

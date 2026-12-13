@@ -25,22 +25,9 @@ import com.mtermux.app.TermuxActivity.Companion.nativeGetModifierMask
 import com.mtermux.app.TermuxActivity.Companion.nativeSendText
 
 internal fun TermuxActivity.parseKeyToken(rawToken: String): Pair<String, String> {
-    val trimmed = rawToken.trim()
-    val sepIdx = trimmed.indexOf("::")
-    if (sepIdx > 0 && sepIdx + 2 < trimmed.length) {
-        val disp = trimmed.substring(0, sepIdx).trim()
-        val act = trimmed.substring(sepIdx + 2).trim()
-        return disp to act
-    }
-    val disp = when (trimmed.uppercase()) {
-        "UP" -> "▲"
-        "DOWN" -> "▼"
-        "LEFT" -> "◀"
-        "RIGHT" -> "▶"
-        "SPACE" -> "SPC"
-        else -> trimmed
-    }
-    return disp to disp
+    val parsed = TermuxActivity.nativeParseExtraKeyToken(rawToken)
+    val tab = parsed.indexOf('\t')
+    return if (tab >= 0) parsed.substring(0, tab) to parsed.substring(tab + 1) else parsed to parsed
 }
 
 internal fun TermuxActivity.restLeftR(baseR: Float, outerR: Float, morphT: Float): Float =

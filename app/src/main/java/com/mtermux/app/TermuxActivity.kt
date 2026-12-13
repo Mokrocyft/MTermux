@@ -4705,47 +4705,28 @@ class TermuxActivity : Activity() {
                     return
                 }
                 val currentStr = localBuffer.toString()
-                val lastNl = max(currentStr.lastIndexOf('\n'), currentStr.lastIndexOf('\r'))
-                if (lastNl >= 0) {
-                    // Contains newline: send everything added after terminalSentLine
-                    val common = commonPrefixLength(terminalSentLine, currentStr)
-                    val delCount = (terminalSentLine.length - common).coerceAtLeast(0)
-                    for (i in 0 until delCount) {
-                        nativeSendKeyEvent(KeyEvent.KEYCODE_DEL, 0, 0)
-                    }
-                    val toAdd = currentStr.substring(common)
-                    if (toAdd.isNotEmpty()) nativeSendText(toAdd, toAdd.length > 1)
-                    val tail = if (lastNl + 1 < currentStr.length) currentStr.substring(lastNl + 1) else ""
-                    localBuffer.clear()
-                    localBuffer.append(tail)
-                    Selection.setSelection(localBuffer, localBuffer.length)
-                    terminalSentLine = tail
-                    lastLocalEditUptimeMs = SystemClock.uptimeMillis()
-                    notifySelectionUpdate()
-                    return
-                }
-
-                val common = commonPrefixLength(terminalSentLine, currentStr)
-                val gridLine = nativeGetInputLineBeforeCursor()
-                val maxSafeDel = max(terminalSentLine.length, gridLine.length)
-                val delCount = safeClampInt(terminalSentLine.length - common, 0, max(0, maxSafeDel))
+                val gridLen = nativeGetInputLineBeforeCursor().length
+                val diff = nativeComputeImeDiff(terminalSentLine, currentStr, gridLen)
+                val delCount = diff[0]
+                val common = diff[1]
+                val hasNl = diff[2] != 0
+                val lastNl = diff[3]
                 for (i in 0 until delCount) {
                     nativeSendKeyEvent(KeyEvent.KEYCODE_DEL, 0, 0)
                 }
                 val toAdd = currentStr.substring(common)
                 if (toAdd.isNotEmpty()) nativeSendText(toAdd, toAdd.length > 1)
-                terminalSentLine = currentStr
+                if (hasNl) {
+                    val tail = if (lastNl + 1 < currentStr.length) currentStr.substring(lastNl + 1) else ""
+                    localBuffer.clear()
+                    localBuffer.append(tail)
+                    Selection.setSelection(localBuffer, localBuffer.length)
+                    terminalSentLine = tail
+                } else {
+                    terminalSentLine = currentStr
+                }
                 lastLocalEditUptimeMs = SystemClock.uptimeMillis()
                 notifySelectionUpdate()
-            }
-
-            private fun commonPrefixLength(a: String, b: String): Int {
-                val n = min(a.length, b.length)
-                var i = 0
-                while (i < n && a[i] == b[i]) {
-                    i++
-                }
-                return i
             }
 
             private fun activeOrRecentPreDeleteCount(): Int {
@@ -5299,10 +5280,14 @@ class TermuxActivity : Activity() {
             outGlyphs: IntArray
         ): Int
 
-        @JvmStatic
-        external fun nativeTokenizeCodeSyntax(codeStr: String, fileNameStr: String): IntArray
-        external fun nativeParseSvgPath(pathD: String): FloatArray
-        external fun nativeParseSvgColor(raw: String, fallback: Int): Int
-        external fun nativeResolveShortcut(keyCode: Int, ctrl: Boolean, alt: Boolean, shift: Boolean): Int
+        @JvmStatic external fun nativeTokenizeCodeSyntax(codeStr: String, fileNameStr: String): IntArray
+        @JvmStatic external fun nativeParseSvgPath(pathD: String): FloatArray
+        @JvmStatic external fun nativeParseSvgColor(raw: String, fallback: Int): Int
+        @JvmStatic external fun nativeResolveShortcut(keyCode: Int, ctrl: Boolean, alt: Boolean, shift: Boolean): Int
+        @JvmStatic external fun nativeParseExtraKeyToken(raw: String): String
+        @JvmStatic external fun nativeFormatByteSize(bytes: Long): String
+        @JvmStatic external fun nativeShellEscapeSingle(input: String): String
+        @JvmStatic external fun nativeComputeImeDiff(sent: String, current: String, gridLen: Int): IntArray
+        @JvmStatic external fun nativeParseSvgViewport(svgText: String, targetMaxPx: Int): FloatArray
     }
 }

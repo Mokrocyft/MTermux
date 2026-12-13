@@ -17,7 +17,7 @@ use crate::{
     mtermux_rs_ping_host_ms, mtermux_rs_power_is_background, mtermux_rs_power_set_background,
     mtermux_rs_power_set_power_save, mtermux_rs_run_remote_sftp_command,
     mtermux_rs_stage_key_or_parse_filezilla, mtermux_rs_tokenize_code_syntax,
-    mtermux_rs_translate_ui, session_mgr, svg, vt_keys,
+    mtermux_rs_translate_ui, app_logic, session_mgr, ssh, svg, vt_keys,
 };
 
 pub type JBoolean = u8;
@@ -323,7 +323,8 @@ extern "C" fn notify_surface_from_native() {
         if !local_view.is_null() && !mid.is_null() {
             let call_void_a: extern "C" fn(*mut JNIEnv, JObject, JMethodId, *const JValue) =
                 env_fn(env, ENV_CALL_VOID_METHOD_A);
-            call_void_a(env, local_view, mid, ptr::null());
+            let empty_args = JValue { j: 0 };
+            call_void_a(env, local_view, mid, &empty_args);
             let exc_check: extern "C" fn(*mut JNIEnv) -> JBoolean =
                 env_fn(env, ENV_EXCEPTION_CHECK);
             if exc_check(env) != JNI_FALSE {
@@ -439,6 +440,13 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeRegisterSurface(
                     c"postInvalidateOnAnimation".as_ptr(),
                     c"()V".as_ptr(),
                 ) as usize;
+                let exc_check: extern "C" fn(*mut JNIEnv) -> JBoolean =
+                    env_fn(env, ENV_EXCEPTION_CHECK);
+                if exc_check(env) != JNI_FALSE {
+                    let exc_clear: extern "C" fn(*mut JNIEnv) = env_fn(env, ENV_EXCEPTION_CLEAR);
+                    exc_clear(env);
+                    guard.post_invalidate_id = 0;
+                }
                 del_local(env, cls);
             }
         }
@@ -1401,6 +1409,88 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeResolveShortcut(
         alt != JNI_FALSE,
         shift != JNI_FALSE,
     )
+}
+
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeParseExtraKeyToken(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_raw: JString,
+) -> JString {
+    unsafe {
+        let raw = JUtfGuard::new(env, j_raw);
+        let out = app_logic::parse_extra_key_token(&raw.as_str());
+        to_jstring_safe(env, &out)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeFormatByteSize(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    bytes: JLong,
+) -> JString {
+    let out = app_logic::format_byte_size(bytes);
+    unsafe { to_jstring_safe(env, &out) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeShellEscapeSingle(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_input: JString,
+) -> JString {
+    unsafe {
+        let inp = JUtfGuard::new(env, j_input);
+        let out = ssh::shell_escape_single(&inp.as_str());
+        to_jstring_safe(env, &out)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeComputeImeDiff(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_sent: JString,
+    j_current: JString,
+    grid_len: JInt,
+) -> JIntArray {
+    unsafe {
+        let get_str_len: extern "C" fn(*mut JNIEnv, JString) -> JSize =
+            env_fn(env, ENV_GET_STRING_LENGTH);
+        let get_chars: extern "C" fn(*mut JNIEnv, JString, *mut JBoolean) -> *const JChar =
+            env_fn(env, ENV_GET_STRING_CHARS);
+        let rel_chars: extern "C" fn(*mut JNIEnv, JString, *const JChar) =
+            env_fn(env, ENV_RELEASE_STRING_CHARS);
+
+        let sent_len = if j_sent.is_null() { 0 } else { get_str_len(env, j_sent).max(0) as usize };
+        let cur_len = if j_current.is_null() { 0 } else { get_str_len(env, j_current).max(0) as usize };
+        let sent_ptr = if sent_len > 0 { get_chars(env, j_sent, ptr::null_mut()) } else { ptr::null() };
+        let cur_ptr = if cur_len > 0 { get_chars(env, j_current, ptr::null_mut()) } else { ptr::null() };
+
+        let sent_slice = if !sent_ptr.is_null() { std::slice::from_raw_parts(sent_ptr, sent_len) } else { &[] };
+        let cur_slice = if !cur_ptr.is_null() { std::slice::from_raw_parts(cur_ptr, cur_len) } else { &[] };
+        let diff = app_logic::compute_ime_diff(sent_slice, cur_slice, grid_len);
+
+        if !cur_ptr.is_null() { rel_chars(env, j_current, cur_ptr); }
+        if !sent_ptr.is_null() { rel_chars(env, j_sent, sent_ptr); }
+        new_int_array_from_slice(env, &diff)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeParseSvgViewport(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_svg: JString,
+    target_max_px: JInt,
+) -> JFloatArray {
+    unsafe {
+        let svg_text = JUtfGuard::new(env, j_svg);
+        let vp = app_logic::parse_svg_viewport(&svg_text.as_str(), target_max_px);
+        new_float_array_from_slice(env, &vp)
+    }
 }
 
 #[cfg(test)]

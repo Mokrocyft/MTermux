@@ -76,7 +76,7 @@ internal fun TermuxActivity.saveSshServers(servers: List<SshServerProfile>) {
     prefs.edit().putString("ssh_servers_v3", serialized).apply()
 }
 
-internal fun TermuxActivity.shellEscapeSingle(s: String): String = "'" + s.replace("'", "'\"'\"'") + "'"
+internal fun TermuxActivity.shellEscapeSingle(s: String): String = TermuxActivity.nativeShellEscapeSingle(s)
 
 internal fun TermuxActivity.buildSshCommand(server: SshServerProfile, withAskPass: Boolean): String {
     return nativeBuildSshCommand(
@@ -128,15 +128,7 @@ internal fun TermuxActivity.runRemoteSftp(server: SshServerProfile, remoteShComm
     }
 }
 
-internal fun TermuxActivity.formatSize(bytes: Long): String {
-    if (bytes < 1024L) return "$bytes B"
-    val kb = bytes / 1024.0
-    if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
-    val mb = kb / 1024.0
-    if (mb < 1024.0) return String.format(Locale.US, "%.2f MB", mb)
-    val gb = mb / 1024.0
-    return String.format(Locale.US, "%.2f GB", gb)
-}
+internal fun TermuxActivity.formatSize(bytes: Long): String = TermuxActivity.nativeFormatByteSize(bytes)
 
 internal fun TermuxActivity.formatTimestamp(epochMs: Long): String {
     if (epochMs <= 0L) return ""

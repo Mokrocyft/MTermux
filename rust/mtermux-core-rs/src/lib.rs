@@ -2,6 +2,7 @@
 //! `libmtermux-core.so` and `libmtermux-redirect.so`.
 
 pub mod anim;
+pub mod app_logic;
 pub mod bootstrap_blob;
 pub mod bootstrap_installer;
 pub mod deflate;

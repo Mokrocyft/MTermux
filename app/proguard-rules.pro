@@ -1,5 +1,5 @@
 # Preserve JNI native method names and public Android framework callbacks
--keepclasseswithmembernames class * {
+-keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;
 }
 -keepclassmembers class com.mtermux.app.TermuxActivity {
