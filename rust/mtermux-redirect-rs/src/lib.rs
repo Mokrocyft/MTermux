@@ -1,7 +1,6 @@
 //! Pure-Rust `LD_PRELOAD` syscall and libc path-redirection library (`libmtermux-redirect.so`).
 //!
-//! Replaces `app/src/main/cpp/mtermux_redirect.c` completely, removing the last C11 file
-//! and the entire CMake build pipeline from MTermux.
+//! Pure-Rust `LD_PRELOAD` syscall interceptor library for MTermux.
 //!
 //! Exports all intercepted POSIX/Linux filesystem and `exec*` symbols while calling
 //! direct kernel syscalls (or `dlsym(RTLD_NEXT, ...)` for libc wrappers like `fopen`,

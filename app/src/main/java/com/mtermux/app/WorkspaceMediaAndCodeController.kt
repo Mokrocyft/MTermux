@@ -88,7 +88,7 @@ internal fun TermuxActivity.openCodeViewerAndEditorSubPage(
         val appliedSyntaxSpans = ArrayList<android.text.style.ForegroundColorSpan>(256)
         var isApplyingSyntaxSpans = false
 
-        fun applyCpp26SyntaxHighlightNow() {
+        fun applyNativeSyntaxHighlight() {
             if (isApplyingSyntaxSpans) return
             val editable = editorEt.text ?: return
             isApplyingSyntaxSpans = true
@@ -171,7 +171,7 @@ internal fun TermuxActivity.openCodeViewerAndEditorSubPage(
                 setTextColor(if (syntaxHighlightEnabled) uiAccent else COLOR_TEXT)
                 background = tonalBg(if (syntaxHighlightEnabled) uiAccentContainer else uiSurfaceLow, dp(12))
             }
-            applyCpp26SyntaxHighlightNow()
+            applyNativeSyntaxHighlight()
         }
         syntaxSubBar.addView(syntaxToggleChip)
         pageCol.addView(syntaxSubBar)
@@ -181,7 +181,7 @@ internal fun TermuxActivity.openCodeViewerAndEditorSubPage(
             val langName = detectSyntaxLanguageBadge(fileName)
             val lineCnt = max(1, curText.count { it == '\n' } + 1)
             langBadgeTv.text = "$langName • $lineCnt ${tr("стр.", "lines")}"
-            applyCpp26SyntaxHighlightNow()
+            applyNativeSyntaxHighlight()
         }
 
         editorEt.addTextChangedListener(object : android.text.TextWatcher {
@@ -201,7 +201,7 @@ internal fun TermuxActivity.openCodeViewerAndEditorSubPage(
         vScroll.addView(editorEt)
         pageCol.addView(vScroll)
 
-        editorEt.post { applyCpp26SyntaxHighlightNow() }
+        editorEt.post { applyNativeSyntaxHighlight() }
     }
 }
 

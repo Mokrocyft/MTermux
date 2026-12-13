@@ -1879,17 +1879,11 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
     // SSH Key Vault Helper & Full-Screen Sub-Page (Item 6)
     val sshVaultDir = File(appRootDir, "home/.ssh").apply {
         if (!exists()) mkdirs()
-        TermuxActivity.nativeChmodPath(absolutePath, "700")
+        TermuxActivity.nativeFsChmod(absolutePath, "700", false)
     }
 
 
 
-    fun generateSshKeyPairInVault(
-        algo: String,
-        keyFileName: String,
-        comment: String,
-        onDone: (ok: Boolean, msg: String, privFile: File?) -> Unit
-    ) = generateSshKeyPairInVaultExt(sshVaultDir, algo, keyFileName, comment, onDone)
 
     openSshKeyVaultSubPage = { onVaultClosed ->
         openSshKeyVaultSubPageExt(sshVaultDir, ::openHubSubPage, onVaultClosed)
@@ -2128,7 +2122,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
                                         selectedIndex = 0
                                     ) { actIdx ->
                                         if (actIdx == 0) {
-                                            generateSshKeyPairInVault("id_ed25519", "ed25519", "termux@android") { ok, pathOrErr, _ ->
+                                            generateSshKeyPairInVaultExt(sshVaultDir, "ed25519", "id_ed25519", "termux@android") { ok, pathOrErr, _ ->
                                                 if (ok) {
                                                     selectedAuth = 1
                                                     secretEt.setText(pathOrErr)
@@ -4827,7 +4821,7 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
                                 try {
                                     target.parentFile?.mkdirs()
                                     target.writeText(initTxt)
-                                    TermuxActivity.nativeChmodPath(fullLocal, selectedChmod)
+                                    TermuxActivity.nativeFsChmod(fullLocal, selectedChmod, false)
                                     wrote = true
                                 } catch (_: Throwable) {}
                                 if (!wrote) {

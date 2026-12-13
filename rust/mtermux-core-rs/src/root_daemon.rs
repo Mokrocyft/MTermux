@@ -1,5 +1,5 @@
 //! Pure Rust persistent Android Root Shell Daemon (KernelSU / APatch / Magisk / Toybox nsenter).
-//! Replaces C++ `resolveRootSuBinaryCpp26`, `ensureRootDaemonStartedLockedCpp26`, and `execRootShellCommandCpp26`.
+//! Persistent root shell daemon and privileged file I/O.
 
 mod libc {
     pub use std::os::raw::{c_char, c_int, c_short, c_void};
@@ -255,12 +255,6 @@ fn random_marker_u64(seq: u32) -> u64 {
     (seq as u64) ^ (unsafe { libc::getpid() } as u64)
 }
 
-/// Closes the persistent root daemon if running.
-pub fn close_root_daemon() {
-    if let Ok(mut guard) = ROOT_DAEMON.lock() {
-        guard.close();
-    }
-}
 
 /// Executes `shell_cmd` inside the persistent root shell daemon.
 /// Returns `(ok, stdout)` where `ok` is true iff the command exited with code 0.

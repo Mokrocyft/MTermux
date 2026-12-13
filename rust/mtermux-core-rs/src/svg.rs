@@ -278,11 +278,6 @@ pub fn parse_svg_path_data_into(d: &str, out: &mut Vec<f32>) {
     }
 }
 
-pub fn parse_svg_path_data(d: &str) -> Vec<f32> {
-    let mut out = Vec::with_capacity(64);
-    parse_svg_path_data_into(d, &mut out);
-    out
-}
 
 fn find_ascii_ci(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || needle.len() > haystack.len() {
@@ -510,7 +505,8 @@ mod tests {
 
     #[test]
     fn parses_svg_path_commands() {
-        let cmds = parse_svg_path_data("M 10 20 l 5 -5 H 20 V 30 Z");
+        let mut cmds = Vec::new();
+        parse_svg_path_data_into("M 10 20 l 5 -5 H 20 V 30 Z", &mut cmds);
         assert_eq!(
             cmds,
             vec![

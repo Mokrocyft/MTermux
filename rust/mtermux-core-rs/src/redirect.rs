@@ -934,56 +934,6 @@ pub fn search_path_and_execute(
     -1
 }
 
-// ============================================================================
-// C-ABI Exports for libmtermux-redirect.so
-// ============================================================================
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mtermux_rs_redirect_resolve_path(
-    in_ptr: *const c_char,
-    out_buf: *mut c_char,
-    out_cap: usize,
-) -> bool {
-    if in_ptr.is_null() || out_buf.is_null() || out_cap < 2 {
-        return false;
-    }
-    let in_cstr = unsafe { CStr::from_ptr(in_ptr) };
-    let out_slice = unsafe { std::slice::from_raw_parts_mut(out_buf as *mut u8, out_cap) };
-    resolve_redirect_path_into(in_cstr, out_slice)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mtermux_rs_redirect_patch_file_at(
-    dirfd: c_int,
-    path_ptr: *const c_char,
-    orig_perms: u32,
-    file_size: usize,
-) {
-    if path_ptr.is_null() {
-        return;
-    }
-    let path = unsafe { CStr::from_ptr(path_ptr) };
-    patch_installed_file_at(dirfd, path, orig_perms, file_size);
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mtermux_rs_redirect_exec_resolved(
-    filename: *const c_char,
-    argv: *const *mut c_char,
-    envp: *const *mut c_char,
-) -> c_int {
-    execute_resolved_path(filename, argv, envp, 0)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mtermux_rs_redirect_exec_path(
-    file: *const c_char,
-    argv: *const *mut c_char,
-    envp: *const *mut c_char,
-) -> c_int {
-    search_path_and_execute(file, argv, envp)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

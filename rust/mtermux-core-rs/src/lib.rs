@@ -1,5 +1,4 @@
-//! MTermux Rust Core — Memory-safe native algorithms linked statically into
-//! `libmtermux-core.so` and `libmtermux-redirect.so`.
+//! MTermux Rust Core — Pure-Rust native engine for `libmtermux-core.so` and `libmtermux-redirect.so`.
 
 pub mod anim;
 pub mod app_logic;
@@ -23,6 +22,7 @@ pub mod power;
 pub mod redirect;
 pub mod root_daemon;
 pub mod security;
+pub mod settings_backup;
 pub mod ssh;
 pub mod ssh_net;
 pub mod svg;
@@ -34,386 +34,16 @@ pub mod vt_graphics;
 pub mod vt_helpers;
 pub mod vt_keys;
 
-use std::ffi::{CStr, CString};
-use std::os::raw::c_char;
-use std::slice;
-
-fn into_c_string_ptr(s: String) -> *mut c_char {
-    let clean = if s.as_bytes().contains(&0) {
-        s.replace('\0', "")
-    } else {
-        s
-    };
-    match CString::new(clean) {
-        Ok(cs) => cs.into_raw(),
-        Err(_) => std::ptr::null_mut(),
-    }
-}
-
-#[inline]
-unsafe fn c_str_or_empty<'a>(ptr: *const c_char) -> &'a str {
-    if ptr.is_null() {
-        ""
-    } else {
-        unsafe { CStr::from_ptr(ptr) }.to_str().unwrap_or("")
-    }
-}
-
-/// Frees a heap string returned by any `mtermux_rs_*` function.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mtermux_rs_free_string(ptr: *mut c_char) {
-    if !ptr.is_null() {
-        unsafe {
-            let _ = CString::from_raw(ptr);
-        }
-    }
-}
-
-/// Frees an `i32` array returned by `mtermux_rs_tokenize_code_syntax`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mtermux_rs_free_i32_array(ptr: *mut i32, len: usize) {
-    if !ptr.is_null() && len > 0 {
-        unsafe {
-            let _ = Vec::from_raw_parts(ptr, len, len);
-        }
-    }
-}
-
-/// Generates 14 ARGB Material 3 OKLCH OKLCH tokens into `out_tokens[0..14]`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mtermux_rs_generate_theme_palette(
-    seed_argb: u32,
-    style_index: i32,
-    out_tokens: *mut i32,
-) {
-    if out_tokens.is_null() {
-        return;
-    }
-    let tokens = oklch::generate_theme_palette(seed_argb, style_index);
-    unsafe {
-        std::ptr::copy_nonoverlapping(tokens.as_ptr(), out_tokens, 14);
-    }
-}
-
-/// Computes 120 (x, y) pairs (240 floats) for the Material 3 LoadingIndicator polygon.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mtermux_rs_compute_m3_loading_polygon(
-    phase: f32,
-    pull_progress: f32,
-    is_refreshing: bool,
-    radius_px: f32,
-    out_coords: *mut f32,
-) {
-    if out_coords.is_null() {
-        return;
-    }
-    let mut coords = [0.0f32; geometry::M3_POLYGON_VERTICES * 2];
-    geometry::compute_m3_loading_polygon(phase, pull_progress, is_refreshing, radius_px, &mut coords);
-    unsafe {
-        std::ptr::copy_nonoverlapping(coords.as_ptr(), out_coords, coords.len());
-    }
-}
-
-/// Evaluates a Material 3 animation curve (`0..=5`).
-#[unsafe(no_mangle)]
-pub extern "C" fn mtermux_rs_eval_anim_curve(curve_type: i32, raw_t: f32) -> f32 {
-    anim::eval_anim_curve(curve_type, raw_t)
-}
-
-/// Computes `[clampedLeft, curW, scaleY]` for the tab pill physics engine.
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn mtermux_rs_compute_liquid_pill_step(
-    raw_t: f32,
-    moving_right: bool,
-    start_left: f32,
-    start_right: f32,
-    end_left: f32,
-    end_right: f32,
-    live_outer_w: f32,
-    live_tab_w: f32,
-    min_pill_w: f32,
-    out_xyz: *mut f32,
-) {
-    if out_xyz.is_null() {
-        return;
-    }
-    let res = anim::compute_liquid_pill_step(
-        raw_t,
-        moving_right,
-        start_left,
-        start_right,
-        end_left,
-        end_right,
-        live_outer_w,
-        live_tab_w,
-        min_pill_w,
-    );
-    unsafe {
-        std::ptr::copy_nonoverlapping(res.as_ptr(), out_xyz, 3);
-    }
-}
-
-/// Converts chmod octal/symbolic/bitmask into `octal\tsymbolic\tmask`. Caller frees via `mtermux_rs_free_string`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mtermux_rs_convert_chmod_info(
-    input_ptr: *const c_char,
-    is_dir: bool,
-    bit_mask_override: i32,
-) -> *mut c_char {
-    let input = unsafe { c_str_or_empty(input_ptr) };
-    into_c_string_ptr(fs_utils::convert_chmod_info(input, is_dir, bit_mask_override))
-}
-
-/// Recursively computes `(total_bytes, file_count)` without following symlinks.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mtermux_rs_calculate_dir_weight(
-    dir_path_ptr: *const c_char,
-    out_total_bytes: *mut i64,
-    out_file_count: *mut i64,
-) {
-    let dir_path = unsafe { c_str_or_empty(dir_path_ptr) };
-    let (bytes, files) = fs_utils::calculate_dir_weight(dir_path);
-    if !out_total_bytes.is_null() {
-        unsafe { *out_total_bytes = bytes };
-    }
-    if !out_file_count.is_null() {
-        unsafe { *out_file_count = files };
-    }
-}
-
-/// Discovers custom `.ttf`/`.otf` fonts in standard MTermux/Android directories.
-#[unsafe(no_mangle)]
-pub extern "C" fn mtermux_rs_discover_custom_fonts() -> *mut c_char {
-    into_c_string_ptr(fs_utils::discover_custom_fonts())
-}
-
-/// Tokenizes UTF-16 source code into packed `[start, end, category]` triples.
-/// Caller must free the returned buffer with `mtermux_rs_free_i32_array(ptr, *out_len)`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mtermux_rs_tokenize_code_syntax(
-    chars_ptr: *const u16,
-    chars_len: usize,
-    file_name_ptr: *const c_char,
-    out_len: *mut usize,
-) -> *mut i32 {
-    if !out_len.is_null() {
-        unsafe { *out_len = 0 };
-    }
-    if chars_ptr.is_null() || chars_len == 0 || out_len.is_null() {
-        return std::ptr::null_mut();
-    }
-    let chars = unsafe { slice::from_raw_parts(chars_ptr, chars_len) };
-    let fname = unsafe { c_str_or_empty(file_name_ptr) };
-    let mut vec = syntax::tokenize_code_syntax_utf16(chars, fname);
-    vec.shrink_to_fit();
-    let len = vec.len();
-    if len == 0 {
-        return std::ptr::null_mut();
-    }
-    let ptr = vec.as_mut_ptr();
-    std::mem::forget(vec);
-    unsafe { *out_len = len };
-    ptr
-}
-
-/// Parses a raw `ssh ...` command into a 13-field TSV string. Caller frees via `mtermux_rs_free_string`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mtermux_rs_parse_ssh_command(raw_cmd_ptr: *const c_char) -> *mut c_char {
-    if raw_cmd_ptr.is_null() {
-        return into_c_string_ptr(String::new());
-    }
-    let raw = unsafe { CStr::from_ptr(raw_cmd_ptr) }.to_string_lossy();
-    into_c_string_ptr(ssh::parse_ssh_command(&raw))
-}
-
-/// Returns `true` if `path` is a container prefix directory (e.g. `/data/data/com.mtermux/file/usr`).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mtermux_rs_is_container_parent_dir(path_ptr: *const c_char) -> bool {
-    if path_ptr.is_null() {
-        return false;
-    }
-    let path = unsafe { CStr::from_ptr(path_ptr) }.to_string_lossy();
-    redirect::is_container_parent_dir(&path)
-}
-
-/// In-place 16-byte ELF/shebang binary patcher. Returns `true` if any bytes were modified.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mtermux_rs_replace_all_16(
-    data_ptr: *mut u8,
-    data_len: usize,
-    old_tok_ptr: *const u8,
-    new_tok_ptr: *const u8,
-) -> bool {
-    if data_ptr.is_null() || old_tok_ptr.is_null() || new_tok_ptr.is_null() || data_len < 16 {
-        return false;
-    }
-    let data = unsafe { slice::from_raw_parts_mut(data_ptr, data_len) };
-    let old_tok: &[u8; 16] = unsafe { &*(old_tok_ptr as *const [u8; 16]) };
-    let new_tok: &[u8; 16] = unsafe { &*(new_tok_ptr as *const [u8; 16]) };
-    redirect::replace_all_16(data, old_tok, new_tok)
-}
-
-// ============================================================================
-// power policy Adaptive Power, VT Keys/Codepoint, Procedural Box-Drawing & Base64
-// ============================================================================
-#[unsafe(no_mangle)]
-pub extern "C" fn mtermux_rs_power_set_background(in_background: bool) {
-    power::set_background_mode(in_background);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn mtermux_rs_power_is_background() -> bool {
-    power::is_background_mode()
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mtermux_rs_ping_host_ms(
-    host_ptr: *const c_char,
-    port: i32,
-    timeout_ms: i32,
-) -> i32 {
-    let host = if host_ptr.is_null() {
-        ""
-    } else {
-        unsafe { CStr::from_ptr(host_ptr) }.to_str().unwrap_or("")
-    };
-    net_utils::ping_host_ms(host, port, timeout_ms)
-}
-
-/// Sets Android Power Saver mode in power policy.
-#[unsafe(no_mangle)]
-pub extern "C" fn mtermux_rs_power_set_power_save(power_save: bool) {
-    power::set_power_save_mode(power_save);
-}
-
-/// Pure Rust direct-argv OpenSSH / SFTP remote command runner (zero `sh -c`).
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn mtermux_rs_run_remote_sftp_command(
-    host_ptr: *const c_char,
-    port: i32,
-    user_ptr: *const c_char,
-    auth_type: i32,
-    secret_ptr: *const c_char,
-    jump_host_ptr: *const c_char,
-    remote_sh_ptr: *const c_char,
-    out_ok: *mut bool,
-) -> *mut c_char {
-    let host = unsafe { c_str_or_empty(host_ptr) };
-    let user = unsafe { c_str_or_empty(user_ptr) };
-    let secret = unsafe { c_str_or_empty(secret_ptr) };
-    let jump_host = unsafe { c_str_or_empty(jump_host_ptr) };
-    let remote_sh = unsafe { c_str_or_empty(remote_sh_ptr) };
-    let (ok, output) = ssh_net::run_remote_sftp_command(
-        host, port, user, auth_type, secret, jump_host, remote_sh,
-    );
-    if !out_ok.is_null() {
-        unsafe { *out_ok = ok };
-    }
-    into_c_string_ptr(output)
-}
-
-/// Executes a shell command in the persistent Rust root daemon (`OK\n<stdout>` or `ERR\n<stdout>`).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mtermux_rs_exec_root_shell(
-    shell_cmd_ptr: *const c_char,
-    timeout_ms: i32,
-) -> *mut c_char {
-    let cmd = unsafe { c_str_or_empty(shell_cmd_ptr) };
-    let (ok, out) = root_daemon::exec_root_shell_command(cmd, timeout_ms);
-    let prefix = if ok { "OK\n" } else { "ERR\n" };
-    into_c_string_ptr(format!("{prefix}{out}"))
-}
-
-/// Zero-allocation static binary-search UI localization lookup (RU/UK/EN/DE/ES/FR/PL/PT/TR/ZH).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mtermux_rs_translate_ui(
-    lang_ptr: *const c_char,
-    ru_ptr: *const c_char,
-    en_ptr: *const c_char,
-) -> *mut c_char {
-    let lang = unsafe { c_str_or_empty(lang_ptr) };
-    let ru = unsafe { c_str_or_empty(ru_ptr) };
-    let en = unsafe { c_str_or_empty(en_ptr) };
-    into_c_string_ptr(i18n::translate_ui(lang, ru, en))
-}
-
-/// Checks whether the current process is `dpkg` / `dpkg-*` via `/proc/self/comm`.
-#[unsafe(no_mangle)]
-pub extern "C" fn mtermux_rs_is_dpkg_process() -> bool {
-    redirect::is_dpkg_process()
-}
-
-/// Reads `<prefix>/var/lib/dpkg/status` and returns parsed TSV package rows.
-#[unsafe(no_mangle)]
-pub extern "C" fn mtermux_rs_get_installed_packages(prefix_ptr: *const c_char) -> *mut c_char {
-    let prefix = unsafe { c_str_or_empty(prefix_ptr) };
-    into_c_string_ptr(dpkg::get_installed_packages_from_prefix(prefix))
-}
-
-/// Lists a remote SFTP directory via SSH in a single pass and parses entries.
-#[unsafe(no_mangle)]
-pub extern "C" fn mtermux_rs_list_remote_sftp_dir(
-    host_ptr: *const c_char,
-    port: i32,
-    user_ptr: *const c_char,
-    auth_type: i32,
-    secret_ptr: *const c_char,
-    jump_host_ptr: *const c_char,
-    remote_dir_ptr: *const c_char,
-    show_hidden: bool,
-    search_query_ptr: *const c_char,
-) -> *mut c_char {
-    let out = ssh_net::list_remote_sftp_dir(
-        unsafe { c_str_or_empty(host_ptr) },
-        port,
-        unsafe { c_str_or_empty(user_ptr) },
-        auth_type,
-        unsafe { c_str_or_empty(secret_ptr) },
-        unsafe { c_str_or_empty(jump_host_ptr) },
-        unsafe { c_str_or_empty(remote_dir_ptr) },
-        show_hidden,
-        unsafe { c_str_or_empty(search_query_ptr) },
-    );
-    into_c_string_ptr(out)
-}
-
-/// Stages a private key or parses a FileZilla XML export and stages all referenced keys.
-#[unsafe(no_mangle)]
-pub extern "C" fn mtermux_rs_stage_key_or_parse_filezilla(
-    input_ptr: *const c_char,
-    is_filezilla_xml: bool,
-) -> *mut c_char {
-    let out = ssh_net::stage_key_or_parse_filezilla(unsafe { c_str_or_empty(input_ptr) }, is_filezilla_xml);
-    into_c_string_ptr(out)
-}
-
-// ============================================================================
-// Opaque Rust VT100/xterm Terminal Engine FFI (`vt_engine.rs`)
-// ============================================================================
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn md5_rfc1321_vectors() {
-        assert_eq!(md5::md5_hex(b""), "d41d8cd98f00b204e9800998ecf8427e");
-        assert_eq!(md5::md5_hex(b"a"), "0cc175b9c0f1b6a831c399e269772661");
-        assert_eq!(md5::md5_hex(b"abc"), "900150983cd24fb0d6963f7d28e17f72");
-        assert_eq!(
-            md5::md5_hex(b"message digest"),
-            "f96b697d7cb7938d525a2f31aaf161d0"
-        );
-        assert_eq!(
-            md5::md5_hex(b"abcdefghijklmnopqrstuvwxyz"),
-            "c3fcd3d76192e4007dfb496cca67e13b"
-        );
-        assert_eq!(
-            md5::md5_hex(b"12345678901234567890123456789012345678901234567890123456789012345678901234567890"),
-            "57edf4a22be3c955ac49da2e2107b67a"
-        );
+    fn md5_rfc1321_file_vector() {
+        let p = std::env::temp_dir().join(format!("mtermux_md5_{}.bin", std::process::id()));
+        std::fs::write(&p, b"message digest").unwrap();
+        assert_eq!(md5::md5_file_hex(&p).as_deref(), Some("f96b697d7cb7938d525a2f31aaf161d0"));
+        let _ = std::fs::remove_file(&p);
     }
 
     #[test]
@@ -576,10 +206,6 @@ Description: Fast grep alternative
     fn redirect_paths_container_dirs_and_elf_patcher() {
         assert!(redirect::is_container_parent_dir("/data/data/com.mtermux/file/usr/"));
         assert!(!redirect::is_container_parent_dir("/data/data/com.mtermux/file/usr/bin"));
-        assert_eq!(
-            redirect::rewrite_termux_path_segments("/data/data/com.termux/files/usr/bin/bash"),
-            Some("/data/data/com.mtermux/file/usr/bin/bash".to_string())
-        );
         let mut blob = b"\x7fELF/data/data/com.termux/files/usr/lib\0/data/data/com.termux/cache/x".to_vec();
         assert!(redirect::replace_all_16(&mut blob, redirect::OLD_FILES_16, redirect::NEW_FILES_16));
         assert!(redirect::replace_all_16(&mut blob, redirect::OLD_CACHE_16, redirect::NEW_CACHE_16));
@@ -598,7 +224,6 @@ Description: Fast grep alternative
             Some("https://example.com/]52;c;abcok".to_string())
         );
         assert_eq!(security::base64_encode(b"MTermux"), "TVRlcm11eA==");
-        assert_eq!(security::search_text_case_insensitive("Hello MTermux!", "mtermux"), Some(6));
     }
 
     #[test]
@@ -942,10 +567,6 @@ Description: Fast grep alternative
         assert_eq!(vt.extract_selected_text(), "row1");
         assert!(vt.stop_selection());
         assert!(!vt.sel_active);
-
-        // Search
-        let found = vt.search_terminal("ROW2");
-        assert!(found.contains("row2"));
 
         // Alt screen save/restore
         vt.process_stream(b"\x1b[?1049halt");

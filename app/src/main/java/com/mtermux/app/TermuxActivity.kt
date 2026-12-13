@@ -5244,7 +5244,6 @@ class TermuxActivity : Activity() {
             withAskPass: Boolean
         ): String
         @JvmStatic external fun nativeParseSshCommand(rawCmd: String): String
-        @JvmStatic external fun nativeExecLocalRootCmd(shellCmd: String): String
         @JvmStatic external fun nativeTranslateUi(langCode: String, ru: String, en: String): String
         @JvmStatic external fun nativeListLocalDir(dirPath: String, showHidden: Boolean, searchQuery: String): String
         @JvmStatic external fun nativeListRemoteSftpDir(
@@ -5365,7 +5364,6 @@ class TermuxActivity : Activity() {
         @JvmStatic external fun nativeDetectSyntaxLanguageBadge(name: String): String
         @JvmStatic external fun nativeListSshVaultKeys(dirPath: String): String
         @JvmStatic external fun nativeDetectSshKeyAlgorithmBadge(privPath: String): String
-        @JvmStatic external fun nativeChmodPath(path: String, octal: String): Boolean
         @JvmStatic external fun nativeIsValidAptPackageName(name: String): Boolean
         @JvmStatic external fun nativeSanitizeSafeFilename(raw: String, fallback: String): String
         @JvmStatic external fun nativeGenerateSshKey(vaultDir: String, algo: String, keyName: String, comment: String): String
@@ -5376,9 +5374,6 @@ class TermuxActivity : Activity() {
         @JvmStatic external fun nativePackFrameDirect(sessionIdx: Int, scrollOffset: Int, startRow: Int, endRow: Int, dirtyMaskLo: Long, dirtyMaskHi: Long, forceAll: Boolean, directBuf: ByteBuffer): Int
         @JvmStatic external fun nativeRootReadBytes(path: String, maxBytes: Int): ByteArray
         @JvmStatic external fun nativeRootWriteBytes(path: String, data: ByteArray, octalMode: String): Boolean
-        @JvmStatic external fun nativeGetSessionCwd(sessionIdx: Int): String
-        @JvmStatic external fun nativeGetSessionLastExitCode(sessionIdx: Int): Int
-        @JvmStatic external fun nativeFindPromptRow(sessionIdx: Int, fromLogicalRow: Int, direction: Int): Int
         @JvmStatic external fun nativeInitPaths(rootDir: String)
         @JvmStatic external fun nativeCompressPathsToZip(targetPathsNewline: String, outZipPath: String): Boolean
         @JvmStatic external fun nativeFsDelete(path: String, allowRoot: Boolean): Boolean
@@ -5388,5 +5383,7 @@ class TermuxActivity : Activity() {
         @JvmStatic external fun nativeSetupStorageSymlinks(homeDir: String, pairsTsv: String): Int
         @JvmStatic external fun nativeFsChmod(path: String, octalMode: String, allowRoot: Boolean): Boolean
         @JvmStatic external fun nativeExtractArchive(archivePath: String, dstDir: String, allowRoot: Boolean): Boolean
+        @JvmStatic external fun nativeExportBackupJson(prefsRecords: String, sshRecords: String, outPath: String): Boolean
+        @JvmStatic external fun nativeImportBackupJson(inPath: String): String
     }
 }

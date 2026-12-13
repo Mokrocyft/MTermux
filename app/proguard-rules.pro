@@ -11,14 +11,7 @@
 -allowaccessmodification
 -repackageclasses 'com.mtermux.internal'
 
-# Strip Kotlin runtime null-check intrinsics & verbose/debug logs in release R8 full mode
--assumenosideeffects class kotlin.jvm.internal.Intrinsics {
-    static void checkNotNull(...);
-    static void checkNotNullParameter(...);
-    static void checkNotNullExpressionValue(...);
-    static void checkExpressionValueIsNotNull(...);
-    static void checkReturnedValueIsNotNull(...);
-}
+# Strip verbose/debug logs in release builds
 -assumenosideeffects class android.util.Log {
     public static int v(...);
     public static int d(...);

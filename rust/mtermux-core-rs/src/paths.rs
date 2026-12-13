@@ -7,7 +7,6 @@
 //! back to `/data/data/com.mtermux/file` when neither is set (e.g. host unit tests).
 
 use std::ffi::CString;
-use std::path::PathBuf;
 use std::sync::OnceLock;
 
 const DEFAULT_ROOT: &str = "/data/data/com.mtermux/file";
@@ -182,11 +181,6 @@ pub fn lib_str() -> &'static str {
 #[inline]
 pub fn tmp_str() -> &'static str {
     &get().tmp
-}
-
-#[inline]
-pub fn ssh_dir_path() -> PathBuf {
-    PathBuf::from(&get().ssh_dir)
 }
 
 #[cfg(test)]

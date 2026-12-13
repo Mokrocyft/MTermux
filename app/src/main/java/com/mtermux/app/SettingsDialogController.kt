@@ -1731,41 +1731,52 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                     layoutParams = llp(b = dp(8))
                     setOnClickListener {
                         triggerHaptic(0.9f)
-                        try {
-                            val root = org.json.JSONObject()
-                            for ((k, v) in prefs.all) {
-                                if (k.startsWith("ssh_servers_")) continue
-                                val entry = org.json.JSONObject()
-                                when (v) {
-                                    is Boolean -> { entry.put("t", "b"); entry.put("v", v) }
-                                    is Int -> { entry.put("t", "i"); entry.put("v", v) }
-                                    is Float -> { entry.put("t", "f"); entry.put("v", v.toDouble()) }
-                                    is Long -> { entry.put("t", "l"); entry.put("v", v) }
-                                    is String -> { entry.put("t", "s"); entry.put("v", v) }
-                                }
-                                if (entry.has("t")) root.put(k, entry)
-                            }
-                            val sshArr = org.json.JSONArray()
-                            for (srv in loadSshServers()) {
-                                sshArr.put(org.json.JSONObject().apply {
-                                    put("id", srv.id); put("label", srv.label); put("host", srv.host)
-                                    put("port", srv.port); put("username", srv.username); put("authType", srv.authType)
-                                    put("keyPath", if (srv.authType == 1) srv.secretOrKeyPath else "")
-                                    put("startupCommand", srv.startupCommand); put("useCompression", srv.useCompression)
-                                    put("forwardAgent", srv.forwardAgent); put("localForwards", srv.localForwards)
-                                    put("remoteForwards", srv.remoteForwards); put("dynamicSocksPort", srv.dynamicSocksPort)
-                                    put("jumpHost", srv.jumpHost); put("keepAliveSec", srv.keepAliveSec)
-                                    put("tunnelOnlyN", srv.tunnelOnlyN); put("ipv4Only", srv.ipv4Only)
-                                    put("customFlags", srv.customFlags)
-                                })
-                            }
-                            root.put("_ssh_profiles", sshArr)
-                            backupFile.parentFile?.mkdirs()
-                            backupFile.writeText(root.toString(2))
-                            toast(tr("Сохранено (${sshArr.length()} SSH): ${backupFile.name}", "Saved (${sshArr.length()} SSH): ${backupFile.name}"), true)
+                        val us = '\u001F'
+                        val rs = '\u001E'
+                        val prefsSb = StringBuilder()
+                        for ((k, v) in prefs.all) {
+                            if (k.startsWith("ssh_servers_")) continue
+                            val ty = when (v) {
+                                is Boolean -> "b"
+                                is Int -> "i"
+                                is Float -> "f"
+                                is Long -> "l"
+                                is String -> "s"
+                                else -> null
+                            } ?: continue
+                            if (prefsSb.isNotEmpty()) prefsSb.append(rs)
+                            prefsSb.append(ty).append(us).append(k).append(us).append(v.toString())
+                        }
+                        val servers = loadSshServers()
+                        val sshSb = StringBuilder()
+                        for (srv in servers) {
+                            if (sshSb.isNotEmpty()) sshSb.append(rs)
+                            val keyPath = if (srv.authType == 1) srv.secretOrKeyPath else ""
+                            sshSb.append(srv.id).append(us)
+                                .append(srv.label).append(us)
+                                .append(srv.host).append(us)
+                                .append(srv.port).append(us)
+                                .append(srv.username).append(us)
+                                .append(srv.authType).append(us)
+                                .append(keyPath).append(us)
+                                .append(srv.startupCommand).append(us)
+                                .append(srv.useCompression).append(us)
+                                .append(srv.forwardAgent).append(us)
+                                .append(srv.localForwards).append(us)
+                                .append(srv.remoteForwards).append(us)
+                                .append(srv.dynamicSocksPort).append(us)
+                                .append(srv.jumpHost).append(us)
+                                .append(srv.keepAliveSec).append(us)
+                                .append(srv.tunnelOnlyN).append(us)
+                                .append(srv.ipv4Only).append(us)
+                                .append(srv.customFlags)
+                        }
+                        val ok = TermuxActivity.nativeExportBackupJson(prefsSb.toString(), sshSb.toString(), backupFile.absolutePath)
+                        if (ok) {
+                            toast(tr("Сохранено (${servers.size} SSH): ${backupFile.name}", "Saved (${servers.size} SSH): ${backupFile.name}"), true)
                             bDlg.dismiss()
-                        } catch (e: Throwable) {
-                            toast(tr("Ошибка экспорта: ${e.message}", "Export failed: ${e.message}"), true)
+                        } else {
+                            toast(tr("Ошибка экспорта бэкапа", "Export failed"), true)
                         }
                     }
                 }
@@ -1778,62 +1789,70 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                             toast(tr("Файл бэкапа не найден", "Backup file not found"), true)
                             return@setOnClickListener
                         }
-                        try {
-                            val root = org.json.JSONObject(backupFile.readText())
-                            val ed = prefs.edit()
-                            val keys = root.keys()
-                            while (keys.hasNext()) {
-                                val k = keys.next()
-                                if (k == "_ssh_profiles") continue
-                                val entry = root.optJSONObject(k) ?: continue
-                                when (entry.optString("t")) {
-                                    "b" -> ed.putBoolean(k, entry.optBoolean("v"))
-                                    "i" -> ed.putInt(k, entry.optInt("v"))
-                                    "f" -> ed.putFloat(k, entry.optDouble("v").toFloat())
-                                    "l" -> ed.putLong(k, entry.optLong("v"))
-                                    "s" -> ed.putString(k, entry.optString("v"))
-                                }
-                            }
-                            ed.apply()
-                            val sshArr = root.optJSONArray("_ssh_profiles")
-                            if (sshArr != null && sshArr.length() > 0) {
-                                val existing = loadSshServers()
-                                val seen = existing.map { "${it.username}@${it.host}:${it.port}" }.toMutableSet()
-                                for (i in 0 until sshArr.length()) {
-                                    val o = sshArr.optJSONObject(i) ?: continue
-                                    val host = o.optString("host").trim()
-                                    if (host.isEmpty()) continue
-                                    val user = o.optString("username", "root")
-                                    val port = o.optInt("port", 22)
-                                    if (!seen.add("$user@$host:$port")) continue
-                                    existing.add(SshServerProfile(
-                                        id = o.optString("id", "ssh_${System.currentTimeMillis()}_$i"),
-                                        label = o.optString("label", host),
-                                        host = host, port = port, username = user,
-                                        authType = o.optInt("authType", 0),
-                                        secretOrKeyPath = o.optString("keyPath", ""),
-                                        startupCommand = o.optString("startupCommand", ""),
-                                        useCompression = o.optBoolean("useCompression", false),
-                                        forwardAgent = o.optBoolean("forwardAgent", false),
-                                        localForwards = o.optString("localForwards", ""),
-                                        remoteForwards = o.optString("remoteForwards", ""),
-                                        dynamicSocksPort = o.optString("dynamicSocksPort", ""),
-                                        jumpHost = o.optString("jumpHost", ""),
-                                        keepAliveSec = o.optInt("keepAliveSec", 0),
-                                        tunnelOnlyN = o.optBoolean("tunnelOnlyN", false),
-                                        ipv4Only = o.optBoolean("ipv4Only", false),
-                                        customFlags = o.optString("customFlags", "")
-                                    ))
-                                }
-                                saveSshServers(existing)
-                            }
-                            toast(tr("Настройки восстановлены — перезапуск…", "Settings restored — reloading…"), true)
-                            bDlg.dismiss()
-                            dlg.dismiss()
-                            recreate()
-                        } catch (e: Throwable) {
-                            toast(tr("Ошибка импорта: ${e.message}", "Import failed: ${e.message}"), true)
+                        val raw = TermuxActivity.nativeImportBackupJson(backupFile.absolutePath)
+                        val gsIdx = raw.indexOf('\u001D')
+                        if (gsIdx < 0) {
+                            toast(tr("Ошибка импорта бэкапа", "Import failed"), true)
+                            return@setOnClickListener
                         }
+                        val prefsPart = raw.substring(0, gsIdx)
+                        val sshPart = raw.substring(gsIdx + 1)
+                        val ed = prefs.edit()
+                        if (prefsPart.isNotEmpty()) {
+                            for (rec in prefsPart.split('\u001E')) {
+                                val p1 = rec.indexOf('\u001F')
+                                val p2 = if (p1 >= 0) rec.indexOf('\u001F', p1 + 1) else -1
+                                if (p1 <= 0 || p2 <= p1) continue
+                                val ty = rec.substring(0, p1)
+                                val k = rec.substring(p1 + 1, p2)
+                                val v = rec.substring(p2 + 1)
+                                when (ty) {
+                                    "b" -> ed.putBoolean(k, v == "true")
+                                    "i" -> v.toIntOrNull()?.let { ed.putInt(k, it) }
+                                    "f" -> v.toFloatOrNull()?.let { ed.putFloat(k, it) }
+                                    "l" -> v.toLongOrNull()?.let { ed.putLong(k, it) }
+                                    "s" -> ed.putString(k, v)
+                                }
+                            }
+                        }
+                        ed.apply()
+                        if (sshPart.isNotEmpty()) {
+                            val existing = loadSshServers()
+                            val seen = existing.map { "${it.username}@${it.host}:${it.port}" }.toMutableSet()
+                            var idx = 0
+                            for (rec in sshPart.split('\u001E')) {
+                                val f = rec.split('\u001F')
+                                if (f.size < 18) continue
+                                val host = f[2].trim()
+                                if (host.isEmpty()) continue
+                                val user = f[4].ifEmpty { "root" }
+                                val port = f[3].toIntOrNull() ?: 22
+                                if (!seen.add("$user@$host:$port")) continue
+                                existing.add(SshServerProfile(
+                                    id = f[0].ifEmpty { "ssh_${System.currentTimeMillis()}_${idx++}" },
+                                    label = f[1].ifEmpty { host },
+                                    host = host, port = port, username = user,
+                                    authType = f[5].toIntOrNull() ?: 0,
+                                    secretOrKeyPath = f[6],
+                                    startupCommand = f[7],
+                                    useCompression = f[8] == "true",
+                                    forwardAgent = f[9] == "true",
+                                    localForwards = f[10],
+                                    remoteForwards = f[11],
+                                    dynamicSocksPort = f[12],
+                                    jumpHost = f[13],
+                                    keepAliveSec = f[14].toIntOrNull() ?: 0,
+                                    tunnelOnlyN = f[15] == "true",
+                                    ipv4Only = f[16] == "true",
+                                    customFlags = f[17]
+                                ))
+                            }
+                            saveSshServers(existing)
+                        }
+                        toast(tr("Настройки восстановлены — перезапуск…", "Settings restored — reloading…"), true)
+                        bDlg.dismiss()
+                        dlg.dismiss()
+                        recreate()
                     }
                 }
                 bSheet.addView(expBtn)

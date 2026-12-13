@@ -1,7 +1,5 @@
 //! Pure Rust Bootstrap ZIP Extractor & Android 17 Environment Initializer (`com.mtermux`).
 //!
-//! Replaces ~720 lines of C++ (`extractBootstrapInCpp26`, `initializeEnvironmentAndAutoUpdater`,
-//! `installUnifiedRedirectLibrary`, `installBuiltInSudoWrapper`, `wrapCommonDirectExecBinaries`,
 //! and `runSecondStageBootstrapSilently`) with memory-safe Rust.
 
 use std::fs::{self, OpenOptions};

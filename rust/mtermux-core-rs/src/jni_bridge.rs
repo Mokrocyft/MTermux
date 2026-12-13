@@ -1,23 +1,17 @@
-//! Pure-Rust JNI 1.6 bridge (`libmtermux-core.so`) — zero C/C++ glue, zero external crates.
+//! Pure-Rust JNI 1.6 bridge (`libmtermux-core.so`) — direct module calls, zero external crates.
 //!
 //! Uses the frozen JNI 1.6 `JNINativeInterface` / `JNIInvokeInterface` C ABI directly
 //! (verified against the Oracle JNI 1.6 specification & Android NDK `jni.h`).
 
-use std::ffi::{CStr, c_char, c_int, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 use crate::{
-    mtermux_rs_calculate_dir_weight, mtermux_rs_compute_liquid_pill_step,
-    mtermux_rs_compute_m3_loading_polygon, mtermux_rs_convert_chmod_info,
-    mtermux_rs_discover_custom_fonts, mtermux_rs_eval_anim_curve, mtermux_rs_exec_root_shell,
-    mtermux_rs_free_i32_array, mtermux_rs_free_string, mtermux_rs_generate_theme_palette,
-    mtermux_rs_get_installed_packages, mtermux_rs_list_remote_sftp_dir, mtermux_rs_parse_ssh_command,
-    mtermux_rs_ping_host_ms, mtermux_rs_power_is_background, mtermux_rs_power_set_background,
-    mtermux_rs_power_set_power_save, mtermux_rs_run_remote_sftp_command,
-    mtermux_rs_stage_key_or_parse_filezilla, mtermux_rs_tokenize_code_syntax,
-    mtermux_rs_translate_ui, app_logic, icons, paths, root_daemon, session_mgr, ssh, ssh_net, svg, vt_keys, archive_extract, fs_ops, zip_writer,
+    anim, app_logic, archive_extract, dpkg, fs_ops, fs_utils, geometry, i18n, icons, net_utils,
+    oklch, paths, power, root_daemon, session_mgr, settings_backup, ssh, ssh_net, svg, syntax,
+    vt_keys, zip_writer,
 };
 
 pub type JBoolean = u8;
@@ -227,7 +221,7 @@ unsafe fn take_rust_string(env: *mut JNIEnv, ptr: *mut c_char, fallback: &str) -
     }
     let cow = unsafe { CStr::from_ptr(ptr) }.to_string_lossy();
     let res = unsafe { to_jstring_safe(env, &cow) };
-    unsafe { mtermux_rs_free_string(ptr); }
+    unsafe { let _ = CString::from_raw(ptr); }
     res
 }
 
@@ -237,7 +231,7 @@ unsafe fn take_rust_string_nullable(env: *mut JNIEnv, ptr: *mut c_char) -> JStri
     }
     let cow = unsafe { CStr::from_ptr(ptr) }.to_string_lossy();
     let res = unsafe { to_jstring_safe(env, &cow) };
-    unsafe { mtermux_rs_free_string(ptr); }
+    unsafe { let _ = CString::from_raw(ptr); }
     res
 }
 
@@ -285,7 +279,7 @@ unsafe fn new_long_array_from_slice(env: *mut JNIEnv, data: &[i64]) -> JLongArra
 
 extern "C" fn notify_surface_from_native() {
     let vm = G_JVM.load(Ordering::Acquire);
-    if vm.is_null() || mtermux_rs_power_is_background() {
+    if vm.is_null() || power::is_background_mode() {
         return;
     }
     unsafe {
@@ -812,7 +806,7 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativePingHostMs(
 ) -> JInt {
     unsafe {
         let host = JUtfGuard::new(env, j_host);
-        mtermux_rs_ping_host_ms(host.as_ptr(), port, timeout_ms)
+        net_utils::ping_host_ms(&host.as_str(), port, timeout_ms)
     }
 }
 
@@ -882,19 +876,7 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeParseSshCommand(
 ) -> JString {
     unsafe {
         let raw = JUtfGuard::new(env, j_raw_cmd);
-        take_rust_string(env, mtermux_rs_parse_ssh_command(raw.as_ptr()), "")
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeExecLocalRootCmd(
-    env: *mut JNIEnv,
-    _clazz: JClass,
-    j_shell_cmd: JString,
-) -> JString {
-    unsafe {
-        let cmd = JUtfGuard::new(env, j_shell_cmd);
-        take_rust_string(env, mtermux_rs_exec_root_shell(cmd.as_ptr(), 10_000), "ERR\n")
+        to_jstring_safe(env, &ssh::parse_ssh_command(&raw.as_str()))
     }
 }
 
@@ -910,12 +892,7 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeTranslateUi(
         let lang = JUtfGuard::new(env, j_lang);
         let ru = JUtfGuard::new(env, j_ru);
         let en = JUtfGuard::new(env, j_en);
-        let fb = en.as_str();
-        take_rust_string(
-            env,
-            mtermux_rs_translate_ui(lang.as_ptr(), ru.as_ptr(), en.as_ptr()),
-            &fb,
-        )
+        to_jstring_safe(env, &i18n::translate_ui(&lang.as_str(), &ru.as_str(), &en.as_str()))
     }
 }
 
@@ -960,28 +937,19 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeExecRemoteSftp(
         let secret = JUtfGuard::new(env, j_secret);
         let jump_host = JUtfGuard::new(env, j_jump_host);
         let remote_sh = JUtfGuard::new(env, j_remote_sh_cmd);
-        let mut ok = false;
-        let res = mtermux_rs_run_remote_sftp_command(
-            host.as_ptr(),
+        let (ok, body) = ssh_net::run_remote_sftp_command(
+            &host.as_str(),
             port,
-            user.as_ptr(),
+            &user.as_str(),
             auth_type,
-            secret.as_ptr(),
-            jump_host.as_ptr(),
-            remote_sh.as_ptr(),
-            &mut ok,
+            &secret.as_str(),
+            &jump_host.as_str(),
+            &remote_sh.as_str(),
         );
         let prefix = if ok { "OK\n" } else { "ERR\n" };
-        let out_str = if res.is_null() {
-            prefix.to_string()
-        } else {
-            let body = CStr::from_ptr(res).to_string_lossy();
-            let mut s = String::with_capacity(prefix.len() + body.len());
-            s.push_str(prefix);
-            s.push_str(&body);
-            mtermux_rs_free_string(res);
-            s
-        };
+        let mut out_str = String::with_capacity(prefix.len() + body.len());
+        out_str.push_str(prefix);
+        out_str.push_str(&body);
         to_jstring_safe(env, &out_str)
     }
 }
@@ -1007,21 +975,18 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeListRemoteSftpDir(
         let jump_host = JUtfGuard::new(env, j_jump_host);
         let remote_dir = JUtfGuard::new(env, j_remote_dir);
         let query = JUtfGuard::new(env, j_search_query);
-        take_rust_string(
-            env,
-            mtermux_rs_list_remote_sftp_dir(
-                host.as_ptr(),
-                port,
-                user.as_ptr(),
-                auth_type,
-                secret.as_ptr(),
-                jump_host.as_ptr(),
-                remote_dir.as_ptr(),
-                show_hidden == JNI_TRUE,
-                query.as_ptr(),
-            ),
-            "ERR\n",
-        )
+        let out = ssh_net::list_remote_sftp_dir(
+            &host.as_str(),
+            port,
+            &user.as_str(),
+            auth_type,
+            &secret.as_str(),
+            &jump_host.as_str(),
+            &remote_dir.as_str(),
+            show_hidden == JNI_TRUE,
+            &query.as_str(),
+        );
+        to_jstring_safe(env, &out)
     }
 }
 
@@ -1030,7 +995,7 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeGetInstalledPackages
     env: *mut JNIEnv,
     _clazz: JClass,
 ) -> JString {
-    unsafe { take_rust_string(env, mtermux_rs_get_installed_packages(paths::get().prefix_cstr.as_ptr()), "") }
+    unsafe { to_jstring_safe(env, &dpkg::get_installed_packages_from_prefix(paths::prefix_str())) }
 }
 
 #[unsafe(no_mangle)]
@@ -1098,8 +1063,7 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeGenerateThemePalette
     seed_argb: JInt,
     style_index: JInt,
 ) -> JIntArray {
-    let mut tokens = [0i32; 14];
-    unsafe { mtermux_rs_generate_theme_palette(seed_argb as u32, style_index, tokens.as_mut_ptr()); }
+    let tokens = oklch::generate_theme_palette(seed_argb as u32, style_index);
     unsafe { new_int_array_from_slice(env, &tokens) }
 }
 
@@ -1108,7 +1072,7 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeDiscoverCustomFonts(
     env: *mut JNIEnv,
     _clazz: JClass,
 ) -> JString {
-    unsafe { take_rust_string(env, mtermux_rs_discover_custom_fonts(), "") }
+    unsafe { to_jstring_safe(env, &fs_utils::discover_custom_fonts()) }
 }
 
 #[unsafe(no_mangle)]
@@ -1117,7 +1081,7 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeSetBackgroundMode(
     _clazz: JClass,
     in_background: JBoolean,
 ) {
-    mtermux_rs_power_set_background(in_background != JNI_FALSE);
+    power::set_background_mode(in_background != JNI_FALSE);
 }
 
 #[unsafe(no_mangle)]
@@ -1126,7 +1090,7 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeSetPowerSaveMode(
     _clazz: JClass,
     power_save: JBoolean,
 ) {
-    mtermux_rs_power_set_power_save(power_save != JNI_FALSE);
+    power::set_power_save_mode(power_save != JNI_FALSE);
 }
 
 #[unsafe(no_mangle)]
@@ -1159,16 +1123,14 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeComputeM3LoadingPoly
     is_refreshing: JBoolean,
     radius_px: JFloat,
 ) -> JFloatArray {
-    let mut coords = [0.0f32; 240];
-    unsafe {
-        mtermux_rs_compute_m3_loading_polygon(
-            phase,
-            pull_progress,
-            is_refreshing != JNI_FALSE,
-            radius_px,
-            coords.as_mut_ptr(),
-        );
-    }
+    let mut coords = [0.0f32; geometry::M3_POLYGON_VERTICES * 2];
+    geometry::compute_m3_loading_polygon(
+        phase,
+        pull_progress,
+        is_refreshing != JNI_FALSE,
+        radius_px,
+        &mut coords,
+    );
     unsafe { new_float_array_from_slice(env, &coords) }
 }
 
@@ -1181,11 +1143,7 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeStageKeyOrParseFileZ
 ) -> JString {
     unsafe {
         let input = JUtfGuard::new(env, j_input);
-        take_rust_string(
-            env,
-            mtermux_rs_stage_key_or_parse_filezilla(input.as_ptr(), is_filezilla_xml == JNI_TRUE),
-            "",
-        )
+        to_jstring_safe(env, &ssh_net::stage_key_or_parse_filezilla(&input.as_str(), is_filezilla_xml == JNI_TRUE))
     }
 }
 
@@ -1196,7 +1154,7 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeEvalAnimCurve(
     curve_type: JInt,
     raw_t: JFloat,
 ) -> JFloat {
-    mtermux_rs_eval_anim_curve(curve_type, raw_t)
+    anim::eval_anim_curve(curve_type, raw_t)
 }
 
 #[unsafe(no_mangle)]
@@ -1213,21 +1171,17 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeComputeLiquidPillSte
     live_tab_w: JFloat,
     min_pill_w: JFloat,
 ) -> JFloatArray {
-    let mut xyz = [0.0f32, 0.0f32, 1.0f32];
-    unsafe {
-        mtermux_rs_compute_liquid_pill_step(
-            raw_t,
-            moving_right != JNI_FALSE,
-            start_left,
-            start_right,
-            end_left,
-            end_right,
-            live_outer_w,
-            live_tab_w,
-            min_pill_w,
-            xyz.as_mut_ptr(),
-        );
-    }
+    let xyz = anim::compute_liquid_pill_step(
+        raw_t,
+        moving_right != JNI_FALSE,
+        start_left,
+        start_right,
+        end_left,
+        end_right,
+        live_outer_w,
+        live_tab_w,
+        min_pill_w,
+    );
     unsafe { new_float_array_from_slice(env, &xyz) }
 }
 
@@ -1237,11 +1191,9 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeCalculateDirWeight(
     _clazz: JClass,
     j_dir_path: JString,
 ) -> JLongArray {
-    let mut total_bytes = 0i64;
-    let mut file_count = 0i64;
     unsafe {
         let dir = JUtfGuard::new(env, j_dir_path);
-        mtermux_rs_calculate_dir_weight(dir.as_ptr(), &mut total_bytes, &mut file_count);
+        let (total_bytes, file_count) = fs_utils::calculate_dir_weight(&dir.as_str());
         new_long_array_from_slice(env, &[total_bytes, file_count])
     }
 }
@@ -1256,11 +1208,7 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeConvertChmodInfo(
 ) -> JString {
     unsafe {
         let input = JUtfGuard::new(env, j_input);
-        take_rust_string(
-            env,
-            mtermux_rs_convert_chmod_info(input.as_ptr(), is_dir != JNI_FALSE, bit_mask_override),
-            "000\t----------\t0",
-        )
+        to_jstring_safe(env, &fs_utils::convert_chmod_info(&input.as_str(), is_dir != JNI_FALSE, bit_mask_override))
     }
 }
 
@@ -1325,22 +1273,10 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeTokenizeCodeSyntax(
             return new_int_array_from_slice(env, &[]);
         }
         let fname = JUtfGuard::new(env, file_name_str);
-        let mut out_len = 0usize;
-        let tokens = mtermux_rs_tokenize_code_syntax(
-            chars,
-            total_len as usize,
-            fname.as_ptr(),
-            &mut out_len,
-        );
+        let chars_slice = std::slice::from_raw_parts(chars, total_len as usize);
+        let tokens = syntax::tokenize_code_syntax_utf16(chars_slice, &fname.as_str());
         rel_chars(env, code_str, chars);
-        let slice = if !tokens.is_null() && out_len > 0 {
-            std::slice::from_raw_parts(tokens, out_len)
-        } else {
-            &[]
-        };
-        let arr = new_int_array_from_slice(env, slice);
-        mtermux_rs_free_i32_array(tokens, out_len);
-        arr
+        new_int_array_from_slice(env, &tokens)
     }
 }
 
@@ -1543,24 +1479,6 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeDetectSshKeyAlgorith
         let path = JUtfGuard::new(env, j_priv_path);
         let badge = app_logic::detect_ssh_key_algorithm_badge(&path.as_str());
         to_jstring_safe(env, badge)
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeChmodPath(
-    env: *mut JNIEnv,
-    _clazz: JClass,
-    j_path: JString,
-    j_octal: JString,
-) -> JBoolean {
-    unsafe {
-        let path = JUtfGuard::new(env, j_path);
-        let octal = JUtfGuard::new(env, j_octal);
-        if app_logic::chmod_path(&path.as_str(), &octal.as_str()) {
-            JNI_TRUE
-        } else {
-            JNI_FALSE
-        }
     }
 }
 
@@ -1835,39 +1753,6 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeRootWriteBytes(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeGetSessionCwd(
-    env: *mut JNIEnv,
-    _clazz: JClass,
-    session_idx: JInt,
-) -> JString {
-    unsafe {
-        let cwd = session_mgr::get_session_cwd(session_idx);
-        to_jstring_safe(env, &cwd)
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeGetSessionLastExitCode(
-    _env: *mut JNIEnv,
-    _clazz: JClass,
-    session_idx: JInt,
-) -> JInt {
-    session_mgr::get_session_last_exit_code(session_idx)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeFindPromptRow(
-    _env: *mut JNIEnv,
-    _clazz: JClass,
-    session_idx: JInt,
-    from_logical_row: JInt,
-    direction: JInt,
-) -> JInt {
-    session_mgr::find_prompt_row(session_idx, from_logical_row, direction)
-}
-
-
-#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeInitPaths(
     env: *mut JNIEnv,
     _clazz: JClass,
@@ -2026,6 +1911,39 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeExtractArchive(
         } else {
             JNI_FALSE
         }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeExportBackupJson(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_prefs_records: JString,
+    j_ssh_records: JString,
+    j_out_path: JString,
+) -> JBoolean {
+    unsafe {
+        let prefs = JUtfGuard::new(env, j_prefs_records);
+        let ssh = JUtfGuard::new(env, j_ssh_records);
+        let out_path = JUtfGuard::new(env, j_out_path);
+        if settings_backup::export_backup_json(&prefs.as_str(), &ssh.as_str(), &out_path.as_str()) {
+            JNI_TRUE
+        } else {
+            JNI_FALSE
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeImportBackupJson(
+    env: *mut JNIEnv,
+    _clazz: JClass,
+    j_in_path: JString,
+) -> JString {
+    unsafe {
+        let in_path = JUtfGuard::new(env, j_in_path);
+        let out = settings_backup::import_backup_json(&in_path.as_str());
+        to_jstring_safe(env, &out)
     }
 }
 

@@ -75,14 +75,6 @@ internal fun TermuxActivity.createSession(asRoot: Boolean, runStartupCmd: Boolea
     rebuildTabs()
     terminalSurface.resetScrollAndBlink()
     terminalSurface.invalidateAllRows()
-    if (!asRoot && runStartupCmd) {
-        val startup = prefs.getString(KEY_LOCAL_STARTUP_CMD, "")?.trim().orEmpty()
-        if (startup.isNotEmpty()) {
-            terminalSurface.postDelayed({
-                nativeSendText("$startup\n", false)
-            }, 140L)
-        }
-    }
 }
 
 private var prevSessionCountForTabs: Int = 1

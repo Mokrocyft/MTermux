@@ -1,5 +1,5 @@
 //! Pure Rust PTY, Session Manager, Bootstrap Worker, Input Dispatcher, and Native Core State.
-//! Replaces all C++ business logic formerly in `termux_core.cpp`, leaving only a thin JNI shim.
+//! Native PTY session manager, event loop, selection, and zero-copy frame packing.
 
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_short, c_uint, c_ulong, c_ushort, c_void};
@@ -1178,8 +1178,9 @@ pub extern "C" fn mtermux_rs_mgr_send_text(text_ptr: *const c_char, is_paste: bo
     } else if (ctrl || alt) && !sanitized.is_empty() {
         let text_str = String::from_utf8_lossy(&sanitized);
         if let Some(first_ch) = text_str.chars().next() {
-            let mut kbuf = [0u8; 16];
-            let kn = vt_keys::encode_codepoint(first_ch as u32, ctrl, alt, &mut kbuf);
+            let kitty_flags = s.vt.read().map(|vt| vt.kitty_keyboard_flags()).unwrap_or(0);
+            let mut kbuf = [0u8; 32];
+            let kn = vt_keys::encode_codepoint_kitty(first_ch as u32, ctrl, alt, kitty_flags, &mut kbuf);
             if kn > 0 {
                 s.write_to_pty(&kbuf[..kn]);
             }
@@ -1210,19 +1211,24 @@ pub extern "C" fn mtermux_rs_mgr_send_key_event(key_code: i32, unicode_char: i32
         g.alt_armed = false;
         (s, m)
     };
-    let app_cursor = sess.vt.read().map(|vt| (vt.modes & MODE_APP_CURSOR_KEYS) != 0).unwrap_or(false);
+    let (app_cursor, kitty_flags) = sess
+        .vt
+        .read()
+        .map(|vt| ((vt.modes & MODE_APP_CURSOR_KEYS) != 0, vt.kitty_keyboard_flags()))
+        .unwrap_or((false, 0));
     let mut kbuf = [0u8; 32];
-    let kn = vt_keys::encode_key_event(key_code, meta, app_cursor, &mut kbuf);
+    let kn = vt_keys::encode_key_event_kitty(key_code, meta, app_cursor, kitty_flags, &mut kbuf);
     if kn > 0 {
         sess.write_to_pty(&kbuf[..kn]);
         return 1;
     }
     if unicode_char > 0 {
-        let mut cbuf = [0u8; 16];
-        let cn = vt_keys::encode_codepoint(
+        let mut cbuf = [0u8; 32];
+        let cn = vt_keys::encode_codepoint_kitty(
             unicode_char as u32,
             (meta & AMETA_CTRL_ON) != 0,
             (meta & AMETA_ALT_ON) != 0,
+            kitty_flags,
             &mut cbuf,
         );
         if cn > 0 {
@@ -1255,21 +1261,6 @@ pub extern "C" fn mtermux_rs_mgr_get_scrollback() -> i32 {
     active_session()
         .and_then(|s| s.vt.read().ok().map(|vt| vt.get_scrollback_count()))
         .unwrap_or(0)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn mtermux_rs_mgr_is_row_dirty(screen_row: i32) -> bool {
-    active_session()
-        .and_then(|s| s.vt.read().ok().map(|vt| vt.is_row_dirty(screen_row)))
-        .unwrap_or(false)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn mtermux_rs_mgr_clear_dirty_flags() {
-    if let Some(s) = active_session()
-        && let Ok(mut vt) = s.vt.write() {
-            vt.clear_dirty_flags();
-        }
 }
 
 #[unsafe(no_mangle)]
@@ -1393,24 +1384,6 @@ pub fn pack_frame_direct(
     }
     out_ints[0] = row_count;
     row_count
-}
-
-pub fn get_session_cwd(index: i32) -> String {
-    let s = if index < 0 { active_session() } else { session_at(index) };
-    s.and_then(|x| x.vt.read().ok().map(|vt| vt.get_cwd().to_string()))
-        .unwrap_or_default()
-}
-
-pub fn get_session_last_exit_code(index: i32) -> i32 {
-    let s = if index < 0 { active_session() } else { session_at(index) };
-    s.and_then(|x| x.vt.read().ok().map(|vt| vt.last_exit_code()))
-        .unwrap_or(0)
-}
-
-pub fn find_prompt_row(index: i32, from_logical_row: i32, direction: i32) -> i32 {
-    let s = if index < 0 { active_session() } else { session_at(index) };
-    s.and_then(|x| x.vt.read().ok().map(|vt| vt.find_prompt_row(from_logical_row, direction)))
-        .unwrap_or(-1)
 }
 
 #[unsafe(no_mangle)]

@@ -225,7 +225,7 @@ internal fun TermuxActivity.openSshKeyVaultSubPageExt(
                                     if (content.contains("PRIVATE KEY")) {
                                         val dst = File(sshVaultDir, rawName.removeSuffix(".pem").removeSuffix(".key"))
                                         dst.writeText(if (content.endsWith("\n")) content else "$content\n")
-                                        TermuxActivity.nativeChmodPath(dst.absolutePath, "600")
+                                        TermuxActivity.nativeFsChmod(dst.absolutePath, "600", false)
                                         // Derive public key natively in Rust (zero JVM subprocesses)
                                         TermuxActivity.nativeDeriveSshPublicKey(dst.absolutePath)
                                         safeRunOnUiThread {
@@ -318,7 +318,7 @@ internal fun TermuxActivity.openSshKeyVaultSubPageExt(
                     }
                     val dst = File(sshVaultDir, kName)
                     dst.writeText(if (pem.endsWith("\n")) pem else "$pem\n")
-                    TermuxActivity.nativeChmodPath(dst.absolutePath, "600")
+                    TermuxActivity.nativeFsChmod(dst.absolutePath, "600", false)
                     iDlg.dismiss()
                     toast(tr("Ключ сохранён: ${dst.name}", "Saved key: ${dst.name}"))
                     rebuildVaultList()

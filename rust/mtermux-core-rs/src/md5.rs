@@ -115,12 +115,6 @@ impl Md5Hasher {
     }
 }
 
-pub fn md5_hex(data: &[u8]) -> String {
-    let mut hasher = Md5Hasher::new();
-    hasher.update(data);
-    hasher.finalize_hex()
-}
-
 pub fn md5_file_hex(path: &std::path::Path) -> Option<String> {
     use std::io::Read;
     let meta = std::fs::symlink_metadata(path).ok()?;

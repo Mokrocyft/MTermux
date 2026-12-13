@@ -1,5 +1,4 @@
-//! Security & utility primitives: Zip-Slip validator, OSC URL sanitizer, Base64 encoder,
-//! and fast case-insensitive UTF-8 terminal buffer search.
+//! Security & utility primitives: Zip-Slip validator, OSC URL sanitizer, and Base64 encoder.
 
 /// Returns `true` only if `entry` is a safe relative archive path (blocks Zip-Slip `..`,
 /// absolute paths, NUL bytes, and Windows drive/backslash separators).
@@ -67,14 +66,4 @@ pub fn base64_encode(input: &[u8]) -> String {
         out.push(if has_c { TBL[(triple & 0x3F) as usize] as char } else { '=' });
     }
     out
-}
-
-/// Fast case-insensitive substring search returning the byte offset of the first match, if any.
-pub fn search_text_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
-    if needle.is_empty() {
-        return Some(0);
-    }
-    let h_lower = haystack.to_lowercase();
-    let n_lower = needle.to_lowercase();
-    h_lower.find(&n_lower)
 }

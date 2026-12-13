@@ -44,7 +44,6 @@ internal val MONET_STYLES_2026 = arrayOf(
 
 internal const val KEY_SSH_SERVERS_V2 = "ssh_servers_v2"
 internal const val KEY_SSH_SERVERS_V1 = "ssh_servers_v1"
-internal const val KEY_LOCAL_STARTUP_CMD = "local_startup_cmd_v1"
 
 internal const val COLOR_PING_GOOD = 0xFF4CAF50.toInt()
 internal const val COLOR_PING_WARN = 0xFFFFB74D.toInt()
