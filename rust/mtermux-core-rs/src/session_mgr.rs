@@ -6,7 +6,7 @@ use std::os::raw::{c_char, c_int, c_short, c_uint, c_ulong, c_ushort, c_void};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread::{self, JoinHandle};
 
 use crate::bootstrap_installer;
@@ -794,11 +794,11 @@ impl MgrState {
     }
 }
 
-static MGR: OnceLock<Mutex<MgrState>> = OnceLock::new();
+static MGR: LazyLock<Mutex<MgrState>> = LazyLock::new(|| Mutex::new(MgrState::new()));
 static BOOTSTRAP_STATE: AtomicI32 = AtomicI32::new(0);
 
 fn mgr() -> &'static Mutex<MgrState> {
-    MGR.get_or_init(|| Mutex::new(MgrState::new()))
+    &MGR
 }
 
 fn active_session() -> Option<Arc<TerminalSession>> {

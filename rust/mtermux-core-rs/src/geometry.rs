@@ -1,7 +1,7 @@
 //! Material 3 LoadingIndicator 6-Shape Tangent-Fillet RoundedPolygon Morphing Engine.
 
 use std::f32::consts::PI;
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 pub const M3_POLYGON_VERTICES: usize = 120;
 
@@ -196,8 +196,7 @@ fn build_oval_radii(rx: f32, ry: f32, tilt_rad: f32) -> [f32; M3_POLYGON_VERTICE
 }
 
 fn shape_table() -> &'static [[f32; M3_POLYGON_VERTICES]; 6] {
-    static TABLE: OnceLock<[[f32; M3_POLYGON_VERTICES]; 6]> = OnceLock::new();
-    TABLE.get_or_init(|| {
+    static TABLE: LazyLock<[[f32; M3_POLYGON_VERTICES]; 6]> = LazyLock::new(|| {
         [
             build_tangent_rounded_star_radii(10, 0.96, 0.65, 0.105, 0.115, -0.5 * PI),
             build_tangent_rounded_star_radii(9, 0.90, 0.76, 0.16, 0.16, -0.5 * PI),
@@ -206,7 +205,8 @@ fn shape_table() -> &'static [[f32; M3_POLYGON_VERTICES]; 6] {
             build_oval_radii(0.61, 0.92, -0.28),
             build_tangent_rounded_star_radii(10, 0.96, 0.65, 0.105, 0.115, -0.5 * PI + 0.18),
         ]
-    })
+    });
+    &TABLE
 }
 
 pub fn compute_m3_loading_polygon(
@@ -239,13 +239,16 @@ pub fn compute_m3_loading_polygon(
     let eff_radius = radius_px * scale_pulse;
     let angle_step = (2.0 * PI) / (M3_POLYGON_VERTICES as f32);
 
+    let base_angle = (-0.5f32).algebraic_mul(PI).algebraic_add(rot_rad);
     for i in 0..M3_POLYGON_VERTICES {
-        let local_angle = -0.5 * PI + (i as f32) * angle_step;
         let r_a = table[shape_a][i];
         let r_b = table[shape_b][i];
-        let r = (r_a + (r_b - r_a) * morph_t).clamp(0.35, 1.12) * eff_radius;
-        let world_angle = local_angle + rot_rad;
-        out_coords[i * 2] = r * world_angle.cos();
-        out_coords[i * 2 + 1] = r * world_angle.sin();
+        let r = r_a
+            .algebraic_add(r_b.algebraic_sub(r_a).algebraic_mul(morph_t))
+            .clamp(0.35, 1.12)
+            .algebraic_mul(eff_radius);
+        let (sin_a, cos_a) = base_angle.algebraic_add((i as f32).algebraic_mul(angle_step)).sin_cos();
+        out_coords[i * 2] = r.algebraic_mul(cos_a);
+        out_coords[i * 2 + 1] = r.algebraic_mul(sin_a);
     }
 }

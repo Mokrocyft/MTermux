@@ -334,13 +334,45 @@ pub fn rewrite_termux_path_segments(input: &str) -> Option<String> {
 /// In-place 16-byte token replacement for ELF binaries and scripts (`com.termux/files` -> `com.mtermux/file`).
 /// Zero-allocation. Returns `true` if at least one occurrence was patched.
 pub fn replace_all_16(data: &mut [u8], old_tok: &[u8; 16], new_tok: &[u8; 16]) -> bool {
-    if data.len() < 16 {
+    let len = data.len();
+    if len < 16 {
         return false;
     }
+    let target = u128::from_ne_bytes(*old_tok);
+    let first = old_tok[0];
+    let limit = len - 16;
     let mut changed = false;
-    let mut i = 0;
-    while i + 16 <= data.len() {
-        if &data[i..i + 16] == old_tok {
+    let mut i = 0usize;
+
+    #[cfg(target_arch = "aarch64")]
+    let first_vec = unsafe { std::arch::aarch64::vdupq_n_u8(first) };
+
+    while i <= limit {
+        std::cfg_select! {
+            target_arch = "aarch64" => {
+                unsafe {
+                    use std::arch::aarch64::{vceqq_u8, vld1q_u8, vmaxvq_u8};
+                    while i + 16 <= limit {
+                        let chunk = vld1q_u8(data.as_ptr().add(i));
+                        if vmaxvq_u8(vceqq_u8(chunk, first_vec)) == 0 {
+                            i += 16;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+            _ => {
+                match data[i..=limit].iter().position(|&b| b == first) {
+                    Some(off) => i += off,
+                    None => break,
+                }
+            }
+        }
+        if i > limit {
+            break;
+        }
+        if data[i] == first && u128::from_ne_bytes(data[i..i + 16].try_into().unwrap()) == target {
             data[i..i + 16].copy_from_slice(new_tok);
             changed = true;
             i += 16;

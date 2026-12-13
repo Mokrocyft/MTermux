@@ -263,9 +263,22 @@ pub fn encode_sgr_mouse(
 ) -> usize {
     let c = col.clamp(1, max_cols.max(1));
     let r = row.clamp(1, max_rows.max(1));
-    let suffix = if pressed { 'M' } else { 'm' };
-    let s = format!("\x1b[<{button};{c};{r}{suffix}");
-    write_bytes(out, s.as_bytes())
+    let mut nb = std::fmt::NumBuffer::new();
+    let mut pos = 0usize;
+    let mut push = |bytes: &[u8]| {
+        let rem = out.len().saturating_sub(pos);
+        let n = bytes.len().min(rem);
+        out[pos..pos + n].copy_from_slice(&bytes[..n]);
+        pos += n;
+    };
+    push(b"\x1b[<");
+    push(button.format_into(&mut nb).as_bytes());
+    push(b";");
+    push(c.format_into(&mut nb).as_bytes());
+    push(b";");
+    push(r.format_into(&mut nb).as_bytes());
+    push(if pressed { b"M" } else { b"m" });
+    pos
 }
 
 /// Resolves Android hardware keyboard shortcuts for terminal sessions:

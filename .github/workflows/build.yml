@@ -164,7 +164,7 @@ jobs:
 
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_CLANG"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="${NDK_BIN}/llvm-ar"
-          BASE_RUSTFLAGS="-D warnings -C target-feature=+neon -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384 -C link-arg=-Wl,-z,relro,-z,now -C link-arg=-Wl,-z,noexecstack"
+          BASE_RUSTFLAGS="-D warnings -C target-feature=+neon,+fp16,+dotprod,+crc -C force-frame-pointers=no -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384 -C link-arg=-Wl,-z,relro,-z,now -C link-arg=-Wl,-z,noexecstack"
 
           RUSTFLAGS="$BASE_RUSTFLAGS" cargo build --manifest-path rust/Cargo.toml --release --target aarch64-linux-android -p mtermux-bins
           RUSTFLAGS="$BASE_RUSTFLAGS -C link-arg=-Wl,-soname,libmtermux-core.so" cargo build --manifest-path rust/Cargo.toml --release --target aarch64-linux-android -p mtermux-core-rs

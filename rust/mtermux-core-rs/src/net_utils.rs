@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -19,8 +19,9 @@ struct CachedRoute {
 }
 
 fn route_cache() -> &'static Mutex<HashMap<(String, u16), CachedRoute>> {
-    static CACHE: OnceLock<Mutex<HashMap<(String, u16), CachedRoute>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::with_capacity(32)))
+    static CACHE: LazyLock<Mutex<HashMap<(String, u16), CachedRoute>>> =
+        LazyLock::new(|| Mutex::new(HashMap::with_capacity(32)));
+    &CACHE
 }
 
 /// Strictly interleaves IPv6 and IPv4 addresses per RFC 8305 Section 4

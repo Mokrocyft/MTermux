@@ -1479,6 +1479,56 @@ impl VtEngine {
         }
     }
 
+
+/// Counts leading printable ASCII bytes (`0x20..=0x7E`) using ARM64 NEON (16 bytes/step)
+/// or 64-bit SWAR (8 bytes/step) on non-ARM64 hosts.
+#[inline(always)]
+fn count_printable_ascii(bytes: &[u8]) -> usize {
+    let len = bytes.len();
+    let mut i = 0usize;
+
+    std::cfg_select! {
+        target_arch = "aarch64" => {
+            use std::arch::aarch64::{vandq_u8, vcgeq_u8, vcleq_u8, vdupq_n_u8, vld1q_u8, vminvq_u8};
+            unsafe {
+                let lo = vdupq_n_u8(0x20);
+                let hi = vdupq_n_u8(0x7E);
+                while i + 16 <= len {
+                    let v = vld1q_u8(bytes.as_ptr().add(i));
+                    let ok = vandq_u8(vcgeq_u8(v, lo), vcleq_u8(v, hi));
+                    if vminvq_u8(ok) == 0xFF {
+                        i += 16;
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+        _ => {
+            while i + 8 <= len {
+                let word = u64::from_ne_bytes(bytes[i..i + 8].try_into().unwrap());
+                // Check high bit clear (< 0x80), >= 0x20, and != 0x7F across all 8 lanes in parallel
+                let has_high = word & 0x8080_8080_8080_8080;
+                let below_space = word.wrapping_sub(0x2020_2020_2020_2020) & !word & 0x8080_8080_8080_8080;
+                let is_del = (word ^ 0x7F7F_7F7F_7F7F_7F7F)
+                    .wrapping_sub(0x0101_0101_0101_0101)
+                    & !(word ^ 0x7F7F_7F7F_7F7F_7F7F)
+                    & 0x8080_8080_8080_8080;
+                if (has_high | below_space | is_del) == 0 {
+                    i += 8;
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+
+    while i < len && (0x20..=0x7E).contains(&bytes[i]) {
+        i += 1;
+    }
+    i
+}
+
     pub fn process_stream(&mut self, data: &[u8]) -> Vec<u8> {
         self.pre_delete_count = 0;
         let mut reply = Vec::new();
@@ -1487,27 +1537,36 @@ impl VtEngine {
 
         while i < len {
             if self.state == ParserState::Normal && self.utf8_bytes_needed == 0 {
-                // Fast printable ASCII run
-                while i < len && !self.pending_wrap && self.cursor_col + 1 < self.cols {
-                    let b = data[i];
-                    if !(0x20..=0x7E).contains(&b) {
-                        break;
+                // SIMD/SWAR bulk printable ASCII run with hoisted row & cell template
+                if i < len && !self.pending_wrap && self.cursor_col + 1 < self.cols {
+                    let avail_cols = (self.cols - 1 - self.cursor_col) as usize;
+                    let max_run = (len - i).min(avail_cols);
+                    let run = Self::count_printable_ascii(&data[i..i + max_run]);
+                    if run > 0 {
+                        let cr = self.cursor_row as usize;
+                        let start_cc = self.cursor_col as usize;
+                        let (fg, bg, fl, hl) =
+                            (self.cur_fg, self.cur_bg, self.cur_flags, self.cur_hyperlink_id);
+                        let row = &mut self.active_grid_mut()[cr];
+                        row.dirty = true;
+                        Self::clear_wide_pair_if_split(row, start_cc as i32);
+                        if run > 1 {
+                            Self::clear_wide_pair_if_split(row, (start_cc + run - 1) as i32);
+                        }
+                        let dst = &mut row.cells[start_cc..start_cc + run];
+                        let src = &data[i..i + run];
+                        for (cell, &b) in dst.iter_mut().zip(src.iter()) {
+                            *cell = VtCell {
+                                codepoint: b as u32,
+                                fg,
+                                bg,
+                                flags: fl,
+                                reserved: hl,
+                            };
+                        }
+                        self.cursor_col += run as i32;
+                        i += run;
                     }
-                    let cr = self.cursor_row as usize;
-                    let cc = self.cursor_col;
-                    let (fg, bg, fl, hl) = (self.cur_fg, self.cur_bg, self.cur_flags, self.cur_hyperlink_id);
-                    let row = &mut self.active_grid_mut()[cr];
-                    row.dirty = true;
-                    Self::clear_wide_pair_if_split(row, cc);
-                    row.cells[cc as usize] = VtCell {
-                        codepoint: b as u32,
-                        fg,
-                        bg,
-                        flags: fl,
-                        reserved: hl,
-                    };
-                    self.cursor_col += 1;
-                    i += 1;
                 }
                 if i >= len {
                     break;
@@ -2025,5 +2084,15 @@ mod tests {
         assert_eq!(vt.url_at_cell(0, 0, 7).as_deref(), Some("https://rust-lang.org/"));
         assert_eq!(vt.url_at_cell(0, 0, 0), None);
         assert_eq!(vt.url_at_cell(0, 0, 9), None);
+    }
+
+    #[test]
+    fn simd_swar_printable_ascii_scanner_edges() {
+        assert_eq!(VtEngine::count_printable_ascii(b""), 0);
+        assert_eq!(VtEngine::count_printable_ascii(b"Hello, MTermux 1234567890!@#$%^&*()_+-="), 39);
+        assert_eq!(VtEngine::count_printable_ascii(b"0123456789abcdef[31m"), 16);
+        assert_eq!(VtEngine::count_printable_ascii(b"0123456789abcde"), 15);
+        assert_eq!(VtEngine::count_printable_ascii(b"01234567rest"), 8);
+        assert_eq!(VtEngine::count_printable_ascii("0123456789Привет".as_bytes()), 10);
     }
 }
