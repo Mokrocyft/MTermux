@@ -185,7 +185,7 @@ pub fn parse_osc_sequence(osc_buf: &str) -> (i32, String) {
     };
     let code: i32 = code_str.trim().parse().unwrap_or(-1);
     match code {
-        0 | 2 => (1, rest.to_string()),
+        0..=2 => (1, rest.to_string()),
         52 => {
             if let Some((_, b64)) = rest.split_once(';') {
                 let decoded_bytes = vt_helpers::base64_decode(b64.as_bytes());

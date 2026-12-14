@@ -24,6 +24,19 @@ import com.mtermux.app.TermuxActivity.Companion.nativeDispatchCustomKey
 import com.mtermux.app.TermuxActivity.Companion.nativeGetModifierMask
 import com.mtermux.app.TermuxActivity.Companion.nativeSendText
 
+internal const val EXTRA_KEYS_TOKEN_SEP = "\u001F"
+
+internal fun splitExtraKeysRow(line: String): List<String> {
+    val delimiter = when {
+        line.contains(EXTRA_KEYS_TOKEN_SEP) -> EXTRA_KEYS_TOKEN_SEP
+        line.contains("|") -> "|"
+        else -> ","
+    }
+    return line.split(delimiter)
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+}
+
 internal fun TermuxActivity.parseKeyToken(rawToken: String): Pair<String, String> {
     val parsed = TermuxActivity.nativeParseExtraKeyToken(rawToken)
     val tab = parsed.indexOf('\t')
@@ -52,11 +65,7 @@ internal fun TermuxActivity.rebuildExtraKeysBar() {
     for (rawLine in rawSpec.split("\n")) {
         val line = rawLine.trim()
         if (line.isEmpty()) continue
-        val delimiter = if (line.contains("|")) "|" else ","
-        val tokens = line.split(delimiter)
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .take(MAX_EXTRA_KEYS_PER_ROW)
+        val tokens = splitExtraKeysRow(line).take(MAX_EXTRA_KEYS_PER_ROW)
         if (tokens.isEmpty()) continue
 
         val n = tokens.size

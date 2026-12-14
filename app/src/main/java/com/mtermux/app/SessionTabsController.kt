@@ -73,6 +73,7 @@ internal fun TermuxActivity.createSession(asRoot: Boolean, runStartupCmd: Boolea
         terminalSurface.cellHeight.roundToInt()
     )
     rebuildTabs()
+    KeepAliveService.refreshStatus(this)
     terminalSurface.resetScrollAndBlink()
     terminalSurface.invalidateAllRows()
 }

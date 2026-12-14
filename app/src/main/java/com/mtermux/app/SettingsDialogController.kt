@@ -840,21 +840,19 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
         val row1Tokens = ArrayList<String>()
         val row2Tokens = ArrayList<String>()
         if (lines.isNotEmpty()) {
-            val d1 = if (lines[0].contains("|")) "|" else ","
-            row1Tokens.addAll(lines[0].split(d1).map { it.trim() }.filter { it.isNotEmpty() })
+            row1Tokens.addAll(splitExtraKeysRow(lines[0]))
         }
         if (lines.size > 1) {
-            val d2 = if (lines[1].contains("|")) "|" else ","
-            row2Tokens.addAll(lines[1].split(d2).map { it.trim() }.filter { it.isNotEmpty() })
+            row2Tokens.addAll(splitExtraKeysRow(lines[1]))
         }
         var activeEditRow = 0
 
         fun persistRows() {
             val builtSpec = buildString {
-                if (row1Tokens.isNotEmpty()) append(row1Tokens.joinToString("|"))
+                if (row1Tokens.isNotEmpty()) append(row1Tokens.joinToString(EXTRA_KEYS_TOKEN_SEP))
                 if (row2Tokens.isNotEmpty()) {
                     if (isNotEmpty()) append("\n")
-                    append(row2Tokens.joinToString("|"))
+                    append(row2Tokens.joinToString(EXTRA_KEYS_TOKEN_SEP))
                 }
             }
             prefs.edit().putString(KEY_EXTRA_KEYS_SPEC, builtSpec).apply()
@@ -870,8 +868,8 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                 row1Tokens.clear()
                 row2Tokens.clear()
                 val ls = specStr.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-                if (ls.isNotEmpty()) row1Tokens.addAll(ls[0].split("|"))
-                if (ls.size > 1) row2Tokens.addAll(ls[1].split("|"))
+                if (ls.isNotEmpty()) row1Tokens.addAll(splitExtraKeysRow(ls[0]))
+                if (ls.size > 1) row2Tokens.addAll(splitExtraKeysRow(ls[1]))
                 persistRows()
                 populateKeyboardPage()
             }
@@ -879,7 +877,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             val curPresetIdx = when {
                 row1Tokens.isEmpty() && row2Tokens.isEmpty() -> 3
                 row2Tokens.isNotEmpty() -> 1
-                row1Tokens.joinToString("|") == VIM_TMUX_EXTRA_KEYS_SPEC -> 2
+                row1Tokens == splitExtraKeysRow(VIM_TMUX_EXTRA_KEYS_SPEC) -> 2
                 else -> 0
             }
 

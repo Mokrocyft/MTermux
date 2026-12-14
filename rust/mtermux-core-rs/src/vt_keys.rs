@@ -121,18 +121,28 @@ pub fn encode_key_event(key_code: i32, meta_state: i32, app_cursor: bool, out: &
         AKEYCODE_MOVE_END => write_cursor_key(out, 'F', app_cursor, modifier),
         AKEYCODE_PAGE_UP => write_csi_tilde(out, 5, modifier),
         AKEYCODE_PAGE_DOWN => write_csi_tilde(out, 6, modifier),
-        AKEYCODE_F1 => write_bytes(out, b"\x1bOP"),
-        AKEYCODE_F2 => write_bytes(out, b"\x1bOQ"),
-        AKEYCODE_F3 => write_bytes(out, b"\x1bOR"),
-        AKEYCODE_F4 => write_bytes(out, b"\x1bOS"),
-        AKEYCODE_F5 => write_bytes(out, b"\x1b[15~"),
-        AKEYCODE_F6 => write_bytes(out, b"\x1b[17~"),
-        AKEYCODE_F7 => write_bytes(out, b"\x1b[18~"),
-        AKEYCODE_F8 => write_bytes(out, b"\x1b[19~"),
-        AKEYCODE_F9 => write_bytes(out, b"\x1b[20~"),
-        AKEYCODE_F10 => write_bytes(out, b"\x1b[21~"),
-        AKEYCODE_F11 => write_bytes(out, b"\x1b[23~"),
-        AKEYCODE_F12 => write_bytes(out, b"\x1b[24~"),
+        AKEYCODE_F1 => if modifier > 1 { write_cursor_key(out, 'P', false, modifier) } else { write_bytes(out, b"\x1bOP") },
+        AKEYCODE_F2 => if modifier > 1 { write_cursor_key(out, 'Q', false, modifier) } else { write_bytes(out, b"\x1bOQ") },
+        AKEYCODE_F3 => if modifier > 1 { write_cursor_key(out, 'R', false, modifier) } else { write_bytes(out, b"\x1bOR") },
+        AKEYCODE_F4 => if modifier > 1 { write_cursor_key(out, 'S', false, modifier) } else { write_bytes(out, b"\x1bOS") },
+        AKEYCODE_F5 => write_csi_tilde(out, 15, modifier),
+        AKEYCODE_F6 => write_csi_tilde(out, 17, modifier),
+        AKEYCODE_F7 => write_csi_tilde(out, 18, modifier),
+        AKEYCODE_F8 => write_csi_tilde(out, 19, modifier),
+        AKEYCODE_F9 => write_csi_tilde(out, 20, modifier),
+        AKEYCODE_F10 => write_csi_tilde(out, 21, modifier),
+        AKEYCODE_F11 => write_csi_tilde(out, 23, modifier),
+        AKEYCODE_F12 => write_csi_tilde(out, 24, modifier),
+        144..=153 => {
+            let d = b'0' + (key_code - 144) as u8;
+            write_bytes(out, &[d])
+        }
+        154 => write_bytes(out, b"/"),
+        155 => write_bytes(out, b"*"),
+        156 => write_bytes(out, b"-"),
+        157 => write_bytes(out, b"+"),
+        158 => write_bytes(out, b"."),
+        161 => write_bytes(out, b"="),
         _ => 0,
     }
 }
@@ -380,7 +390,20 @@ pub fn encode_sgr_mouse(
 /// Resolves Android hardware keyboard shortcuts for terminal sessions:
 /// 0=none, 1=copy, 2=paste, 3=new session, 4=close session, 5=zoom in, 6=zoom out, 7=reset zoom.
 pub fn resolve_shortcut(key_code: i32, ctrl: bool, alt: bool, shift: bool) -> i32 {
-    if !ctrl || alt {
+    if !ctrl {
+        return 0;
+    }
+    if alt && !shift {
+        // Official Termux Ctrl+Alt shortcuts
+        return match key_code {
+            31 => 3,      // Ctrl+Alt+C -> new session
+            50 => 2,      // Ctrl+Alt+V -> paste
+            81 | 70 | 157 => 5, // Ctrl+Alt++ -> zoom in
+            69 | 156 => 6,      // Ctrl+Alt+- -> zoom out
+            _ => 0,
+        };
+    }
+    if alt {
         return 0;
     }
     if shift {

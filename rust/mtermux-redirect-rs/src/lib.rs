@@ -32,7 +32,7 @@ const ENOSYS: c_int = 38;
 const ENOENT: c_int = 2;
 const EFAULT: c_int = 14;
 const PATH_BUF_LEN: usize = 4096;
-const MAX_PATCH_FILE_SIZE: usize = 32 * 1024 * 1024;
+const MAX_PATCH_FILE_SIZE: usize = 128 * 1024 * 1024;
 
 #[cfg(target_arch = "aarch64")]
 mod sys_nr {
@@ -587,12 +587,35 @@ pub unsafe extern "C" fn symlink(target: *const c_char, linkpath: *const c_char)
 }
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
+fn real_exe_under_linker64() -> Option<Vec<u8>> {
+    let cmdline = std::fs::read("/proc/self/cmdline").ok()?;
+    let mut parts = cmdline.split(|&b| b == 0).filter(|s| !s.is_empty());
+    let arg0 = parts.next()?;
+    let arg1 = parts.next()?;
+    if (arg0.ends_with(b"/linker64") || arg0 == b"linker64") && arg1.starts_with(b"/") {
+        return Some(arg1.to_vec());
+    }
+    None
+}
+
 pub unsafe extern "C" fn readlinkat(
     dfd: c_int,
     path: *const c_char,
     out_buf: *mut c_char,
     bufsiz: usize,
 ) -> isize {
+    if !path.is_null() && !out_buf.is_null() && bufsiz > 0 {
+        let p_bytes = unsafe { CStr::from_ptr(path) }.to_bytes();
+        if p_bytes == b"/proc/self/exe"
+            && let Some(real) = real_exe_under_linker64()
+        {
+            let n = real.len().min(bufsiz);
+            unsafe {
+                std::ptr::copy_nonoverlapping(real.as_ptr(), out_buf.cast::<u8>(), n);
+            }
+            return n as isize;
+        }
+    }
     let mut pb = [0u8; PATH_BUF_LEN];
     let p = unsafe { resolve_path(path, &mut pb) };
     let n = unsafe { syscall(sys_nr::SYS_READLINKAT, dfd, p, out_buf, bufsiz) as isize };

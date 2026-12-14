@@ -303,11 +303,64 @@ class TermuxActivity : Activity() {
     internal var ctrlLocked = false
     internal var altLocked = false
 
+    @Volatile
+    internal var backKeyBehavior: String = "back"
+    private var termuxCommandReceiverRegistered = false
+
+    private val termuxCommandReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                ACTION_REQUEST_STORAGE_PERMISSIONS -> {
+                    safeRunOnUiThread {
+                        if (hasAllFilesAccessPermission() || hasStandardStoragePermission()) {
+                            setupTermuxStorageSymlinks()
+                            toast(tr("Симлинки ~/storage обновлены", "~/storage symlinks updated"))
+                        } else {
+                            requestAllFilesSpecialPermission()
+                        }
+                    }
+                }
+                ACTION_RELOAD_SETTINGS -> {
+                    safeRunOnUiThread {
+                        reloadTermuxProperties()
+                        rebuildExtraKeysBar()
+                        terminalSurface.invalidateAllRows()
+                        toast(tr("Настройки перезагружены", "Settings reloaded"))
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun reloadTermuxProperties() {
+        var backVal = "back"
+        try {
+            val propFile = File(File(appRootDir, "home"), ".termux/termux.properties")
+            if (propFile.isFile) {
+                for (raw in propFile.readLines()) {
+                    val line = raw.substringBefore('#').trim()
+                    val eq = line.indexOf('=')
+                    if (eq <= 0) continue
+                    val k = line.substring(0, eq).trim().lowercase()
+                    val v = line.substring(eq + 1).trim().lowercase()
+                    if (k == "back-key" && (v == "escape" || v == "back")) {
+                        backVal = v
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        backKeyBehavior = backVal
+    }
+
     internal val backCallback = OnBackInvokedCallback {
         if (terminalSurface.isSelectingText()) {
             terminalSurface.stopTextSelection()
         } else if (isExtraKeysScrollHidden) {
             setExtraKeysScrollHidden(false)
+        } else if (backKeyBehavior == "escape") {
+            nativeSendKeyEvent(KeyEvent.KEYCODE_ESCAPE, 0, 0)
+            terminalSurface.resetScrollAndBlink()
         } else {
             moveTaskToBack(true)
         }
@@ -487,12 +540,87 @@ class TermuxActivity : Activity() {
         nativeRegisterSurface(terminalSurface)
         nativeInitAndPollBootstrap(applicationInfo.nativeLibraryDir)
 
+        reloadTermuxProperties()
+        try {
+            val filter = android.content.IntentFilter().apply {
+                addAction(ACTION_REQUEST_STORAGE_PERMISSIONS)
+                addAction(ACTION_RELOAD_SETTINGS)
+            }
+            registerReceiver(termuxCommandReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            termuxCommandReceiverRegistered = true
+        } catch (_: Throwable) {
+        }
+
         // Start foreground notification immediately upon opening the app (zero delay!)
         ensureNotificationsAndKeepAlive()
+        intent?.let { handleIncomingIntent(it) }
     }
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
+        if (intent != null) {
+            setIntent(intent)
+            handleIncomingIntent(intent)
+        }
+    }
+
+    private fun shellSingleQuote(s: String): String = "'" + s.replace("'", "'"'"'") + "'"
+
+    private fun dispatchCommandWhenReady(commandLine: String, attemptsLeft: Int = 20) {
+        if (nativeGetSessionCount() > 0) {
+            nativeSendText(commandLine, false)
+            terminalSurface.resetScrollAndBlink()
+            return
+        }
+        if (attemptsLeft > 0) {
+            terminalSurface.postDelayed({ dispatchCommandWhenReady(commandLine, attemptsLeft - 1) }, 250L)
+        }
+    }
+
+    private fun handleIncomingIntent(incoming: Intent) {
+        val runCmd = incoming.getStringExtra(RunCommandService.EXTRA_RUN_COMMAND_LINE)
+        if (!runCmd.isNullOrEmpty()) {
+            incoming.removeExtra(RunCommandService.EXTRA_RUN_COMMAND_LINE)
+            dispatchCommandWhenReady(runCmd)
+            return
+        }
+        val homeDir = File(appRootDir, "home")
+        val urlOpener = File(homeDir, "bin/termux-url-opener")
+        val fileEditor = File(homeDir, "bin/termux-file-editor")
+        when (incoming.action) {
+            Intent.ACTION_SEND -> {
+                val sharedText = incoming.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+                if (!sharedText.isNullOrEmpty()) {
+                    val isUrl = sharedText.startsWith("http://", ignoreCase = true) ||
+                        sharedText.startsWith("https://", ignoreCase = true)
+                    if (isUrl && urlOpener.isFile && urlOpener.canExecute()) {
+                        dispatchCommandWhenReady("${shellSingleQuote(urlOpener.absolutePath)} ${shellSingleQuote(sharedText)}\n")
+                    } else {
+                        dispatchCommandWhenReady(sharedText)
+                    }
+                } else {
+                    val streamUri = incoming.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
+                    if (streamUri != null) {
+                        val path = streamUri.path?.takeIf { streamUri.scheme == "file" } ?: streamUri.toString()
+                        if (fileEditor.isFile && fileEditor.canExecute()) {
+                            dispatchCommandWhenReady("${shellSingleQuote(fileEditor.absolutePath)} ${shellSingleQuote(path)}\n")
+                        }
+                    }
+                }
+            }
+            Intent.ACTION_VIEW -> {
+                val dataUri = incoming.data ?: return
+                val uriStr = dataUri.toString()
+                val isHttp = dataUri.scheme.equals("http", ignoreCase = true) ||
+                    dataUri.scheme.equals("https", ignoreCase = true)
+                if (isHttp && urlOpener.isFile && urlOpener.canExecute()) {
+                    dispatchCommandWhenReady("${shellSingleQuote(urlOpener.absolutePath)} ${shellSingleQuote(uriStr)}\n")
+                } else if (fileEditor.isFile && fileEditor.canExecute()) {
+                    val target = if (dataUri.scheme == "file" && !dataUri.path.isNullOrEmpty()) dataUri.path!! else uriStr
+                    dispatchCommandWhenReady("${shellSingleQuote(fileEditor.absolutePath)} ${shellSingleQuote(target)}\n")
+                }
+            }
+        }
     }
 
     internal fun exitAppCompletely() {
@@ -594,6 +722,14 @@ class TermuxActivity : Activity() {
                     append("pictures\t").append(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath).append('\n')
                     append("music\t").append(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC).absolutePath).append('\n')
                     append("movies\t").append(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES).absolutePath).append('\n')
+                    append("podcasts\t").append(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PODCASTS).absolutePath).append('\n')
+                    append("audiobooks\t").append(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_AUDIOBOOKS).absolutePath).append('\n')
+                    getExternalFilesDirs(null)?.forEachIndexed { idx, dir ->
+                        if (dir != null) append("external-").append(idx).append('\t').append(dir.absolutePath).append('\n')
+                    }
+                    externalMediaDirs?.forEachIndexed { idx, dir ->
+                        if (dir != null) append("media-").append(idx).append('\t').append(dir.absolutePath).append('\n')
+                    }
                 }
                 nativeSetupStorageSymlinks(home, pairsTsv)
             }
@@ -870,6 +1006,10 @@ class TermuxActivity : Activity() {
             extraKeysScrollHideAnimator?.cancel()
             extraKeysScrollHideAnimator = null
         } catch (_: Throwable) {
+        }
+        if (termuxCommandReceiverRegistered) {
+            ignoreErr { unregisterReceiver(termuxCommandReceiver) }
+            termuxCommandReceiverRegistered = false
         }
         ignoreErr { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backCallback) }
         nativeRegisterSurface(null)
@@ -2802,8 +2942,9 @@ class TermuxActivity : Activity() {
 
                         val modes = nativeGetModesMask()
                         if ((modes and 8) != 0) {
-                            val col = (e.x / cellWidth).toInt() + 1
-                            val row = (e.y / cellHeight).toInt() + 1
+                            val effTopY = computeEffectiveRow0Y()
+                            val col = (e.x / cellWidth).toInt().coerceIn(0, max(0, cols - 1)) + 1
+                            val row = kotlin.math.floor(((e.y - effTopY) / cellHeight).toDouble()).toInt().coerceIn(0, max(0, rows - 1)) + 1
                             nativeSendMouse(0, col, row, true)
                             nativeSendMouse(0, col, row, false)
                         }
@@ -2837,6 +2978,26 @@ class TermuxActivity : Activity() {
                         val deltaRows = (scrollAccum / cellHeight).toInt()
                         if (deltaRows != 0) {
                             scrollAccum -= deltaRows * cellHeight
+                            val modes = nativeGetModesMask()
+                            if ((modes and 8) != 0) {
+                                val effTopY = computeEffectiveRow0Y()
+                                val col = (e2.x / cellWidth).toInt().coerceIn(0, max(0, cols - 1)) + 1
+                                val row = kotlin.math.floor(((e2.y - effTopY) / cellHeight).toDouble()).toInt().coerceIn(0, max(0, rows - 1)) + 1
+                                val btn = if (deltaRows < 0) 64 else 65
+                                val steps = abs(deltaRows).coerceAtMost(8)
+                                for (i in 0 until steps) {
+                                    nativeSendMouse(btn, col, row, true)
+                                }
+                                return true
+                            }
+                            if ((modes and 4) != 0) {
+                                val key = if (deltaRows < 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN
+                                val steps = abs(deltaRows).coerceAtMost(8)
+                                for (i in 0 until steps) {
+                                    nativeSendKeyEvent(key, 0, 0)
+                                }
+                                return true
+                            }
                             val maxSb = nativeGetActiveScrollback()
                             // Allow negative scrollOffset down to -(rows - 2) so the last line can be scrolled all the way to the top!
                             val minSb = -max(0, rows - 2)
@@ -3138,7 +3299,9 @@ class TermuxActivity : Activity() {
                     return true
                 }
 
-                override fun onDestroyActionMode(mode: ActionMode) {}
+                override fun onDestroyActionMode(mode: ActionMode) {
+                    stopTextSelection()
+                }
 
                 override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
                     val effTopY = computeEffectiveRow0Y()
@@ -4795,7 +4958,7 @@ class TermuxActivity : Activity() {
                     nativeSendKeyEvent(KeyEvent.KEYCODE_DEL, 0, 0)
                 }
                 val toAdd = currentStr.substring(common)
-                if (toAdd.isNotEmpty()) nativeSendText(toAdd, toAdd.length > 1)
+                if (toAdd.isNotEmpty()) nativeSendText(toAdd, false)
                 if (hasNl) {
                     val tail = if (lastNl + 1 < currentStr.length) currentStr.substring(lastNl + 1) else ""
                     localBuffer.clear()
@@ -4930,7 +5093,7 @@ class TermuxActivity : Activity() {
                     applyLocalBufferDiffToPty()
                 } else if (localBuffer.isEmpty() && leftLength > 0) {
                     // Fallback for alt-screen TUI apps (vim / nano) when localBuffer is empty
-                    if (nativeGetInputLineBeforeCursor().isEmpty() && (nativeGetModesMask() and 1) != 0) {
+                    if (nativeGetInputLineBeforeCursor().isEmpty() && (nativeGetModesMask() and 4) != 0) {
                         for (i in 0 until leftLength) {
                             nativeSendKeyEvent(KeyEvent.KEYCODE_DEL, 0, 0)
                         }
@@ -5086,7 +5249,7 @@ class TermuxActivity : Activity() {
                         consumeActivePreDeleteIntoLocalBuffer()
                         applyLocalBufferDiffToPty()
                     }
-                    val unicode = event.getUnicodeChar(event.metaState and KeyEvent.META_CTRL_MASK.inv())
+                    val unicode = event.getUnicodeChar(event.metaState and (KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON).inv())
                     val isModActive = (event.metaState and (KeyEvent.META_CTRL_ON or KeyEvent.META_ALT_ON)) != 0 ||
                         (nativeGetModifierMask() != 0)
                     if (!isModActive) {
@@ -5123,16 +5286,8 @@ class TermuxActivity : Activity() {
         private var lastKeyRepeatDispatchUptimeMs = 0L
 
         override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-            if (nativeIsSelectingText()) {
-                if (keyCode == KeyEvent.KEYCODE_BACK) {
-                    stopTextSelection()
-                    return true
-                }
+            if (keyCode == KeyEvent.KEYCODE_BACK && nativeIsSelectingText()) {
                 stopTextSelection()
-            }
-
-            if (keyCode == KeyEvent.KEYCODE_PASTE) {
-                pasteFromClipboard()
                 return true
             }
             if (TerminalShortcuts.handleKeyDown(keyCode, event, object : TerminalShortcuts.Host {
@@ -5151,6 +5306,14 @@ class TermuxActivity : Activity() {
                 override fun onShortcutAdjustFontScale(delta: Float) = setCustomFontScale(fontScale + delta)
                 override fun onShortcutResetFontScale() = setCustomFontScale(1.0f)
             })) {
+                return true
+            }
+            if (nativeIsSelectingText()) {
+                stopTextSelection()
+            }
+
+            if (keyCode == KeyEvent.KEYCODE_PASTE) {
+                pasteFromClipboard()
                 return true
             }
             if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
@@ -5178,7 +5341,7 @@ class TermuxActivity : Activity() {
                 lastKeyRepeatDispatchUptimeMs = SystemClock.uptimeMillis()
             }
 
-            val unicode = event.getUnicodeChar(event.metaState and KeyEvent.META_CTRL_MASK.inv())
+            val unicode = event.getUnicodeChar(event.metaState and (KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON).inv())
             val res = nativeSendKeyEvent(keyCode, unicode, event.metaState)
             rearmLockedModifiersIfNeeded()
             resetScrollAndBlink()
@@ -5192,6 +5355,9 @@ class TermuxActivity : Activity() {
     }
 
     companion object {
+        const val ACTION_REQUEST_STORAGE_PERMISSIONS = "com.mtermux.app.REQUEST_STORAGE_PERMISSIONS"
+        const val ACTION_RELOAD_SETTINGS = "com.mtermux.app.RELOAD_SETTINGS"
+
         init {
             System.loadLibrary("mtermux-core")
         }

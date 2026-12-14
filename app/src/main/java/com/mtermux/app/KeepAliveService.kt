@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -21,6 +22,7 @@ internal const val ACTION_REFRESH_STATUS = "com.mtermux.ACTION_REFRESH_STATUS"
 
 class KeepAliveService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private var powerSaveReceiverRegistered = false
     private val idleWakeHandler = Handler(Looper.getMainLooper())
 
@@ -79,6 +81,14 @@ class KeepAliveService : Service() {
                 acquire(4L * 60L * 60L * 1000L)
             }
             wakeLock = wl
+            try {
+                val wm = applicationContext.getSystemService(WifiManager::class.java)
+                wifiLock = wm?.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "MTermux::WifiLock")?.apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            } catch (_: Throwable) {
+            }
             idleWakeHandler.removeCallbacks(idleWakeCheckRunnable)
             idleWakeHandler.postDelayed(idleWakeCheckRunnable, IDLE_WAKELOCK_POLL_MS)
         } catch (_: Throwable) {
@@ -94,9 +104,16 @@ class KeepAliveService : Service() {
         } catch (_: Throwable) {
         }
         wakeLock = null
+        try {
+            wifiLock?.let { wfl ->
+                if (wfl.isHeld) wfl.release()
+            }
+        } catch (_: Throwable) {
+        }
+        wifiLock = null
     }
 
-    private fun updateNotificationSafely() {
+    internal fun updateNotificationSafely() {
         try {
             val nm = getSystemService(NotificationManager::class.java)
             nm?.notify(1, buildMinimalNotification())
@@ -158,9 +175,9 @@ class KeepAliveService : Service() {
         val statusText = when {
             wlHeld -> MTermuxI18n.translate(
                 langCode,
-                "Сессий: $sessions · WakeLock (автосброс)",
-                "Sessions: $sessions · WakeLock (auto-release)",
-                "Сесій: $sessions · WakeLock (автоскидання)"
+                "Сессий: $sessions · WakeLock + WiFi (автосброс)",
+                "Sessions: $sessions · WakeLock + WiFi (auto-release)",
+                "Сесій: $sessions · WakeLock + WiFi (автоскидання)"
             )
             powerSave -> MTermuxI18n.translate(
                 langCode,
@@ -212,6 +229,7 @@ class KeepAliveService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         syncPowerSaveModeToNative()
         try {
             registerReceiver(
@@ -226,6 +244,7 @@ class KeepAliveService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        activeInstance = this
         syncPowerSaveModeToNative()
         when (intent?.action) {
             ACTION_EXIT_APP -> {
@@ -272,6 +291,7 @@ class KeepAliveService : Service() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         releaseWakeLock()
         unregisterPowerSaveReceiverSafely()
         ignoreErr { stopForeground(STOP_FOREGROUND_REMOVE) }
@@ -288,11 +308,13 @@ class KeepAliveService : Service() {
     companion object {
         private const val IDLE_WAKELOCK_POLL_MS = 60_000L
 
+        @Volatile
+        internal var activeInstance: KeepAliveService? = null
+
         fun refreshStatus(context: Context) {
-            try {
-                val intent = Intent(context, KeepAliveService::class.java).apply { action = ACTION_REFRESH_STATUS }
-                context.startService(intent)
-            } catch (_: Throwable) {
+            val inst = activeInstance
+            if (inst != null) {
+                inst.updateNotificationSafely()
             }
         }
 

@@ -20,6 +20,8 @@ pub const MODE_BELL_TRIGGERED: i32 = 1 << 5;
 pub const MODE_AUTOWRAP: i32 = 1 << 6;
 pub const MODE_SYNC_OUTPUT: i32 = 1 << 7;
 pub const MODE_FOCUS_EVENTS: i32 = 1 << 8;
+pub const MODE_ORIGIN: i32 = 1 << 9;
+pub const MODE_INSERT: i32 = 1 << 10;
 
 #[inline]
 fn blank_cell(fg: u32, bg: u32, flags: u16) -> VtCell {
@@ -98,6 +100,10 @@ enum ParserState {
     Csi,
     Osc,
     OscEsc,
+    Dcs,
+    DcsEsc,
+    Apc,
+    ApcEsc,
     Charset,
 }
 
@@ -160,7 +166,16 @@ pub struct VtEngine {
     csi_colon_subparam: Vec<u8>,
     next_param_is_sub: bool,
     cur_param: i32,
-    osc_buffer: String,
+    osc_buffer: Vec<u8>,
+    charset_target: u8,
+    g0_line_drawing: bool,
+    g1_line_drawing: bool,
+    use_g1: bool,
+    last_graphic_char: u32,
+    mouse_mode_mask: u8,
+    default_fg: u32,
+    default_bg: u32,
+    cursor_color: u32,
 
     utf8_codepoint: u32,
     utf8_bytes_needed: i32,
@@ -245,7 +260,16 @@ impl VtEngine {
             csi_colon_subparam: Vec::with_capacity(16),
             next_param_is_sub: false,
             cur_param: -1,
-            osc_buffer: String::with_capacity(128),
+            osc_buffer: Vec::with_capacity(256),
+            charset_target: 0,
+            g0_line_drawing: false,
+            g1_line_drawing: false,
+            use_g1: false,
+            last_graphic_char: ' ' as u32,
+            mouse_mode_mask: 0,
+            default_fg: DEFAULT_FG,
+            default_bg: DEFAULT_BG,
+            cursor_color: 0xFFFFFFFF,
             utf8_codepoint: 0,
             utf8_bytes_needed: 0,
             window_title: String::new(),
@@ -993,17 +1017,7 @@ impl VtEngine {
         self.cell_height_px = cell_h.max(8);
 
         if nr != self.rows || nc != self.cols {
-            if !self.is_alt() {
-                self.reflow_primary_and_scrollback(nr, nc);
-            } else {
-                self.primary_grid.resize_with(nr as usize, || VtRow::new(nc as usize));
-                for r in &mut self.primary_grid {
-                    r.resize(nc as usize);
-                }
-                for r in &mut self.scrollback {
-                    r.resize(nc as usize);
-                }
-            }
+            self.reflow_primary_and_scrollback(nr, nc);
             self.alt_grid.resize_with(nr as usize, || VtRow::new(nc as usize));
             for r in &mut self.alt_grid {
                 r.resize(nc as usize);
@@ -1029,7 +1043,7 @@ impl VtEngine {
         let bg = self.cur_bg;
 
         for _ in 0..count {
-            if top == 0 && !is_alt {
+            if top == 0 && bottom == self.rows - 1 && !is_alt {
                 let top_row = self.primary_grid[0].clone();
                 self.push_scrollback_row(top_row);
                 if self.sel_active {
@@ -1107,11 +1121,54 @@ impl VtEngine {
         }
     }
 
-    fn emit_codepoint(&mut self, cp: u32) {
+    fn dec_special_graphics(cp: u32) -> u32 {
+        match cp {
+            0x5F => 0x00A0, // blank
+            0x60 => 0x25C6, // ◆
+            0x61 => 0x2592, // ▒
+            0x62 => 0x2409,
+            0x63 => 0x240C,
+            0x64 => 0x240D,
+            0x65 => 0x240A,
+            0x66 => 0x00B0, // °
+            0x67 => 0x00B1, // ±
+            0x68 => 0x2424,
+            0x69 => 0x240B,
+            0x6A => 0x2518, // ┘
+            0x6B => 0x2510, // ┐
+            0x6C => 0x250C, // ┌
+            0x6D => 0x2514, // └
+            0x6E => 0x253C, // ┼
+            0x6F => 0x23BA,
+            0x70 => 0x23BB,
+            0x71 => 0x2500, // ─
+            0x72 => 0x23BC,
+            0x73 => 0x23BD,
+            0x74 => 0x251C, // ├
+            0x75 => 0x2524, // ┤
+            0x76 => 0x2534, // ┴
+            0x77 => 0x252C, // ┬
+            0x78 => 0x2502, // │
+            0x79 => 0x2264, // ≤
+            0x7A => 0x2265, // ≥
+            0x7B => 0x03C0, // π
+            0x7C => 0x2260, // ≠
+            0x7D => 0x00A3, // £
+            0x7E => 0x00B7, // ·
+            _ => cp,
+        }
+    }
+
+    fn emit_codepoint(&mut self, mut cp: u32) {
+        let line_draw = if self.use_g1 { self.g1_line_drawing } else { self.g0_line_drawing };
+        if line_draw && (0x5F..=0x7E).contains(&cp) {
+            cp = Self::dec_special_graphics(cp);
+        }
         let w = vt_helpers::char_display_width(cp);
         if w <= 0 {
             return;
         }
+        self.last_graphic_char = cp;
         let autowrap = (self.modes & MODE_AUTOWRAP) != 0;
         if self.pending_wrap && autowrap {
             let cr = self.cursor_row as usize;
@@ -1140,9 +1197,19 @@ impl VtEngine {
         let cc = self.cursor_col;
         let cols = self.cols;
         let (fg, bg, fl, ex) = (self.cur_fg, self.cur_bg, self.cur_flags, self.cur_extra_id);
+        let insert_mode = (self.modes & MODE_INSERT) != 0;
         {
             let row = &mut self.active_grid_mut()[cr];
             row.dirty = true;
+            if insert_mode {
+                let shift = (w as usize).min((cols - cc) as usize);
+                let ccu = cc as usize;
+                let colsu = cols as usize;
+                Self::clear_wide_pair_if_split(row, cc);
+                for i in ((ccu + shift)..colsu).rev() {
+                    row.cells[i] = row.cells[i - shift];
+                }
+            }
             Self::clear_wide_pair_if_split(row, cc);
             if w == 2 && cc + 1 < cols {
                 Self::clear_wide_pair_if_split(row, cc + 1);
@@ -1197,6 +1264,8 @@ impl VtEngine {
                 self.pending_wrap = false;
                 self.cursor_col = 0;
             }
+            0x0E => self.use_g1 = true,
+            0x0F => self.use_g1 = false,
             0x1B => self.state = ParserState::Esc,
             _ => {}
         }
@@ -1212,32 +1281,96 @@ impl VtEngine {
         };
         match mode {
             1 => set_bit(MODE_APP_CURSOR_KEYS),
+            6 => {
+                set_bit(MODE_ORIGIN);
+                self.cursor_row = if enabled { self.scroll_top } else { 0 };
+                self.cursor_col = 0;
+                self.pending_wrap = false;
+            }
             7 => set_bit(MODE_AUTOWRAP),
             25 => self.cursor_visible = enabled,
+            1048 => {
+                if enabled {
+                    if self.is_alt() {
+                        self.saved_row_alt = self.cursor_row;
+                        self.saved_col_alt = self.cursor_col;
+                    } else {
+                        self.saved_row_primary = self.cursor_row;
+                        self.saved_col_primary = self.cursor_col;
+                    }
+                    self.saved_fg = self.cur_fg;
+                    self.saved_bg = self.cur_bg;
+                    self.saved_flags = self.cur_flags;
+                    self.saved_underline_rgb565 = self.cur_underline_rgb565;
+                } else {
+                    if self.is_alt() {
+                        self.cursor_row = self.saved_row_alt.clamp(0, self.rows - 1);
+                        self.cursor_col = self.saved_col_alt.clamp(0, self.cols - 1);
+                    } else {
+                        self.cursor_row = self.saved_row_primary.clamp(0, self.rows - 1);
+                        self.cursor_col = self.saved_col_primary.clamp(0, self.cols - 1);
+                    }
+                    self.cur_fg = self.saved_fg;
+                    self.cur_bg = self.saved_bg;
+                    self.cur_flags = self.saved_flags;
+                    self.cur_underline_rgb565 = self.saved_underline_rgb565;
+                    self.sync_cur_extra_id();
+                    self.pending_wrap = false;
+                }
+            }
             47 | 1047 | 1049 => {
                 let currently_alt = self.is_alt();
                 if enabled && !currently_alt {
-                    self.saved_row_primary = self.cursor_row;
-                    self.saved_col_primary = self.cursor_col;
+                    if mode == 1049 {
+                        self.saved_row_primary = self.cursor_row;
+                        self.saved_col_primary = self.cursor_col;
+                        self.saved_fg = self.cur_fg;
+                        self.saved_bg = self.cur_bg;
+                        self.saved_flags = self.cur_flags;
+                        self.saved_underline_rgb565 = self.cur_underline_rgb565;
+                    }
                     self.modes |= MODE_ALT_SCREEN;
                     for r in &mut self.alt_grid {
-                        r.clear(DEFAULT_FG, DEFAULT_BG, 0);
+                        r.clear(self.default_fg, self.default_bg, 0);
                     }
-                    self.cursor_row = 0;
+                    self.cursor_row = if (self.modes & MODE_ORIGIN) != 0 { self.scroll_top } else { 0 };
                     self.cursor_col = 0;
                     self.pending_wrap = false;
                     self.mark_all_dirty();
                 } else if !enabled && currently_alt {
                     self.modes &= !MODE_ALT_SCREEN;
-                    self.cursor_row = self.saved_row_primary.clamp(0, self.rows - 1);
-                    self.cursor_col = self.saved_col_primary.clamp(0, self.cols - 1);
+                    if mode == 1049 {
+                        self.cursor_row = self.saved_row_primary.clamp(0, self.rows - 1);
+                        self.cursor_col = self.saved_col_primary.clamp(0, self.cols - 1);
+                        self.cur_fg = self.saved_fg;
+                        self.cur_bg = self.saved_bg;
+                        self.cur_flags = self.saved_flags;
+                        self.cur_underline_rgb565 = self.saved_underline_rgb565;
+                        self.sync_cur_extra_id();
+                    }
                     self.pending_wrap = false;
                     self.mark_all_dirty();
                 }
             }
-            1000 | 1002 | 1003 => set_bit(MODE_MOUSE_TRACKING),
+            1000 | 1002 | 1003 => {
+                let bit: u8 = match mode {
+                    1000 => 1,
+                    1002 => 2,
+                    _ => 4,
+                };
+                if enabled {
+                    self.mouse_mode_mask |= bit;
+                } else {
+                    self.mouse_mode_mask &= !bit;
+                }
+                if self.mouse_mode_mask != 0 {
+                    self.modes |= MODE_MOUSE_TRACKING;
+                } else {
+                    self.modes &= !MODE_MOUSE_TRACKING;
+                }
+            }
             1004 => set_bit(MODE_FOCUS_EVENTS),
-            1006 | 1016 => set_bit(MODE_MOUSE_SGR),
+            1006 => set_bit(MODE_MOUSE_SGR),
             2004 => set_bit(MODE_BRACKETED_PASTE),
             2026 => {
                 if enabled {
@@ -1323,6 +1456,25 @@ impl VtEngine {
             return;
         }
 
+        if self.csi_intermediate == b'!' && final_byte == b'p' {
+            // DECSTR: Soft Terminal Reset
+            self.cursor_visible = true;
+            self.modes = MODE_AUTOWRAP;
+            self.mouse_mode_mask = 0;
+            self.scroll_top = 0;
+            self.scroll_bottom = self.rows - 1;
+            self.cur_fg = self.default_fg;
+            self.cur_bg = self.default_bg;
+            self.cur_flags = 0;
+            self.cur_underline_rgb565 = 0;
+            self.cur_hyperlink_id = 0;
+            self.g0_line_drawing = false;
+            self.g1_line_drawing = false;
+            self.use_g1 = false;
+            self.sync_cur_extra_id();
+            return;
+        }
+
         if self.csi_prefix == b'?' {
             if final_byte == b'h' || final_byte == b'l' {
                 let en = final_byte == b'h';
@@ -1330,6 +1482,33 @@ impl VtEngine {
                 for p in params_copy {
                     self.set_dec_private_mode(p, en);
                 }
+            } else if self.csi_intermediate == b'$' && final_byte == b'p' {
+                // DECRQM: Request DEC Private Mode
+                let mode = self.csi_params.first().copied().unwrap_or(0);
+                let status = match mode {
+                    1 => if (self.modes & MODE_APP_CURSOR_KEYS) != 0 { 1 } else { 2 },
+                    6 => if (self.modes & MODE_ORIGIN) != 0 { 1 } else { 2 },
+                    7 => if (self.modes & MODE_AUTOWRAP) != 0 { 1 } else { 2 },
+                    25 => if self.cursor_visible { 1 } else { 2 },
+                    47 | 1047 | 1049 => if self.is_alt() { 1 } else { 2 },
+                    1000 => if (self.mouse_mode_mask & 1) != 0 { 1 } else { 2 },
+                    1002 => if (self.mouse_mode_mask & 2) != 0 { 1 } else { 2 },
+                    1003 => if (self.mouse_mode_mask & 4) != 0 { 1 } else { 2 },
+                    1004 => if (self.modes & MODE_FOCUS_EVENTS) != 0 { 1 } else { 2 },
+                    1006 => if (self.modes & MODE_MOUSE_SGR) != 0 { 1 } else { 2 },
+                    2004 => if (self.modes & MODE_BRACKETED_PASTE) != 0 { 1 } else { 2 },
+                    2026 => if (self.modes & MODE_SYNC_OUTPUT) != 0 { 1 } else { 2 },
+                    _ => 0,
+                };
+                reply.extend_from_slice(format!("\x1b[?{mode};{status}$y").as_bytes());
+            } else if final_byte == b'n' && self.csi_params.first().copied().unwrap_or(0) == 6 {
+                // DECXCPR
+                let r = if (self.modes & MODE_ORIGIN) != 0 {
+                    (self.cursor_row - self.scroll_top).max(0) + 1
+                } else {
+                    self.cursor_row + 1
+                };
+                reply.extend_from_slice(format!("\x1b[?{r};{}R", self.cursor_col + 1).as_bytes());
             }
             return;
         }
@@ -1343,13 +1522,15 @@ impl VtEngine {
         match final_byte {
             b'A' => {
                 self.pending_wrap = false;
-                self.cursor_row = self.scroll_top.max(self.cursor_row - p0_1);
+                let min_r = if self.cursor_row >= self.scroll_top { self.scroll_top } else { 0 };
+                self.cursor_row = min_r.max(self.cursor_row - p0_1);
             }
-            b'B' => {
+            b'B' | b'e' => {
                 self.pending_wrap = false;
-                self.cursor_row = self.scroll_bottom.min(self.cursor_row + p0_1);
+                let max_r = if self.cursor_row <= self.scroll_bottom { self.scroll_bottom } else { self.rows - 1 };
+                self.cursor_row = max_r.min(self.cursor_row + p0_1);
             }
-            b'C' => {
+            b'C' | b'a' => {
                 self.pending_wrap = false;
                 self.cursor_col = (self.cols - 1).min(self.cursor_col + p0_1);
             }
@@ -1360,12 +1541,14 @@ impl VtEngine {
             b'E' => {
                 self.pending_wrap = false;
                 self.cursor_col = 0;
-                self.cursor_row = self.scroll_bottom.min(self.cursor_row + p0_1);
+                let max_r = if self.cursor_row <= self.scroll_bottom { self.scroll_bottom } else { self.rows - 1 };
+                self.cursor_row = max_r.min(self.cursor_row + p0_1);
             }
             b'F' => {
                 self.pending_wrap = false;
                 self.cursor_col = 0;
-                self.cursor_row = self.scroll_top.max(self.cursor_row - p0_1);
+                let min_r = if self.cursor_row >= self.scroll_top { self.scroll_top } else { 0 };
+                self.cursor_row = min_r.max(self.cursor_row - p0_1);
             }
             b'G' | b'`' => {
                 self.pending_wrap = false;
@@ -1373,12 +1556,40 @@ impl VtEngine {
             }
             b'H' | b'f' => {
                 self.pending_wrap = false;
-                self.cursor_row = (p0_1 - 1).clamp(0, self.rows - 1);
+                if (self.modes & MODE_ORIGIN) != 0 {
+                    self.cursor_row = (self.scroll_top + p0_1 - 1).clamp(self.scroll_top, self.scroll_bottom);
+                } else {
+                    self.cursor_row = (p0_1 - 1).clamp(0, self.rows - 1);
+                }
                 self.cursor_col = (p1_1 - 1).clamp(0, self.cols - 1);
             }
             b'd' => {
                 self.pending_wrap = false;
-                self.cursor_row = (p0_1 - 1).clamp(0, self.rows - 1);
+                if (self.modes & MODE_ORIGIN) != 0 {
+                    self.cursor_row = (self.scroll_top + p0_1 - 1).clamp(self.scroll_top, self.scroll_bottom);
+                } else {
+                    self.cursor_row = (p0_1 - 1).clamp(0, self.rows - 1);
+                }
+            }
+            b'b' => {
+                // REP: Repeat preceding graphic character
+                let count = p0_1.min(self.cols * self.rows).max(1);
+                let ch = self.last_graphic_char;
+                for _ in 0..count {
+                    self.emit_codepoint(ch);
+                }
+            }
+            b'h' | b'l' => {
+                let en = final_byte == b'h';
+                for &pm in &self.csi_params {
+                    if pm == 4 {
+                        if en {
+                            self.modes |= MODE_INSERT;
+                        } else {
+                            self.modes &= !MODE_INSERT;
+                        }
+                    }
+                }
             }
             b'J' => {
                 let mode = self.csi_params.first().copied().unwrap_or(0);
@@ -1403,14 +1614,13 @@ impl VtEngine {
                     let end = (cc as usize + 1).min(cols);
                     grid[cr].cells[..end].fill(blank_cell(fg, bg, 0));
                     grid[cr].dirty = true;
-                } else if mode == 2 || mode == 3 {
+                } else if mode == 2 {
                     let grid = self.active_grid_mut();
                     for row in grid.iter_mut().take(rows) {
                         row.clear(fg, bg, 0);
                     }
-                    if mode == 3 {
-                        self.scrollback.clear();
-                    }
+                } else if mode == 3 {
+                    self.scrollback.clear();
                 }
             }
             b'K' => {
@@ -1563,8 +1773,114 @@ impl VtEngine {
         }
     }
 
-    fn handle_osc_complete(&mut self) {
-        if let Some(rest) = self.osc_buffer.strip_prefix("7;") {
+    fn format_osc_rgb(argb: u32) -> String {
+        let r = (argb >> 16) & 0xFF;
+        let g = (argb >> 8) & 0xFF;
+        let b = argb & 0xFF;
+        format!("rgb:{r:02x}{r:02x}/{g:02x}{g:02x}/{b:02x}{b:02x}")
+    }
+
+    fn parse_osc_color(spec: &str) -> Option<u32> {
+        let s = spec.trim();
+        if let Some(hex) = s.strip_prefix('#') {
+            if hex.len() == 6 {
+                return u32::from_str_radix(hex, 16).ok().map(|v| 0xFF000000 | v);
+            }
+            if hex.len() == 12 {
+                let r = u32::from_str_radix(&hex[0..2], 16).ok()?;
+                let g = u32::from_str_radix(&hex[4..6], 16).ok()?;
+                let b = u32::from_str_radix(&hex[8..10], 16).ok()?;
+                return Some(0xFF000000 | (r << 16) | (g << 8) | b);
+            }
+        } else if let Some(rgb) = s.strip_prefix("rgb:") {
+            let mut it = rgb.split('/');
+            let parse_comp = |part: &str| -> Option<u32> {
+                if part.is_empty() || part.len() > 4 {
+                    return None;
+                }
+                let v = u32::from_str_radix(part, 16).ok()?;
+                Some(match part.len() {
+                    1 => v * 17,
+                    2 => v,
+                    3 => v >> 4,
+                    _ => v >> 8,
+                })
+            };
+            let r = parse_comp(it.next()?)?;
+            let g = parse_comp(it.next()?)?;
+            let b = parse_comp(it.next()?)?;
+            return Some(0xFF000000 | (r << 16) | (g << 8) | b);
+        }
+        None
+    }
+
+    fn handle_osc_complete(&mut self, reply: &mut Vec<u8>) {
+        let osc_str = String::from_utf8_lossy(&self.osc_buffer).into_owned();
+        if let Some(rest) = osc_str.strip_prefix("10;") {
+            if rest.trim() == "?" {
+                reply.extend_from_slice(
+                    format!("\x1b]10;{}\x1b\\", Self::format_osc_rgb(self.default_fg)).as_bytes(),
+                );
+            } else if let Some(c) = Self::parse_osc_color(rest) {
+                self.default_fg = c;
+            }
+            return;
+        }
+        if let Some(rest) = osc_str.strip_prefix("11;") {
+            if rest.trim() == "?" {
+                reply.extend_from_slice(
+                    format!("\x1b]11;{}\x1b\\", Self::format_osc_rgb(self.default_bg)).as_bytes(),
+                );
+            } else if let Some(c) = Self::parse_osc_color(rest) {
+                self.default_bg = c;
+            }
+            return;
+        }
+        if let Some(rest) = osc_str.strip_prefix("12;") {
+            if rest.trim() == "?" {
+                reply.extend_from_slice(
+                    format!("\x1b]12;{}\x1b\\", Self::format_osc_rgb(self.cursor_color)).as_bytes(),
+                );
+            } else if let Some(c) = Self::parse_osc_color(rest) {
+                self.cursor_color = c;
+            }
+            return;
+        }
+        if let Some(rest) = osc_str.strip_prefix("4;") {
+            let mut it = rest.split(';');
+            while let (Some(idx_s), Some(spec)) = (it.next(), it.next()) {
+                if let Ok(idx) = idx_s.trim().parse::<usize>()
+                    && idx < 256
+                {
+                    if spec.trim() == "?" {
+                        reply.extend_from_slice(
+                            format!("\x1b]4;{idx};{}\x1b\\", Self::format_osc_rgb(self.palette[idx]))
+                                .as_bytes(),
+                        );
+                    } else if let Some(c) = Self::parse_osc_color(spec) {
+                        self.palette[idx] = c;
+                    }
+                }
+            }
+            return;
+        }
+        if osc_str == "104" || osc_str.starts_with("104;") {
+            vt_core::init_xterm_palette(&mut self.palette);
+            return;
+        }
+        if osc_str == "110" || osc_str.starts_with("110;") {
+            self.default_fg = DEFAULT_FG;
+            return;
+        }
+        if osc_str == "111" || osc_str.starts_with("111;") {
+            self.default_bg = DEFAULT_BG;
+            return;
+        }
+        if osc_str == "112" || osc_str.starts_with("112;") {
+            self.cursor_color = 0xFFFFFFFF;
+            return;
+        }
+        if let Some(rest) = osc_str.strip_prefix("7;") {
             // OSC 7: Current Working Directory (file://host/path with %XX percent-encoding)
             if let Some(after_scheme) = rest.trim().strip_prefix("file://")
                 && let Some(slash_idx) = after_scheme.find('/')
@@ -1597,7 +1913,7 @@ impl VtEngine {
             }
             return;
         }
-        if let Some(rest) = self.osc_buffer.strip_prefix("133;") {
+        if let Some(rest) = osc_str.strip_prefix("133;") {
             // OSC 133: FinalTerm / Shell Integration (A=prompt start, D;code=command exit)
             let mut parts = rest.split(';');
             match parts.next().unwrap_or("") {
@@ -1623,7 +1939,7 @@ impl VtEngine {
             }
             return;
         }
-        if let Some(rest) = self.osc_buffer.strip_prefix("8;") {
+        if let Some(rest) = osc_str.strip_prefix("8;") {
             if let Some((_, uri)) = rest.split_once(';') {
                 let uri = uri.trim();
                 if uri.is_empty() {
@@ -1644,7 +1960,7 @@ impl VtEngine {
             }
             return;
         }
-        let (kind, payload) = vt_core::parse_osc_sequence(&self.osc_buffer);
+        let (kind, payload) = vt_core::parse_osc_sequence(&osc_str);
         if kind == 1 {
             self.window_title = payload;
             self.title_changed = true;
@@ -1809,7 +2125,12 @@ fn count_printable_ascii(bytes: &[u8]) -> usize {
                     } else if b == b']' {
                         self.state = ParserState::Osc;
                         self.osc_buffer.clear();
+                    } else if b == b'P' {
+                        self.state = ParserState::Dcs;
+                    } else if matches!(b, b'_' | b'^' | b'X') {
+                        self.state = ParserState::Apc;
                     } else if matches!(b, b'(' | b')' | b'*' | b'+') {
+                        self.charset_target = b;
                         self.state = ParserState::Charset;
                     } else {
                         match b {
@@ -1853,7 +2174,14 @@ fn count_printable_ascii(bytes: &[u8]) -> usize {
                         self.state = ParserState::Normal;
                     }
                 }
-                ParserState::Charset => self.state = ParserState::Normal,
+                ParserState::Charset => {
+                    if self.charset_target == b'(' {
+                        self.g0_line_drawing = b == b'0';
+                    } else if self.charset_target == b')' {
+                        self.g1_line_drawing = b == b'0';
+                    }
+                    self.state = ParserState::Normal;
+                }
                 ParserState::Csi => {
                     if b == 0x1B {
                         self.state = ParserState::Esc;
@@ -1883,19 +2211,49 @@ fn count_printable_ascii(bytes: &[u8]) -> usize {
                 }
                 ParserState::Osc => {
                     if b == 0x07 {
-                        self.handle_osc_complete();
+                        self.handle_osc_complete(&mut reply);
                         self.state = ParserState::Normal;
                     } else if b == 0x1B {
                         self.state = ParserState::OscEsc;
-                    } else if self.osc_buffer.len() < 8192 {
-                        self.osc_buffer.push(b as char);
+                    } else if self.osc_buffer.len() < 131_072 {
+                        self.osc_buffer.push(b);
                     }
                 }
                 ParserState::OscEsc => {
-                    if b == b'\\' {
-                        self.handle_osc_complete();
+                    if b == b'\\' || b == 0x07 {
+                        self.handle_osc_complete(&mut reply);
+                        self.state = ParserState::Normal;
+                    } else {
+                        self.state = ParserState::Osc;
                     }
-                    self.state = ParserState::Normal;
+                }
+                ParserState::Dcs => {
+                    if b == 0x1B {
+                        self.state = ParserState::DcsEsc;
+                    } else if b == 0x18 || b == 0x1A {
+                        self.state = ParserState::Normal;
+                    }
+                }
+                ParserState::DcsEsc => {
+                    if b == b'\\' {
+                        self.state = ParserState::Normal;
+                    } else if b != 0x1B {
+                        self.state = ParserState::Dcs;
+                    }
+                }
+                ParserState::Apc => {
+                    if b == 0x1B {
+                        self.state = ParserState::ApcEsc;
+                    } else if b == 0x07 || b == 0x18 || b == 0x1A {
+                        self.state = ParserState::Normal;
+                    }
+                }
+                ParserState::ApcEsc => {
+                    if b == b'\\' {
+                        self.state = ParserState::Normal;
+                    } else if b != 0x1B {
+                        self.state = ParserState::Apc;
+                    }
                 }
                 ParserState::Normal => {}
             }

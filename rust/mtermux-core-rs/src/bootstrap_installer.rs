@@ -446,7 +446,8 @@ fn install_unified_redirect_library(native_lib_dir: &str) {
             "__PREFIX__/lib/libtermux-exec-nosandbox-ld-preload.so",
         ];
         for alias in EXEC_ALIASES {
-            force_symlink("libmtermux-redirect.so", Path::new(alias));
+            let expanded = expand_script(alias);
+            force_symlink("libmtermux-redirect.so", Path::new(&expanded));
         }
     }
 }
@@ -712,8 +713,19 @@ exit 0
 
     let reload_path = Path::new(bin_path()).join("termux-reload-settings");
     let _ = fs::remove_file(&reload_path);
-    let reload_body = format!("#!{}/sh\nexit 0\n", bin_path());
+    let reload_body = format!(
+        "#!{}/sh\n/system/bin/am broadcast --user 0 -a com.mtermux.app.RELOAD_SETTINGS -p com.mtermux >/dev/null 2>&1 || true\nexit 0\n",
+        bin_path()
+    );
     write_file_mode(&reload_path, reload_body.as_bytes(), 0o755);
+
+    let storage_path = Path::new(bin_path()).join("termux-setup-storage");
+    let _ = fs::remove_file(&storage_path);
+    let storage_body = format!(
+        "#!{}/sh\n/system/bin/am broadcast --user 0 -a com.mtermux.app.REQUEST_STORAGE_PERMISSIONS -p com.mtermux >/dev/null 2>&1 || true\n",
+        bin_path()
+    );
+    write_file_mode(&storage_path, storage_body.as_bytes(), 0o755);
 }
 
 fn run_second_stage_bootstrap_silently(preload_path: &Path, force_run: bool) {
@@ -819,7 +831,22 @@ pub fn initialize_environment(native_lib_dir: &str, just_extracted: bool) {
     let dst_so = PathBuf::from(lib_path()).join("libmtermux-redirect.so");
 
     normalize_dpkg_database_paths(Path::new(prefix_path()));
-    ensure_executable_permissions_in_dir(&Path::new(prefix_path()).join("var/lib/dpkg/info"));
+    if let Ok(entries) = fs::read_dir(Path::new(prefix_path()).join("var/lib/dpkg/info")) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let name = entry.file_name();
+            let ns = name.to_string_lossy();
+            if ns.ends_with(".postinst")
+                || ns.ends_with(".preinst")
+                || ns.ends_with(".prerm")
+                || ns.ends_with(".postrm")
+                || ns.ends_with(".config")
+            {
+                #[cfg(unix)]
+                let _ = fs::set_permissions(&p, fs::Permissions::from_mode(0o700));
+            }
+        }
+    }
     mkdir_p(&Path::new(prefix_path()).join("var/log/apt"), 0o700);
     mkdir_p(
         &Path::new(prefix_path()).join("etc/apt/apt.conf.d"),
@@ -878,8 +905,7 @@ pub fn initialize_environment(native_lib_dir: &str, just_extracted: bool) {
         "export HOME=__HOME__\n",
         "export TMPDIR=__PREFIX__/tmp\n",
         "export PROOT_TMP_DIR=__PREFIX__/tmp\n",
-        "export PATH=\"$PREFIX/bin:$PREFIX/bin/applets:/system/bin:/system/xbin\"\n",
-        "export LD_LIBRARY_PATH=\"$PREFIX/lib\"\n",
+        "case \":$PATH:\" in *\":$PREFIX/bin:\"*) ;; *) export PATH=\"$PREFIX/bin:$PREFIX/bin/applets:$PATH:/system/bin:/system/xbin\" ;; esac\n",
         "if [ -f \"$PREFIX/lib/libmtermux-redirect.so\" ]; then\n",
         "  export LD_PRELOAD=\"$PREFIX/lib/libmtermux-redirect.so\"\n",
         "fi\n",

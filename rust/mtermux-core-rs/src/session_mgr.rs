@@ -44,7 +44,14 @@ mod sys {
     pub const EAGAIN: c_int = 11;
     pub const EPERM: c_int = 1;
     pub const SIGHUP: c_int = 1;
+    pub const SIGINT: c_int = 2;
+    pub const SIGQUIT: c_int = 3;
     pub const SIGKILL: c_int = 9;
+    pub const SIGPIPE: c_int = 13;
+    pub const SIGCHLD: c_int = 17;
+    pub const SIGTSTP: c_int = 20;
+    pub const SIGTTIN: c_int = 21;
+    pub const SIGTTOU: c_int = 22;
     pub const SIGTERM: c_int = 15;
     pub const SIGWINCH: c_int = 28;
     pub const SIG_UNBLOCK: c_int = 1;
@@ -62,6 +69,7 @@ mod sys {
     pub const ICRNL: u32 = 0o000400;
     pub const IXON: u32 = 0o002000;
     pub const IXANY: u32 = 0o004000;
+    pub const IXOFF: u32 = 0o010000;
     pub const IMAXBEL: u32 = 0o020000;
     pub const IUTF8: u32 = 0o040000;
     pub const OPOST: u32 = 0o000001;
@@ -160,6 +168,7 @@ mod sys {
         ) -> c_int;
         pub fn _exit(status: c_int) -> !;
         pub fn kill(pid: i32, sig: c_int) -> c_int;
+        pub fn signal(sig: c_int, handler: usize) -> usize;
         pub fn waitpid(pid: i32, status: *mut c_int, options: c_int) -> i32;
         pub fn access(path: *const c_char, mode: c_int) -> c_int;
         pub fn eventfd(initval: c_uint, flags: c_int) -> c_int;
@@ -221,7 +230,7 @@ fn write_all_fd(fd: c_int, data: &[u8]) {
             }
             if e == sys::EAGAIN {
                 retries += 1;
-                if retries > 40 {
+                if retries > 400 {
                     break;
                 }
                 let mut pfd = sys::PollFd { fd, events: 0x0004, revents: 0 };
@@ -308,7 +317,7 @@ impl TerminalSession {
             vt.resize(r, c, cw, ch);
         }
         let fd = self.pty_fd.load(Ordering::Acquire);
-        let pid = self.shell_pid.load(Ordering::Acquire);
+        let pid = self.shell_pid.swap(-1, Ordering::AcqRel);
         if fd >= 0 {
             let sz = sys::WinSize {
                 ws_row: r as u16,
@@ -561,9 +570,16 @@ impl TerminalSession {
             &crate::paths::get().su_bin,
         ];
 
-        let user_shell = resolve_executable(&user_shells);
+        let custom_shell_path = format!("{}/.termux/shell", crate::paths::home_str());
+        let custom_shell_resolved = std::fs::canonicalize(&custom_shell_path)
+            .ok()
+            .and_then(|p| p.to_str().map(|s| s.to_string()))
+            .filter(|s| path_accessible(s, sys::X_OK));
+        let user_shell_owned = custom_shell_resolved
+            .unwrap_or_else(|| resolve_executable(&user_shells).to_string());
+        let user_shell = user_shell_owned.as_str();
         let login_bin = crate::paths::get().login_bin.as_str();
-        let has_login = path_accessible(login_bin, sys::R_OK);
+        let has_login = path_accessible(login_bin, sys::X_OK);
 
         let mut env_vec: Vec<String> = vec![
             "TERM=xterm-256color".into(),
@@ -595,6 +611,27 @@ impl TerminalSession {
         if !native_lib_dir.is_empty() {
             env_vec.push(format!("MTERMUX_NATIVE_LIB_DIR={native_lib_dir}"));
         }
+        // Forward Android platform env vars required by /system/bin/{am,pm,cmd,app_process}
+        for key in [
+            "EXTERNAL_STORAGE",
+            "ANDROID_ASSETS",
+            "ANDROID_STORAGE",
+            "ANDROID_RUNTIME_ROOT",
+            "ANDROID_ART_ROOT",
+            "ANDROID_I18N_ROOT",
+            "ANDROID_TZDATA_ROOT",
+            "BOOTCLASSPATH",
+            "DEX2OATBOOTCLASSPATH",
+            "SYSTEMSERVERCLASSPATH",
+            "ASEC_MOUNTPOINT",
+            "LOOP_MOUNTPOINT",
+        ] {
+            if let Ok(val) = std::env::var(key)
+                && !val.is_empty()
+            {
+                env_vec.push(format!("{key}={val}"));
+            }
+        }
 
         let (exec_path, arg_vec): (String, Vec<String>) = if self.is_root {
             let su = resolve_executable(&su_bins).to_string();
@@ -621,7 +658,8 @@ impl TerminalSession {
         } else if has_login {
             (login_bin.into(), vec!["-login".into()])
         } else {
-            (user_shell.into(), vec!["-sh".into()])
+            let base = user_shell.rsplit('/').next().unwrap_or("sh");
+            (user_shell.into(), vec![format!("-{base}")])
         };
 
         let ptm = unsafe { sys::open(c"/dev/ptmx".as_ptr(), sys::O_RDWR | sys::O_NOCTTY | sys::O_NONBLOCK | sys::O_CLOEXEC) };
@@ -641,7 +679,8 @@ impl TerminalSession {
         unsafe {
             let mut tios: sys::Termios = std::mem::zeroed();
             sys::tcgetattr(ptm, &mut tios);
-            tios.c_iflag |= sys::ICRNL | sys::IXON | sys::IXANY | sys::IMAXBEL | sys::IUTF8;
+            tios.c_iflag |= sys::ICRNL | sys::IMAXBEL | sys::IUTF8;
+            tios.c_iflag &= !(sys::IXON | sys::IXOFF | sys::IXANY);
             tios.c_oflag |= sys::OPOST | sys::ONLCR;
             tios.c_cflag |= sys::CS8 | sys::CREAD | sys::HUPCL;
             tios.c_lflag |= sys::ISIG | sys::ICANON | sys::ECHO | sys::ECHOE | sys::ECHOK
@@ -699,6 +738,19 @@ impl TerminalSession {
                 let mut mask = sys::SigSet { bits: [0u64; 16] };
                 sys::sigfillset(&mut mask);
                 sys::sigprocmask(sys::SIG_UNBLOCK, &mask, std::ptr::null_mut());
+                for sig in [
+                    sys::SIGHUP,
+                    sys::SIGINT,
+                    sys::SIGQUIT,
+                    sys::SIGPIPE,
+                    sys::SIGTERM,
+                    sys::SIGCHLD,
+                    sys::SIGTSTP,
+                    sys::SIGTTIN,
+                    sys::SIGTTOU,
+                ] {
+                    sys::signal(sig, 0);
+                }
                 sys::close(ptm);
                 sys::setsid();
                 sys::umask(0o022);
@@ -710,8 +762,8 @@ impl TerminalSession {
                 sys::dup2(pts, 0);
                 sys::dup2(pts, 1);
                 sys::dup2(pts, 2);
-                if pts > 2 {
-                    sys::close(pts);
+                for fd in 3..1024 {
+                    sys::close(fd);
                 }
                 if sys::chdir(c_home.as_ptr()) != 0 {
                     let _ = sys::chdir(c_root.as_ptr());
@@ -1246,13 +1298,29 @@ pub extern "C" fn mtermux_rs_mgr_send_mouse(button: i32, col: i32, row: i32, pre
         Ok(vt) => (vt.modes, vt.cols, vt.rows),
         Err(_) => return,
     };
-    if (modes & MODE_MOUSE_TRACKING) == 0 || (modes & MODE_MOUSE_SGR) == 0 {
+    if (modes & MODE_MOUSE_TRACKING) == 0 {
         return;
     }
-    let mut mbuf = [0u8; 48];
-    let mn = vt_keys::encode_sgr_mouse(button, col, row, max_c, max_r, pressed, &mut mbuf);
-    if mn > 0 {
-        s.write_to_pty(&mbuf[..mn]);
+    if (modes & MODE_MOUSE_SGR) != 0 {
+        let mut mbuf = [0u8; 48];
+        let mn = vt_keys::encode_sgr_mouse(button, col, row, max_c, max_r, pressed, &mut mbuf);
+        if mn > 0 {
+            s.write_to_pty(&mbuf[..mn]);
+        }
+    } else {
+        // Legacy X10/VT200 mouse reporting (\x1b[M<cb><cx><cy>)
+        let c = col.clamp(1, max_c.min(223));
+        let r = row.clamp(1, max_r.min(223));
+        let cb = if !pressed && button < 64 { 3 } else { button };
+        let seq = [
+            0x1Bu8,
+            b'[',
+            b'M',
+            (32 + cb).clamp(32, 255) as u8,
+            (32 + c).clamp(33, 255) as u8,
+            (32 + r).clamp(33, 255) as u8,
+        ];
+        s.write_to_pty(&seq);
     }
 }
 

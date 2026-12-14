@@ -458,14 +458,16 @@ pub fn sanitize_env_entries(entries: &[&str], target_path: Option<&str>) -> Vec<
 
         if let Some(val) = entry.strip_prefix("LD_PRELOAD=") {
             has_preload = true;
-            if !val.contains("libmtermux-redirect.so") && !val.contains("libtermux-exec") {
-                if val.is_empty() {
+            if !val.contains("libmtermux-redirect.so") {
+                let cleaned: Vec<&str> = val
+                    .split(':')
+                    .filter(|s| !s.is_empty() && !s.contains("libtermux-exec"))
+                    .collect();
+                if cleaned.is_empty() {
                     entry = format!("LD_PRELOAD={}", crate::paths::get().redirect_so);
                 } else {
-                    entry = format!("LD_PRELOAD={}:{val}", crate::paths::get().redirect_so);
+                    entry = format!("LD_PRELOAD={}:{}", crate::paths::get().redirect_so, cleaned.join(":"));
                 }
-            } else {
-                entry = format!("LD_PRELOAD={}", crate::paths::get().redirect_so);
             }
         } else if let Some(rest) = entry.strip_prefix("LD_LIBRARY_PATH=") {
             has_lib_path = true;
@@ -497,10 +499,9 @@ pub fn sanitize_env_entries(entries: &[&str], target_path: Option<&str>) -> Vec<
         // must not load Termux's liblzma/libz/libc++ or libmtermux-redirect.so.
         out.retain(|s| !s.starts_with("LD_PRELOAD=") && !s.starts_with("LD_LIBRARY_PATH="));
     } else if skip_bionic_preload {
-        out.retain(|s| !(s.starts_with("LD_PRELOAD=") && s.contains("libmtermux-redirect.so")));
-        out.push(format!("PROOT_TMP_DIR={}", crate::paths::tmp_str()));
-        if !has_lib_path {
-            out.push(format!("LD_LIBRARY_PATH={}", crate::paths::lib_str()));
+        out.retain(|s| !s.starts_with("LD_PRELOAD=") && !s.starts_with("LD_LIBRARY_PATH="));
+        if !out.iter().any(|s| s.starts_with("PROOT_TMP_DIR=")) {
+            out.push(format!("PROOT_TMP_DIR={}", crate::paths::tmp_str()));
         }
     } else {
         if !has_preload {
