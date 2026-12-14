@@ -507,13 +507,13 @@ pub fn patch_installed_file_at(dirfd: c_int, path: &CStr, orig_perms: u32, file_
         Ok(s) => s,
         Err(_) => return,
     };
-    if !path_str.contains("com.mtermux/file")
-        && !path_str.contains("com.mtermux/files")
-        && !path_str.contains("/var/lib/dpkg/")
-    {
+    if !path_str.contains("com.mtermux/file") && !path_str.contains("com.mtermux/files") {
         return;
     }
-    if path_str.contains(".dpkg-") || !(16..=64 * 1024 * 1024).contains(&file_size) {
+    if path_str.contains("/var/lib/dpkg/")
+        || path_str.contains(".dpkg-")
+        || !(16..=64 * 1024 * 1024).contains(&file_size)
+    {
         return;
     }
     let perms = orig_perms & 0o7777;
@@ -970,6 +970,20 @@ echo /data/data/com.termux/cache/x
         assert!(patched.windows(16).any(|w| w == NEW_FILES_16));
         assert!(patched.windows(16).any(|w| w == NEW_CACHE_16));
         assert!(!patched.windows(16).any(|w| w == OLD_FILES_16));
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn patch_installed_file_skips_dpkg_metadata() {
+        let dir = std::env::temp_dir().join("com.mtermux/file/usr/var/lib/dpkg/info");
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("openssl3.list");
+        let content = b"/data/data/com.termux/files/usr/lib/libcrypto.so.3\n";
+        std::fs::write(&file, content).unwrap();
+        let cpath = CString::new(file.to_string_lossy().as_ref()).unwrap();
+        patch_installed_file_at(AT_FDCWD, &cpath, 0o644, content.len());
+        let after = std::fs::read(&file).unwrap();
+        assert_eq!(after, content);
         let _ = std::fs::remove_file(&file);
     }
 }

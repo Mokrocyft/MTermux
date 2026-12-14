@@ -16,13 +16,13 @@ const PACKAGES_URL: &str =
     "https://packages-cf.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages";
 
 const BOOTSTRAP_ZIP: &str = "app/src/main/cpp/bootstrap-aarch64.zip";
-const STAMP_FILE: &str = "app/src/main/cpp/.bootstrap_patched_mtermux_v6.stamp";
+const STAMP_FILE: &str = "app/src/main/cpp/.bootstrap_patched_mtermux_v7.stamp";
 const FONT_FILE: &str = "app/src/main/assets/fonts/JetBrainsMono.ttf";
 const GRADLE_PROPERTIES: &str = "gradle.properties";
 
-const DEFAULT_BOOTSTRAP_VERSION: &str = "2026.12.06-r1%2Bapt.android-7";
+const DEFAULT_BOOTSTRAP_VERSION: &str = "2026.12.13-r1%2Bapt.android-7";
 const DEFAULT_BOOTSTRAP_SHA256: &str =
-    "ec8a753279a52b2499a60eaf9845aba34c1e079726ebd5eab0ce6287312b94ba";
+    "0a8e54d74183e906585d81e00fb12366b0ded42deb1ff19d43ca3250cb5d1639";
 const FONT_URL: &str =
     "https://raw.githubusercontent.com/google/fonts/main/ofl/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf";
 
@@ -484,23 +484,25 @@ fn recompute_dpkg_checksums(extract_dir: &Path) -> io::Result<()> {
                 if line.starts_with(' ') || line.starts_with('\t') {
                     let parts: Vec<&str> = line.split_whitespace().collect();
                     if parts.len() >= 2 {
-                        let cf_abs = patch_str_prefix(parts[0]);
+                        let cf_canonical = parts[0]
+                            .replace("com.mtermux/file", "com.termux/files")
+                            .replace("com.mtermux/cach", "com.termux/cache");
                         let old_md5 = parts[1];
                         let suffix = if parts.len() > 2 {
                             format!(" {}", parts[2..].join(" "))
                         } else {
                             String::new()
                         };
-                        if let Some(rel_cf) = cf_abs.strip_prefix(MTERMUX_USR_PREFIX) {
+                        if let Some(rel_cf) = cf_canonical.strip_prefix("/data/data/com.termux/files/usr/") {
                             let disk_cf = extract_dir.join(rel_cf);
                             if let Ok(meta) = fs::symlink_metadata(&disk_cf)
                                 && meta.is_file()
                                 && let Ok(real_md5) = md5_file(&disk_cf)
                             {
-                                if real_md5 != old_md5 {
+                                if real_md5 != old_md5 || cf_canonical != parts[0] {
                                     updated_conffiles += 1;
                                 }
-                                new_lines.push(format!(" {cf_abs} {real_md5}{suffix}"));
+                                new_lines.push(format!(" {cf_canonical} {real_md5}{suffix}"));
                                 continue;
                             }
                         }
@@ -535,20 +537,22 @@ fn recompute_dpkg_checksums(extract_dir: &Path) -> io::Result<()> {
             let mut out_lines = Vec::new();
             for mline in text.lines() {
                 if let Some((old_sum, rel_p)) = mline.split_once("  ") {
-                    let norm_p = patch_str_prefix(rel_p);
-                    let rel_disk = norm_p
-                        .strip_prefix("data/data/com.mtermux/file/usr/")
-                        .or_else(|| norm_p.strip_prefix("/data/data/com.mtermux/file/usr/"))
-                        .unwrap_or(&norm_p);
+                    let canon_p = rel_p
+                        .replace("com.mtermux/file", "com.termux/files")
+                        .replace("com.mtermux/cach", "com.termux/cache");
+                    let rel_disk = canon_p
+                        .strip_prefix("data/data/com.termux/files/usr/")
+                        .or_else(|| canon_p.strip_prefix("/data/data/com.termux/files/usr/"))
+                        .unwrap_or(&canon_p);
                     let disk_f = extract_dir.join(rel_disk);
                     if let Ok(meta) = fs::symlink_metadata(&disk_f)
                         && meta.is_file()
                         && let Ok(real_sum) = md5_file(&disk_f)
                     {
-                        if real_sum != old_sum || norm_p != rel_p {
+                        if real_sum != old_sum || canon_p != rel_p {
                             changed = true;
                         }
-                        out_lines.push(format!("{real_sum}  {norm_p}"));
+                        out_lines.push(format!("{real_sum}  {canon_p}"));
                         continue;
                     }
                 }
@@ -673,13 +677,13 @@ fn slipstream_deb(
     let mut list_entries = Vec::new();
     for rel_d in &rel_dirs {
         let rel_str = rel_d.to_string_lossy().replace('\\', "/");
-        list_entries.push(format!("{MTERMUX_USR_PREFIX}{rel_str}"));
+        list_entries.push(format!("/data/data/com.termux/files/usr/{rel_str}"));
         let dst_d = extract_dir.join(rel_d);
         fs::create_dir_all(&dst_d)?;
     }
     for rel_f in &rel_files {
         let rel_str = rel_f.to_string_lossy().replace('\\', "/");
-        list_entries.push(format!("{MTERMUX_USR_PREFIX}{rel_str}"));
+        list_entries.push(format!("/data/data/com.termux/files/usr/{rel_str}"));
         let src_f = usr_src.join(rel_f);
         let dst_f = extract_dir.join(rel_f);
         if let Some(parent) = dst_f.parent() {
@@ -715,7 +719,7 @@ fn slipstream_deb(
     fs::create_dir_all(&info_dir)?;
     list_entries.sort();
     let mut list_buf = String::from(
-        "/.\n/data\n/data/data\n/data/data/com.mtermux\n/data/data/com.mtermux/file\n/data/data/com.mtermux/file/usr\n",
+        "/.\n/data\n/data/data\n/data/data/com.termux\n/data/data/com.termux/files\n/data/data/com.termux/files/usr\n",
     );
     for item in &list_entries {
         list_buf.push_str(item);
@@ -732,14 +736,16 @@ fn slipstream_deb(
             if raw_cf.is_empty() {
                 continue;
             }
-            let patched_cf = patch_str_prefix(raw_cf);
-            if let Some(rel_cf) = patched_cf.strip_prefix(MTERMUX_USR_PREFIX) {
+            let canon_cf = raw_cf
+                .replace("com.mtermux/file", "com.termux/files")
+                .replace("com.mtermux/cach", "com.termux/cache");
+            if let Some(rel_cf) = canon_cf.strip_prefix("/data/data/com.termux/files/usr/") {
                 let disk_cf = extract_dir.join(rel_cf);
                 if let Ok(meta) = fs::symlink_metadata(&disk_cf)
                     && meta.is_file()
                     && let Ok(digest) = md5_file(&disk_cf)
                 {
-                    conffiles.push((patched_cf, digest));
+                    conffiles.push((canon_cf, digest));
                 }
             }
         }
@@ -772,7 +778,17 @@ fn patch_tree_16byte(dir: &Path, patched_files: &mut usize) -> io::Result<()> {
         if meta.is_dir() {
             patch_tree_16byte(&p, patched_files)?;
         } else if meta.is_file() {
-            if entry.file_name() == "SYMLINKS.txt" {
+            let fname = entry.file_name();
+            let fname_s = fname.to_string_lossy();
+            let p_str = p.to_string_lossy();
+            if fname_s == "SYMLINKS.txt"
+                || p_str.ends_with("/var/lib/dpkg/status")
+                || p_str.ends_with("/var/lib/dpkg/status-old")
+                || (p_str.contains("/var/lib/dpkg/info/")
+                    && (fname_s.ends_with(".list")
+                        || fname_s.ends_with(".conffiles")
+                        || fname_s.ends_with(".md5sums")))
+            {
                 continue;
             }
             let mut data = fs::read(&p)?;
@@ -1039,7 +1055,7 @@ fn run_bootstrap() -> io::Result<()> {
         fs::rename(&abs_out_zip, BOOTSTRAP_ZIP)?;
         fs::write(
             STAMP_FILE,
-            "patched_mtermux_v6_with_openssh_and_conffiles_md5\n",
+            "patched_mtermux_v7_canonical_dpkg_db\n",
         )?;
         let final_sz = fs::metadata(BOOTSTRAP_ZIP)?.len();
         println!("[mtermux-bootstrap] Repacked {BOOTSTRAP_ZIP} ({final_sz} bytes).");

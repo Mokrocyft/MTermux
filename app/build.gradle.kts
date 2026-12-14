@@ -119,7 +119,7 @@ val prepareBootstrapAndFont = tasks.register<Exec>("prepareBootstrapAndFont") {
     commandLine("cargo", "run", "--manifest-path", "rust/Cargo.toml", "--release", "-p", "mtermux-bootstrap")
     onlyIf {
         val bs = layout.projectDirectory.file("src/main/cpp/bootstrap-aarch64.zip").asFile
-        val stamp = layout.projectDirectory.file("src/main/cpp/.bootstrap_patched_mtermux_v6.stamp").asFile
+        val stamp = layout.projectDirectory.file("src/main/cpp/.bootstrap_patched_mtermux_v7.stamp").asFile
         val font = layout.projectDirectory.file("src/main/assets/fonts/JetBrainsMono.ttf").asFile
         !bs.exists() || bs.length() < 10_000_000L || !stamp.exists() || !font.exists() || font.length() < 50_000L
     }

@@ -71,10 +71,10 @@ jobs:
         with:
           path: |
             app/src/main/cpp/bootstrap-aarch64.zip
-            app/src/main/cpp/.bootstrap_patched_mtermux_v6.stamp
+            app/src/main/cpp/.bootstrap_patched_mtermux_v7.stamp
             app/src/main/assets/fonts/JetBrainsMono.ttf
-          key: mtermux-bootstrap-v8-${{ hashFiles('rust/mtermux-bootstrap/src/main.rs', 'gradle.properties') }}
-          restore-keys: mtermux-bootstrap-v8-
+          key: mtermux-bootstrap-v9-${{ hashFiles('rust/mtermux-bootstrap/src/main.rs', 'gradle.properties') }}
+          restore-keys: mtermux-bootstrap-v9-
 
       - name: Cache NDK 31
         uses: actions/cache@main

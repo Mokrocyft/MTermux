@@ -470,6 +470,7 @@ Description: Fast grep alternative
         let mut zip = Vec::new();
         let mut cd = Vec::new();
         add_stored(&mut zip, &mut cd, "bin/hello", b"#!/data/data/com.termux/files/usr/bin/sh\necho hi\n");
+        add_stored(&mut zip, &mut cd, "var/lib/dpkg/info/openssl.list", b"/data/data/com.termux/files/usr/lib/libcrypto.so.3\n");
         add_stored(&mut zip, &mut cd, "../evil.sh", b"bad");
         add_stored(&mut zip, &mut cd, "SYMLINKS.txt", "hello\u{2190}bin/hi\n".as_bytes());
         let cd_off = zip.len() as u32;
@@ -478,8 +479,8 @@ Description: Fast grep alternative
         zip.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
         zip.extend_from_slice(&0u16.to_le_bytes());
         zip.extend_from_slice(&0u16.to_le_bytes());
-        zip.extend_from_slice(&3u16.to_le_bytes());
-        zip.extend_from_slice(&3u16.to_le_bytes());
+        zip.extend_from_slice(&4u16.to_le_bytes());
+        zip.extend_from_slice(&4u16.to_le_bytes());
         zip.extend_from_slice(&cd_sz.to_le_bytes());
         zip.extend_from_slice(&cd_off.to_le_bytes());
         zip.extend_from_slice(&0u16.to_le_bytes());
@@ -492,6 +493,15 @@ Description: Fast grep alternative
         assert!(ok);
         let extracted = std::fs::read_to_string(prefix.join("bin/hello")).unwrap();
         assert!(extracted.contains("/data/data/com.mtermux/file/usr/bin/sh"));
+        let dpkg_list = std::fs::read_to_string(prefix.join("var/lib/dpkg/info/openssl.list")).unwrap();
+        assert_eq!(dpkg_list, "/data/data/com.termux/files/usr/lib/libcrypto.so.3\n");
+        // Verify normalize_dpkg_database_paths heals legacy rewritten lists
+        std::fs::write(prefix.join("var/lib/dpkg/info/openssl.list"), b"/data/data/com.mtermux/file/usr/lib/libcrypto.so.3\n").unwrap();
+        bootstrap_installer::normalize_dpkg_database_paths(&prefix);
+        assert_eq!(
+            std::fs::read_to_string(prefix.join("var/lib/dpkg/info/openssl.list")).unwrap(),
+            "/data/data/com.termux/files/usr/lib/libcrypto.so.3\n"
+        );
         assert!(!base.join("evil.sh").exists());
         assert!(prefix.join("bin/hi").symlink_metadata().unwrap().file_type().is_symlink());
         let _ = std::fs::remove_dir_all(&base);

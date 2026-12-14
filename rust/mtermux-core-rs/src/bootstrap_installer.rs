@@ -144,9 +144,75 @@ fn ensure_executable_permissions_in_dir(dir: &Path) {
     }
 }
 
+fn is_dpkg_db_metadata(entry_name: &str) -> bool {
+    entry_name == "var/lib/dpkg/status"
+        || entry_name == "var/lib/dpkg/status-old"
+        || (entry_name.starts_with("var/lib/dpkg/info/")
+            && (entry_name.ends_with(".list")
+                || entry_name.ends_with(".conffiles")
+                || entry_name.ends_with(".md5sums")))
+}
+
 fn patch_buffer_tokens_in_place(buf: &mut [u8]) {
     let _ = redirect::replace_all_16(buf, redirect::OLD_FILES_16, redirect::NEW_FILES_16);
     let _ = redirect::replace_all_16(buf, redirect::OLD_CACHE_16, redirect::NEW_CACHE_16);
+}
+
+/// Restores canonical `/data/data/com.termux/files/usr/...` paths inside dpkg's
+/// file-ownership database (`var/lib/dpkg/info/*.{list,conffiles,md5sums}` and
+/// `var/lib/dpkg/status` `Conffiles:`) so `dpkg` package upgrades and `Replaces:`
+/// (such as `openssl3` + `openssl 1:4.1.1`) match upstream `.deb` tar paths 1:1.
+pub fn normalize_dpkg_database_paths(prefix: &Path) {
+    let info_dir = prefix.join("var/lib/dpkg/info");
+    if let Ok(rd) = fs::read_dir(&info_dir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            let name = entry.file_name();
+            let name_s = name.to_string_lossy();
+            if !(name_s.ends_with(".list")
+                || name_s.ends_with(".conffiles")
+                || name_s.ends_with(".md5sums"))
+            {
+                continue;
+            }
+            let Ok(mut data) = fs::read(&p) else { continue };
+            let c1 = redirect::replace_all_16(&mut data, redirect::NEW_FILES_16, redirect::OLD_FILES_16);
+            let c2 = redirect::replace_all_16(&mut data, redirect::NEW_CACHE_16, redirect::OLD_CACHE_16);
+            if c1 || c2 {
+                let _ = fs::write(&p, &data);
+            }
+        }
+    }
+
+    let status_file = prefix.join("var/lib/dpkg/status");
+    if let Ok(bytes) = fs::read(&status_file) {
+        let content = String::from_utf8_lossy(&bytes);
+        let mut out = String::with_capacity(content.len() + 64);
+        let mut in_conffiles = false;
+        let mut changed = false;
+        for seg in content.split_inclusive('\n') {
+            if seg.starts_with("Conffiles:") {
+                in_conffiles = true;
+                out.push_str(seg);
+            } else if in_conffiles && (seg.starts_with(' ') || seg.starts_with('\t')) {
+                let norm = seg
+                    .replace("com.mtermux/file", "com.termux/files")
+                    .replace("com.mtermux/cach", "com.termux/cache");
+                if norm != seg {
+                    changed = true;
+                }
+                out.push_str(&norm);
+            } else {
+                if !seg.starts_with(' ') && !seg.starts_with('\t') {
+                    in_conffiles = false;
+                }
+                out.push_str(seg);
+            }
+        }
+        if changed {
+            let _ = fs::write(&status_file, out.as_bytes());
+        }
+    }
 }
 
 /// Recomputes MD5 hashes for `Conffiles:` inside `staging/var/lib/dpkg/status` after in-place patching.
@@ -178,16 +244,21 @@ fn recompute_conffiles_md5(staging: &Path, prefix: &Path) {
                 if let (Some(cf_abs), Some(rest1)) = (parts.next(), parts.next()) {
                     let rest1_trim = rest1.trim_start_matches([' ', '\t']);
                     let mut p2 = rest1_trim.splitn(2, [' ', '\t']);
+                    let cf_canon = cf_abs
+                        .replace("com.mtermux/file", "com.termux/files")
+                        .replace("com.mtermux/cach", "com.termux/cache");
                     if let Some(old_md5) = p2.next()
-                        && let Some(rel) = cf_abs.strip_prefix(&usr_pref)
+                        && let Some(rel) = cf_canon
+                            .strip_prefix("/data/data/com.termux/files/usr/")
+                            .or_else(|| cf_abs.strip_prefix(&usr_pref))
                     {
                         let suffix = p2.next().map(|s| format!(" {s}")).unwrap_or_default();
                         let disk_path = staging.join(rel);
                         if let Some(real_md5) = md5::md5_file_hex(&disk_path)
                             && real_md5.len() == 32
-                            && real_md5 != old_md5
+                            && (real_md5 != old_md5 || cf_canon != cf_abs)
                         {
-                            line = format!(" {cf_abs} {real_md5}{suffix}");
+                            line = format!(" {cf_canon} {real_md5}{suffix}");
                             changed = true;
                         }
                     }
@@ -304,7 +375,9 @@ pub fn extract_bootstrap_zip_to(
             } else {
                 continue;
             }
-            patch_buffer_tokens_in_place(&mut out_buf);
+            if !is_dpkg_db_metadata(&entry_name) {
+                patch_buffer_tokens_in_place(&mut out_buf);
+            }
         }
 
         if entry_name == "SYMLINKS.txt" {
@@ -745,6 +818,7 @@ pub fn initialize_environment(native_lib_dir: &str, just_extracted: bool) {
     wrap_common_direct_exec_binaries(native_lib_dir);
     let dst_so = PathBuf::from(lib_path()).join("libmtermux-redirect.so");
 
+    normalize_dpkg_database_paths(Path::new(prefix_path()));
     ensure_executable_permissions_in_dir(&Path::new(prefix_path()).join("var/lib/dpkg/info"));
     mkdir_p(&Path::new(prefix_path()).join("var/log/apt"), 0o700);
     mkdir_p(
