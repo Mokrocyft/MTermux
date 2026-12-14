@@ -564,7 +564,7 @@ class TermuxActivity : Activity() {
         }
     }
 
-    private fun shellSingleQuote(s: String): String = "'" + s.replace("'", "'"'"'") + "'"
+    private fun shellSingleQuote(s: String): String = "'" + s.replace("'", "'\"'\"'") + "'"
 
     private fun dispatchCommandWhenReady(commandLine: String, attemptsLeft: Int = 20) {
         if (nativeGetSessionCount() > 0) {
