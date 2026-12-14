@@ -428,6 +428,20 @@ pub fn is_dpkg_process() -> bool {
     is_dpkg
 }
 
+/// Returns `true` for Android platform binaries under `/system/bin`, `/vendor/bin`, or `/apex`
+/// (excluding `linker64`/`linker` which MTermux uses to run container PIE binaries).
+/// These binaries link against Android's `/system/lib64` and crash if Termux's `LD_LIBRARY_PATH`
+/// (e.g. Termux `liblzma.so` vs `/system/lib64/libunwindstack.so`) is injected.
+pub fn is_android_system_binary(target: &str) -> bool {
+    if target == "/system/bin/linker64" || target == "/system/bin/linker" {
+        return false;
+    }
+    target.starts_with("/system/bin/")
+        || target.starts_with("/system/xbin/")
+        || target.starts_with("/vendor/bin/")
+        || target.starts_with("/apex/")
+}
+
 /// Sanitizes process environment entries for `execve` inside the MTermux container.
 pub fn sanitize_env_entries(entries: &[&str], target_path: Option<&str>) -> Vec<String> {
     let mut out = Vec::with_capacity(entries.len() + 5);
@@ -476,15 +490,25 @@ pub fn sanitize_env_entries(entries: &[&str], target_path: Option<&str>) -> Vec<
         out.push(entry);
     }
 
+    let is_sys_bin = target_path.is_some_and(is_android_system_binary);
     let skip_bionic_preload = target_path.is_some_and(is_proot_or_chroot_exec);
-    if skip_bionic_preload {
+    if is_sys_bin {
+        // Android system binaries (/system/bin/app_process, cmd, pm, dumpsys, etc.)
+        // must not load Termux's liblzma/libz/libc++ or libmtermux-redirect.so.
+        out.retain(|s| !s.starts_with("LD_PRELOAD=") && !s.starts_with("LD_LIBRARY_PATH="));
+    } else if skip_bionic_preload {
         out.retain(|s| !(s.starts_with("LD_PRELOAD=") && s.contains("libmtermux-redirect.so")));
         out.push(format!("PROOT_TMP_DIR={}", crate::paths::tmp_str()));
-    } else if !has_preload {
-        out.push(format!("LD_PRELOAD={}", crate::paths::get().redirect_so));
-    }
-    if !has_lib_path {
-        out.push(format!("LD_LIBRARY_PATH={}", crate::paths::lib_str()));
+        if !has_lib_path {
+            out.push(format!("LD_LIBRARY_PATH={}", crate::paths::lib_str()));
+        }
+    } else {
+        if !has_preload {
+            out.push(format!("LD_PRELOAD={}", crate::paths::get().redirect_so));
+        }
+        if !has_lib_path {
+            out.push(format!("LD_LIBRARY_PATH={}", crate::paths::lib_str()));
+        }
     }
     if !has_prefix {
         out.push(crate::paths::get().prefix_env.clone());
@@ -828,16 +852,30 @@ pub fn execute_resolved_path(
             let check_fd =
                 unsafe { raw_open_at(AT_FDCWD, target_c.as_ptr(), O_RDONLY | O_CLOEXEC, 0) };
             let mut is_elf = false;
+            let mut elf_type: u16 = 0;
             if check_fd >= 0 {
-                let mut magic = [0u8; 4];
-                if unsafe { read(check_fd, magic.as_mut_ptr() as *mut c_void, 4) } == 4
-                    && &magic == b"\x7fELF"
-                {
+                let mut hdr = [0u8; 18];
+                let n = unsafe { read(check_fd, hdr.as_mut_ptr() as *mut c_void, hdr.len()) };
+                if n >= 4 && &hdr[..4] == b"\x7fELF" {
                     is_elf = true;
+                    if n >= 18 {
+                        elf_type = u16::from_le_bytes([hdr[16], hdr[17]]);
+                    }
                 }
                 unsafe { close(check_fd) };
             }
             if is_elf {
+                if elf_type == 2 {
+                    let msg = format!(
+                        "mtermux: '{}' is a non-PIE ELF (ET_EXEC); Android linker64 requires PIE (ET_DYN). Rebuild with -buildmode=pie / -fPIE.\n",
+                        target_str
+                    );
+                    unsafe {
+                        let _ = write(2, msg.as_ptr() as *const c_void, msg.len());
+                    }
+                    set_errno(ENOEXEC);
+                    return -1;
+                }
                 let linker_c = c"/system/bin/linker64";
                 let mut l_args = Vec::with_capacity(eff_argv.len() + 2);
                 l_args.push(linker_c.as_ptr() as *mut c_char);
@@ -985,5 +1023,21 @@ echo /data/data/com.termux/cache/x
         let after = std::fs::read(&file).unwrap();
         assert_eq!(after, content);
         let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn sanitize_env_strips_ld_vars_for_android_system_binaries() {
+        let env = [
+            "LD_LIBRARY_PATH=/data/data/com.mtermux/file/usr/lib",
+            "LD_PRELOAD=/data/app/lib/arm64/libmtermux-redirect.so",
+            "PATH=/data/data/com.mtermux/file/usr/bin:/system/bin",
+        ];
+        let sys_out = sanitize_env_entries(&env, Some("/system/bin/app_process64"));
+        assert!(!sys_out.iter().any(|e| e.starts_with("LD_LIBRARY_PATH=")));
+        assert!(!sys_out.iter().any(|e| e.starts_with("LD_PRELOAD=")));
+
+        let linker_out = sanitize_env_entries(&env, Some("/system/bin/linker64"));
+        assert!(linker_out.iter().any(|e| e.starts_with("LD_LIBRARY_PATH=")));
+        assert!(linker_out.iter().any(|e| e.starts_with("LD_PRELOAD=")));
     }
 }
