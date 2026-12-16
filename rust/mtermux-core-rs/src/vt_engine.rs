@@ -1593,14 +1593,15 @@ impl VtEngine {
             }
             b'J' => {
                 let mode = self.csi_params.first().copied().unwrap_or(0);
-                let cr = self.cursor_row as usize;
-                let cc = self.cursor_col;
                 let rows = self.rows as usize;
                 let cols = self.cols as usize;
+                let cr = (self.cursor_row.max(0) as usize).min(rows.saturating_sub(1));
+                let cc_u = (self.cursor_col.max(0) as usize).min(cols);
+                let cc = cc_u as i32;
                 if mode == 0 {
                     let grid = self.active_grid_mut();
                     Self::clear_wide_pair_if_split(&mut grid[cr], cc);
-                    grid[cr].cells[(cc as usize)..cols].fill(blank_cell(fg, bg, 0));
+                    grid[cr].cells[cc_u..cols].fill(blank_cell(fg, bg, 0));
                     grid[cr].dirty = true;
                     for row in grid.iter_mut().take(rows).skip(cr + 1) {
                         row.clear(fg, bg, 0);
@@ -1625,14 +1626,16 @@ impl VtEngine {
             }
             b'K' => {
                 let mode = self.csi_params.first().copied().unwrap_or(0);
-                let cr = self.cursor_row as usize;
-                let cc = self.cursor_col;
+                let rows = self.rows as usize;
                 let cols = self.cols as usize;
+                let cr = (self.cursor_row.max(0) as usize).min(rows.saturating_sub(1));
+                let cc_u = (self.cursor_col.max(0) as usize).min(cols);
+                let cc = cc_u as i32;
                 let cur = &mut self.active_grid_mut()[cr];
                 cur.dirty = true;
                 if mode == 0 {
                     Self::clear_wide_pair_if_split(cur, cc);
-                    cur.cells[(cc as usize)..cols].fill(blank_cell(fg, bg, 0));
+                    cur.cells[cc_u..cols].fill(blank_cell(fg, bg, 0));
                 } else if mode == 1 {
                     Self::clear_wide_pair_if_split(cur, cc);
                     let end = (cc as usize + 1).min(cols);
@@ -1783,6 +1786,9 @@ impl VtEngine {
     fn parse_osc_color(spec: &str) -> Option<u32> {
         let s = spec.trim();
         if let Some(hex) = s.strip_prefix('#') {
+            if !hex.is_ascii() {
+                return None;
+            }
             if hex.len() == 6 {
                 return u32::from_str_radix(hex, 16).ok().map(|v| 0xFF000000 | v);
             }

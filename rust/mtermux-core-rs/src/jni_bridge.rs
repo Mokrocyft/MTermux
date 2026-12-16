@@ -201,12 +201,20 @@ unsafe fn to_jstring_safe(env: *mut JNIEnv, text: &str) -> JString {
             break;
         }
     }
-    if !overflow {
+    let res = if !overflow {
         unsafe { jni_new_string(env, stack_buf.as_ptr(), count as JSize) }
     } else {
         let heap: Vec<u16> = text.encode_utf16().collect();
         unsafe { jni_new_string(env, heap.as_ptr(), heap.len() as JSize) }
+    };
+    let exc_check: extern "C" fn(*mut JNIEnv) -> JBoolean =
+        unsafe { env_fn(env, ENV_EXCEPTION_CHECK) };
+    if exc_check(env) != JNI_FALSE {
+        let exc_clear: extern "C" fn(*mut JNIEnv) = unsafe { env_fn(env, ENV_EXCEPTION_CLEAR) };
+        exc_clear(env);
+        return ptr::null_mut();
     }
+    res
 }
 
 unsafe fn take_rust_string(env: *mut JNIEnv, ptr: *mut c_char, fallback: &str) -> JString {
@@ -216,6 +224,9 @@ unsafe fn take_rust_string(env: *mut JNIEnv, ptr: *mut c_char, fallback: &str) -
     let cow = unsafe { CStr::from_ptr(ptr) }.to_string_lossy();
     let res = unsafe { to_jstring_safe(env, &cow) };
     unsafe { let _ = CString::from_raw(ptr); }
+    if res.is_null() {
+        return unsafe { to_jstring_safe(env, fallback) };
+    }
     res
 }
 

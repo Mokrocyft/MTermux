@@ -2734,9 +2734,11 @@ class TermuxActivity : Activity() {
     }
 
     internal fun requestHighRefreshRate() {
-        val d = display ?: return
-        val best = d.supportedModes.maxByOrNull { it.refreshRate } ?: return
-        window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
+        ignoreErr {
+            val d = display ?: return
+            val best = d.supportedModes.maxByOrNull { it.refreshRate } ?: return
+            window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
+        }
     }
 
     internal fun startForegroundKeepAlive() {
@@ -3143,24 +3145,36 @@ class TermuxActivity : Activity() {
         }
 
         internal fun showTranscriptCopyDialog() {
+            if (isFinishing || isDestroyed) return
             val fullText = nativeGetTranscriptText()
+            val previewLimit = 100_000
+            val previewText = when {
+                fullText.isEmpty() -> tr("Буфер пуст.", "Buffer is empty.")
+                fullText.length > previewLimit -> tr(
+                    "[Показаны последние 100К символов из ${fullText.length}]\n\n",
+                    "[Showing last 100K chars of ${fullText.length}]\n\n"
+                ) + fullText.substring(fullText.length - previewLimit)
+                else -> fullText
+            }
             val tv = context.tv(sp = 12f, color = COLOR_TEXT_BRIGHT, mono = true) {
-                text = fullText.ifEmpty { tr("Буфер пуст.", "Buffer is empty.") }
+                text = previewText
                 setTextIsSelectable(true)
                 setPadding(dp(16), dp(12), dp(16), dp(12))
             }
             val scroll = ScrollView(context).apply { addView(tv) }
-            AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle(tr("История сессии", "Session history"))
-                .setView(scroll)
-                .setPositiveButton(tr("Копировать всё", "Copy all")) { _, _ ->
-                    copyToClipboard(fullText, true)
-                }
-                .setNeutralButton(tr("Вставить", "Paste")) { _, _ ->
-                    pasteFromClipboard()
-                }
-                .setNegativeButton(tr("Закрыть", "Close"), null)
-                .show()
+            ignoreErr {
+                AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle(tr("История сессии", "Session history"))
+                    .setView(scroll)
+                    .setPositiveButton(tr("Копировать всё", "Copy all")) { _, _ ->
+                        copyToClipboard(fullText, true)
+                    }
+                    .setNeutralButton(tr("Вставить", "Paste")) { _, _ ->
+                        pasteFromClipboard()
+                    }
+                    .setNegativeButton(tr("Закрыть", "Close"), null)
+                    .show()
+            }
         }
 
         private var detectedSelectionUrl: String = ""
@@ -3239,7 +3253,10 @@ class TermuxActivity : Activity() {
         }
 
         private fun showFloatingSelectionMenu() {
-            actionMode?.finish()
+            if (isFinishing || isDestroyed || !isAttachedToWindow) return
+            val prevMode = actionMode
+            actionMode = null
+            ignoreErr { prevMode?.finish() }
             val callback = object : ActionMode.Callback2() {
                 override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
                     val show = MenuItem.SHOW_AS_ACTION_IF_ROOM or MenuItem.SHOW_AS_ACTION_WITH_TEXT
@@ -3288,11 +3305,16 @@ class TermuxActivity : Activity() {
                             val selected = nativeGetSelectedText()
                             stopTextSelection()
                             if (selected.isNotEmpty()) {
-                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, selected)
+                                try {
+                                    val safeText = if (selected.length > 200_000) selected.substring(0, 200_000) else selected
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, safeText)
+                                    }
+                                    startActivity(Intent.createChooser(sendIntent, tr("Поделиться", "Share")))
+                                } catch (_: Throwable) {
+                                    toast(tr("Не удалось поделиться текстом", "Cannot share text"))
                                 }
-                                startActivity(Intent.createChooser(sendIntent, tr("Поделиться", "Share")))
                             }
                         }
                     }
@@ -3300,7 +3322,10 @@ class TermuxActivity : Activity() {
                 }
 
                 override fun onDestroyActionMode(mode: ActionMode) {
-                    stopTextSelection()
+                    if (actionMode === mode) {
+                        actionMode = null
+                        stopTextSelection()
+                    }
                 }
 
                 override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
@@ -3326,15 +3351,20 @@ class TermuxActivity : Activity() {
                     }
                 }
             }
-            actionMode = startActionMode(callback, ActionMode.TYPE_FLOATING)
+            actionMode = try {
+                startActionMode(callback, ActionMode.TYPE_FLOATING)
+            } catch (_: Throwable) {
+                null
+            }
         }
 
         internal fun stopTextSelection(): Boolean {
             removeCallbacks(selectionAutoScrollRunnable)
             isDraggingSelectionHandle = false
             isAutoScrollRunning = false
-            actionMode?.finish()
+            val mode = actionMode
             actionMode = null
+            ignoreErr { mode?.finish() }
             if (!nativeIsSelectingText()) return false
             val stopped = nativeStopTextSelection()
             invalidateAllRows()
@@ -3719,7 +3749,7 @@ class TermuxActivity : Activity() {
                             }
                         }
                     } else {
-                        copyToClipboard(oscClip, false)
+                        post { copyToClipboard(oscClip, false) }
                     }
                 }
             }
@@ -4092,8 +4122,8 @@ class TermuxActivity : Activity() {
                 return
             }
 
-            val nodes = rowNodes ?: arrayOfNulls<RenderNode>(rows).also { rowNodes = it }
-            val valid = rowNodesValid ?: BooleanArray(rows).also { rowNodesValid = it }
+            val nodes = rowNodes?.takeIf { it.size == rows } ?: arrayOfNulls<RenderNode>(rows).also { rowNodes = it }
+            val valid = rowNodesValid?.takeIf { it.size == rows } ?: BooleanArray(rows).also { rowNodesValid = it }
 
             if (scrollOffset != cachedScrollOffset) {
                 valid.fill(false)
@@ -4156,15 +4186,19 @@ class TermuxActivity : Activity() {
                     val packedRows = nativePackFrameDirect(
                         -1, max(0, scrollOffset), 0, maxBatchRows, needLo, needHi, false, frameDirectBuf
                     )
+                    val maxInts = frameIntView.capacity()
                     var cursor = 1
                     for (idx in 0 until packedRows) {
+                        if (cursor + 1 >= maxInts) break
                         val r = frameIntView.get(cursor)
                         val packed = frameIntView.get(cursor + 1)
                         val bgCount = (packed ushr 16) and 0xFFFF
                         val glCount = packed and 0xFFFF
                         val bgBase = cursor + 2
                         val glBase = bgBase + bgCount * 3
-                        cursor = glBase + glCount * 4
+                        val nextCursor = glBase + glCount * 4
+                        if (nextCursor > maxInts) break
+                        cursor = nextCursor
                         if (r in 0 until rows) {
                             val node = nodes[r] ?: RenderNode("row_$r").apply { setClipToBounds(true) }.also { nodes[r] = it }
                             node.setPosition(0, 0, width, rowHeightPx)
@@ -4496,15 +4530,19 @@ class TermuxActivity : Activity() {
             val packedRows = nativePackFrameDirect(
                 sessionIdx, max(0, paneScrollOffset), 0, batchLimit, -1L, -1L, true, frameDirectBuf
             )
+            val maxInts = frameIntView.capacity()
             var cursor = 1
             for (idx in 0 until packedRows) {
+                if (cursor + 1 >= maxInts) break
                 val r = frameIntView.get(cursor)
                 val packed = frameIntView.get(cursor + 1)
                 val bgCount = (packed ushr 16) and 0xFFFF
                 val glCount = packed and 0xFFFF
                 val bgBase = cursor + 2
                 val glBase = bgBase + bgCount * 3
-                cursor = glBase + glCount * 4
+                val nextCursor = glBase + glCount * 4
+                if (nextCursor > maxInts) break
+                cursor = nextCursor
                 val yTop = yOrigin + r * cellHeight
                 if (yTop < maxBottom) {
                     drawRowFromBuffer(rc, frameIntView, bgBase, glBase, packed, yTop, withDecorations)

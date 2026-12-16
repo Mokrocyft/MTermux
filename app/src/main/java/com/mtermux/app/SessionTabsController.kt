@@ -595,36 +595,84 @@ internal fun TermuxActivity.rebuildTabs(
     }
 }
 
+private const val MAX_SAFE_CLIPBOARD_CHARS = 200_000
+
 internal fun TermuxActivity.copyToClipboard(text: String?, showToast: Boolean, isSensitive: Boolean = false) {
     if (text.isNullOrEmpty()) return
     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    val clip = ClipData.newPlainText("Termux", text)
-    if (isSensitive) {
-        clip.description.extras = android.os.PersistableBundle().apply {
-            putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+    val isOversized = text.length > MAX_SAFE_CLIPBOARD_CHARS
+    val payload = if (isOversized) text.substring(0, MAX_SAFE_CLIPBOARD_CHARS) else text
+    var savedToFile = false
+    if (isOversized) {
+        try {
+            val outFile = java.io.File(java.io.File(appRootDir, "home"), ".mtermux_clipboard.txt")
+            outFile.writeText(text, Charsets.UTF_8)
+            savedToFile = true
+        } catch (_: Throwable) {
         }
     }
-    cm.setPrimaryClip(clip)
-    if (showToast) toast(tr("Скопировано", "Copied"))
+    try {
+        val clip = ClipData.newPlainText("Termux", payload)
+        if (isSensitive) {
+            clip.description.extras = android.os.PersistableBundle().apply {
+                putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+        cm.setPrimaryClip(clip)
+        if (showToast) {
+            if (isOversized) {
+                val msg = if (savedToFile) {
+                    tr(
+                        "Скопированы первые 200К символов; полный текст сохранён в ~/.mtermux_clipboard.txt",
+                        "Copied first 200K chars; full text saved to ~/.mtermux_clipboard.txt"
+                    )
+                } else {
+                    tr("Текст слишком большой — скопированы первые 200К символов", "Text too large — copied first 200K chars")
+                }
+                toast(msg)
+            } else {
+                toast(tr("Скопировано", "Copied"))
+            }
+        }
+    } catch (_: Throwable) {
+        // Fallback when Android Binder transaction buffer is near its 1 MB limit
+        try {
+            val fallback = payload.take(65_536)
+            cm.setPrimaryClip(ClipData.newPlainText("Termux", fallback))
+            if (showToast) {
+                toast(tr("Лимит буфера Android — скопированы первые 64К символов", "Android clipboard limit — copied first 64K chars"))
+            }
+        } catch (_: Throwable) {
+            if (showToast) toast(tr("Не удалось скопировать в буфер обмена", "Failed to copy to clipboard"))
+        }
+    }
 }
 
 internal fun TermuxActivity.pasteFromClipboard() {
-    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    val clip = cm.primaryClip ?: return
-    if (clip.itemCount == 0) return
-    val text = clip.getItemAt(0).coerceToText(this)
-    if (!text.isNullOrEmpty()) {
-        terminalSurface.pasteTextNatively(text.toString())
-        rearmLockedModifiersIfNeeded()
-        terminalSurface.resetScrollAndBlink()
+    try {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        val clip = cm.primaryClip ?: return
+        if (clip.itemCount == 0) return
+        val text = clip.getItemAt(0).coerceToText(this)
+        if (!text.isNullOrEmpty()) {
+            terminalSurface.pasteTextNatively(text.toString())
+            rearmLockedModifiersIfNeeded()
+            terminalSurface.resetScrollAndBlink()
+        }
+    } catch (_: Throwable) {
+        toast(tr("Не удалось вставить из буфера обмена", "Failed to paste from clipboard"))
     }
 }
 
 internal fun TermuxActivity.hasClipboardText(): Boolean {
-    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
-    if (!cm.hasPrimaryClip()) return false
-    val desc = cm.primaryClipDescription ?: return true
-    return desc.hasMimeType(android.content.ClipDescription.MIMETYPE_TEXT_PLAIN) ||
-        desc.hasMimeType(android.content.ClipDescription.MIMETYPE_TEXT_HTML) ||
-        desc.mimeTypeCount > 0
+    return try {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+        if (!cm.hasPrimaryClip()) return false
+        val desc = cm.primaryClipDescription ?: return true
+        desc.hasMimeType(android.content.ClipDescription.MIMETYPE_TEXT_PLAIN) ||
+            desc.hasMimeType(android.content.ClipDescription.MIMETYPE_TEXT_HTML) ||
+            desc.mimeTypeCount > 0
+    } catch (_: Throwable) {
+        false
+    }
 }
