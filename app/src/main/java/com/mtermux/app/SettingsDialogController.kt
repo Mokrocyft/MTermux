@@ -38,9 +38,30 @@ import com.mtermux.app.TermuxActivity.Companion.nativeSetDefaultCursorShape
 import com.mtermux.app.TermuxActivity.Companion.nativeSetMaxScrollback
 
 internal fun TermuxActivity.showCategorizedSettingsDialog() {
-    val dlg = Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar)
+    var settingsBackCallback: OnBackAnimationCallback? = null
+    val dlg = object : Dialog(this, R.style.Theme_Termux_TranslucentOverlay) {
+        override fun onStart() {
+            super.onStart()
+            settingsBackCallback?.let { cb ->
+                ignoreErr {
+                    onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                        OnBackInvokedDispatcher.PRIORITY_OVERLAY,
+                        cb
+                    )
+                }
+            }
+        }
+
+        override fun onStop() {
+            settingsBackCallback?.let { cb ->
+                ignoreErr { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb) }
+            }
+            super.onStop()
+        }
+    }
     dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
     dlg.window?.apply {
+        setFormat(android.graphics.PixelFormat.TRANSLUCENT)
         setBackgroundDrawable(ColorDrawable(0x00000000))
         addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
         clearFlags(
@@ -149,13 +170,18 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
     fun navigateBackToHomeMenu() {
         if (!inSubPage) {
             ensureCenteredPivot(pageRoot)
+            if (::rootLayout.isInitialized) {
+                ensureCenteredPivot(rootLayout)
+                animEngine.morph(rootLayout, alpha = 1f, tx = 0f, ty = 0f, sx = 1f, sy = 1f, durationMs = 190L, interp = predictiveCommitInterpolator)
+            }
             pageRoot.animate()
-                .scaleX(0.88f)
-                .scaleY(0.88f)
+                .scaleX(0.86f)
+                .scaleY(0.86f)
                 .alpha(0f)
                 .setDuration(190L)
                 .setInterpolator(predictiveCommitInterpolator)
                 .withEndAction {
+                    resetActivityBackdropAfterPredictiveBack()
                     dlg.dismiss()
                 }
                 .start()
@@ -203,19 +229,23 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
     }
 
     // Official Android 14–17 Material 3 Predictive Back Callback:
-    // Shrinks the active page toward 90% with rounded 28dp corners and previews the previous page underneath!
+    // Shrinks the active page toward 88% with rounded 28dp corners and previews the previous screen underneath!
     val predictiveBackCallback = object : OnBackAnimationCallback {
         override fun onBackStarted(backEvent: BackEvent) {
             homeScroll.animate().cancel()
             detailScroll.animate().cancel()
             pageRoot.animate().cancel()
+            if (!inSubPage && ::rootLayout.isInitialized) {
+                rootLayout.animate().cancel()
+            }
         }
 
         override fun onBackProgressed(backEvent: BackEvent) {
             if (inSubPage) {
                 applyPredictiveBackPreview(detailScroll, homeScroll, backEvent)
             } else {
-                applyPredictiveBackPreview(pageRoot, null, backEvent)
+                val backdrop = if (::rootLayout.isInitialized) rootLayout else null
+                applyPredictiveBackPreview(pageRoot, backdrop, backEvent)
             }
         }
 
@@ -223,7 +253,8 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             if (inSubPage) {
                 cancelPredictiveBackPreview(detailScroll, homeScroll)
             } else {
-                cancelPredictiveBackPreview(pageRoot, null)
+                val backdrop = if (::rootLayout.isInitialized) rootLayout else null
+                cancelPredictiveBackPreview(pageRoot, backdrop, restoreBackgroundToFull = true)
             }
         }
 
@@ -232,6 +263,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             navigateBackToHomeMenu()
         }
     }
+    settingsBackCallback = predictiveBackCallback
 
 
     dlg.setOnKeyListener { _, keyCode, event ->
@@ -1873,13 +1905,8 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
     animateCenteredDialogAppear(pageRoot)
     dlg.setContentView(pageRoot)
     dlg.setOnDismissListener {
+        resetActivityBackdropAfterPredictiveBack()
         ignoreErr { dlg.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(predictiveBackCallback) }
     }
     dlg.show()
-    ignoreErr {
-        dlg.onBackInvokedDispatcher.registerOnBackInvokedCallback(
-            OnBackInvokedDispatcher.PRIORITY_OVERLAY,
-            predictiveBackCallback
-        )
-    }
 }

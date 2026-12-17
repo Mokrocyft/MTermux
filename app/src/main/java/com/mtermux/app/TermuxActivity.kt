@@ -1010,6 +1010,7 @@ class TermuxActivity : Activity() {
         terminalSurface.onActivityResume()
         terminalSurface.invalidateAllRows()
         terminalSurface.requestFocus()
+        syncBackCallbackRegistration()
         KeepAliveService.refreshStatus(this)
     }
 
@@ -1302,25 +1303,43 @@ class TermuxActivity : Activity() {
         target.pivotY = h * 0.5f
     }
 
+    private class DynamicRoundRectOutlineProvider(var radiusPx: Float = 0f) : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) {
+            val vw = if (view.width > 0) view.width else view.resources.displayMetrics.widthPixels
+            val vh = if (view.height > 0) view.height else view.resources.displayMetrics.heightPixels
+            outline.setRoundRect(0, 0, vw, vh, radiusPx)
+        }
+    }
+
     internal fun applyRoundedCornersProgress(target: View, radiusPx: Float) {
         if (radiusPx <= 0.5f) {
             target.clipToOutline = false
         } else {
-            target.outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: Outline) {
-                    val vw = if (view.width > 0) view.width else resources.displayMetrics.widthPixels
-                    val vh = if (view.height > 0) view.height else resources.displayMetrics.heightPixels
-                    outline.setRoundRect(0, 0, vw, vh, radiusPx)
-                }
+            val existing = target.outlineProvider as? DynamicRoundRectOutlineProvider
+            if (existing != null) {
+                existing.radiusPx = radiusPx
+                target.invalidateOutline()
+            } else {
+                target.outlineProvider = DynamicRoundRectOutlineProvider(radiusPx)
             }
             target.clipToOutline = true
         }
     }
 
+    internal fun resetActivityBackdropAfterPredictiveBack() {
+        if (!::rootLayout.isInitialized) return
+        rootLayout.animate().cancel()
+        rootLayout.scaleX = 1f
+        rootLayout.scaleY = 1f
+        rootLayout.translationX = 0f
+        rootLayout.translationY = 0f
+        rootLayout.alpha = 1f
+    }
+
     /**
      * Official Android 14–17 Material 3 Predictive Back pre-commit surface transform:
-     * Shrinks the active page toward 90% around its center with 28dp rounded corners and a subtle
-     * edge margin shift (`(screenWidth / 20) - 8dp`), revealing the previous page underneath.
+     * Shrinks the active page toward 88% around its center with 28dp rounded corners, elevation,
+     * and an edge margin shift (`(screenWidth / 20) - 8dp`), revealing the previous screen underneath.
      */
     internal fun applyPredictiveBackPreview(
         foregroundView: View,
@@ -1332,15 +1351,16 @@ class TermuxActivity : Activity() {
         val screenW = max(resources.displayMetrics.widthPixels.toFloat(), dpF(320f))
 
         ensureCenteredPivot(foregroundView)
-        val maxShiftX = max(dpF(10f), (screenW / 20f) - dpF(8f))
+        val maxShiftX = max(dpF(12f), (screenW / 20f) - dpF(8f))
         val dir = if (backEvent.swipeEdge == BackEvent.EDGE_RIGHT) -1f else 1f
 
-        val scale = 1f - (0.10f * ep) // 100% -> 90%
+        val scale = 1f - (0.12f * ep) // 100% -> 88%
         foregroundView.scaleX = scale
         foregroundView.scaleY = scale
         foregroundView.translationX = dir * maxShiftX * ep
         foregroundView.translationY = 0f
-        foregroundView.alpha = 1f - (0.50f * ep)
+        foregroundView.alpha = 1f - (0.14f * ep)
+        foregroundView.elevation = dpF(18f) * ep
         applyRoundedCornersProgress(foregroundView, dpF(28f) * ep)
 
         if (backgroundView != null) {
@@ -1351,18 +1371,25 @@ class TermuxActivity : Activity() {
             val bgScale = 0.94f + (0.06f * ep)
             backgroundView.scaleX = bgScale
             backgroundView.scaleY = bgScale
-            backgroundView.alpha = 0.50f + (0.50f * ep)
+            backgroundView.alpha = 0.60f + (0.40f * ep)
         }
     }
 
-    internal fun cancelPredictiveBackPreview(foregroundView: View, backgroundView: View?) {
+    internal fun cancelPredictiveBackPreview(
+        foregroundView: View,
+        backgroundView: View?,
+        restoreBackgroundToFull: Boolean = false
+    ) {
         ensureCenteredPivot(foregroundView)
         animEngine.morph(foregroundView, alpha = 1f, tx = 0f, ty = 0f, sx = 1f, sy = 1f, durationMs = 200L, interp = aosp17SpatialInterpolator) {
+            foregroundView.elevation = 0f
             applyRoundedCornersProgress(foregroundView, 0f)
         }
         if (backgroundView != null) {
             ensureCenteredPivot(backgroundView)
-            animEngine.morph(backgroundView, alpha = 0.50f, tx = 0f, ty = 0f, sx = 0.94f, sy = 0.94f, durationMs = 200L, interp = aosp17SpatialInterpolator)
+            val targetAlpha = if (restoreBackgroundToFull) 1f else 0.50f
+            val targetScale = if (restoreBackgroundToFull) 1f else 0.94f
+            animEngine.morph(backgroundView, alpha = targetAlpha, tx = 0f, ty = 0f, sx = targetScale, sy = targetScale, durationMs = 200L, interp = aosp17SpatialInterpolator)
         }
     }
 
@@ -1514,6 +1541,7 @@ class TermuxActivity : Activity() {
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dlg.setContentView(sheet, ViewGroup.LayoutParams(targetW, WC))
         dlg.window?.apply {
+            setFormat(android.graphics.PixelFormat.TRANSLUCENT)
             setBackgroundDrawable(ColorDrawable(0))
             setLayout(targetW, WC)
             attributes = attributes.apply {
@@ -2186,6 +2214,7 @@ class TermuxActivity : Activity() {
                             imeTransitionAnimator?.cancel()
                             if (isExtraKeysScrollHidden) {
                                 isExtraKeysScrollHidden = false
+                                syncBackCallbackRegistration()
                                 extraKeysScrollHideAnimator?.cancel()
                                 currentExtraKeysScrollHidePx = 0f
                                 extraKeysRoot.alpha = 1f

@@ -63,9 +63,30 @@ import com.mtermux.app.TermuxActivity.Companion.nativeSendText
 import com.mtermux.app.TermuxActivity.Companion.nativeStageKeyOrParseFileZillaXml
 
 internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
-    val dlg = Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar)
+    var hubBackCallback: OnBackAnimationCallback? = null
+    val dlg = object : Dialog(this, R.style.Theme_Termux_TranslucentOverlay) {
+        override fun onStart() {
+            super.onStart()
+            hubBackCallback?.let { cb ->
+                ignoreErr {
+                    onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                        OnBackInvokedDispatcher.PRIORITY_OVERLAY,
+                        cb
+                    )
+                }
+            }
+        }
+
+        override fun onStop() {
+            hubBackCallback?.let { cb ->
+                ignoreErr { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb) }
+            }
+            super.onStop()
+        }
+    }
     dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
     dlg.window?.apply {
+        setFormat(android.graphics.PixelFormat.TRANSLUCENT)
         setBackgroundDrawable(ColorDrawable(0x00000000))
         addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
         clearFlags(
@@ -1798,13 +1819,17 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             root.animate().cancel()
             mainCol.animate().cancel()
             subPageLayer.animate().cancel()
+            if (!inHubSubPage && ::rootLayout.isInitialized) {
+                rootLayout.animate().cancel()
+            }
         }
 
         override fun onBackProgressed(backEvent: BackEvent) {
             if (inHubSubPage) {
                 applyPredictiveBackPreview(subPageLayer, mainCol, backEvent)
             } else {
-                applyPredictiveBackPreview(root, null, backEvent)
+                val backdrop = if (::rootLayout.isInitialized) rootLayout else null
+                applyPredictiveBackPreview(root, backdrop, backEvent)
             }
         }
 
@@ -1812,7 +1837,8 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             if (inHubSubPage) {
                 cancelPredictiveBackPreview(subPageLayer, mainCol)
             } else {
-                cancelPredictiveBackPreview(root, null)
+                val backdrop = if (::rootLayout.isInitialized) rootLayout else null
+                cancelPredictiveBackPreview(root, backdrop, restoreBackgroundToFull = true)
             }
         }
 
@@ -1837,31 +1863,37 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             } else if (activeTab == 1 && selectedSftpPaths.isNotEmpty()) {
                 trashConfirmExpanded = false
                 selectedSftpPaths.clear()
-                cancelPredictiveBackPreview(root, null)
+                cancelPredictiveBackPreview(root, if (::rootLayout.isInitialized) rootLayout else null, restoreBackgroundToFull = true)
                 rebuildUniversalTermPill(true)
                 activeSftpPopulateRowsCallback?.invoke(null, lastRenderedEntries)
             } else if (activeTab == 2 && selectedPackageNames.isNotEmpty()) {
                 trashConfirmExpanded = false
                 selectedPackageNames.clear()
-                cancelPredictiveBackPreview(root, null)
+                cancelPredictiveBackPreview(root, if (::rootLayout.isInitialized) rootLayout else null, restoreBackgroundToFull = true)
                 rebuildUniversalTermPill(true)
                 activePackagesPopulateCallback?.invoke()
             } else if (termDrawerExpanded) {
                 termDrawerExpanded = false
-                cancelPredictiveBackPreview(root, null)
+                cancelPredictiveBackPreview(root, if (::rootLayout.isInitialized) rootLayout else null, restoreBackgroundToFull = true)
                 rebuildUniversalTermPill(true)
             } else if (activeTab == 1 && sftpSearchActive) {
-                cancelPredictiveBackPreview(root, null)
+                cancelPredictiveBackPreview(root, if (::rootLayout.isInitialized) rootLayout else null, restoreBackgroundToFull = true)
                 activeCloseSftpSearchCallback?.invoke()
             } else {
                 ensureCenteredPivot(root)
-                animEngine.morph(root, alpha = 0f, sx = 0.88f, sy = 0.88f, durationMs = 180L, interp = predictiveCommitInterpolator) {
+                if (::rootLayout.isInitialized) {
+                    ensureCenteredPivot(rootLayout)
+                    animEngine.morph(rootLayout, alpha = 1f, tx = 0f, ty = 0f, sx = 1f, sy = 1f, durationMs = 180L, interp = predictiveCommitInterpolator)
+                }
+                animEngine.morph(root, alpha = 0f, sx = 0.86f, sy = 0.86f, durationMs = 180L, interp = predictiveCommitInterpolator) {
                     root.visibility = View.INVISIBLE
+                    resetActivityBackdropAfterPredictiveBack()
                     dlg.dismiss()
                 }
             }
         }
     }
+    hubBackCallback = hubPredictiveBack
 
 
 
@@ -5643,14 +5675,9 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
     renderActiveTab()
     dlg.setContentView(root)
     dlg.setOnDismissListener {
+        resetActivityBackdropAfterPredictiveBack()
         ignoreErr { dlg.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(hubPredictiveBack) }
     }
     animateCenteredDialogAppear(root)
     dlg.show()
-    ignoreErr {
-        dlg.onBackInvokedDispatcher.registerOnBackInvokedCallback(
-            OnBackInvokedDispatcher.PRIORITY_OVERLAY,
-            hubPredictiveBack
-        )
-    }
 }

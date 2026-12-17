@@ -9,4 +9,13 @@
         <item name="android:colorAccent">#FF6E94CC</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
+
+    <style name="Theme.Termux.TranslucentOverlay" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorBackgroundCacheHint">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
 </resources>
