@@ -72,6 +72,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.window.BackEvent
+import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import com.mtermux.R
@@ -203,6 +204,7 @@ class TermuxActivity : Activity() {
         if (!autoHideExtraKeysOnScroll && hidden) return
         if (isExtraKeysScrollHidden == hidden) return
         isExtraKeysScrollHidden = hidden
+        syncBackCallbackRegistration()
         extraKeysScrollHideAnimator?.cancel()
         val startOffset = currentExtraKeysScrollHidePx
         val targetOffset = if (hidden) {
@@ -339,18 +341,65 @@ class TermuxActivity : Activity() {
         loaded.terminalCursorStyle?.let { style ->
             ignoreErr { nativeSetDefaultCursorShape(style.coerceIn(0, 2)) }
         }
+        syncBackCallbackRegistration()
     }
 
-    internal val backCallback = OnBackInvokedCallback {
-        if (terminalSurface.isSelectingText()) {
-            terminalSurface.stopTextSelection()
-        } else if (isExtraKeysScrollHidden) {
-            setExtraKeysScrollHidden(false)
-        } else if (termuxProps.backKey == "escape") {
-            nativeSendKeyEvent(KeyEvent.KEYCODE_ESCAPE, 0, 0)
-            terminalSurface.resetScrollAndBlink()
+    private var isBackCallbackRegistered: Boolean = false
+
+    internal val backCallback = object : OnBackAnimationCallback {
+        override fun onBackProgressed(backEvent: BackEvent) {
+            if (isExtraKeysScrollHidden && ::extraKeysRoot.isInitialized) {
+                val p = predictiveDecelerateInterpolator.getInterpolation(backEvent.progress.coerceIn(0f, 1f))
+                val hiddenOff = (extraKeysRoot.height + dp(32)).toFloat().coerceAtLeast(dpF(64f))
+                extraKeysRoot.translationY = -currentExtraKeysImeLiftPx + hiddenOff * (1f - 0.35f * p)
+            }
+        }
+
+        override fun onBackCancelled() {
+            if (isExtraKeysScrollHidden) {
+                updateExtraKeysTranslationY()
+            }
+        }
+
+        override fun onBackInvoked() {
+            if (::terminalSurface.isInitialized && terminalSurface.isSelectingText()) {
+                terminalSurface.stopTextSelection()
+            } else if (isExtraKeysScrollHidden) {
+                setExtraKeysScrollHidden(false)
+            } else if (termuxProps.backKey == "escape") {
+                nativeSendKeyEvent(KeyEvent.KEYCODE_ESCAPE, 0, 0)
+                terminalSurface.resetScrollAndBlink()
+            } else {
+                syncBackCallbackRegistration()
+                moveTaskToBack(true)
+            }
+        }
+    }
+
+    /**
+     * Dynamically registers [backCallback] ONLY when the terminal actively needs to intercept Back
+     * (text selection, hidden extra keys, or `back-key=escape`). When unregistered, Android's native
+     * Back-to-Home predictive swipe animation (shrinking the window to reveal the launcher) runs seamlessly.
+     */
+    internal fun syncBackCallbackRegistration() {
+        val shouldIntercept =
+            (::terminalSurface.isInitialized && terminalSurface.isSelectingText()) ||
+            isExtraKeysScrollHidden ||
+            termuxProps.backKey == "escape"
+        if (shouldIntercept == isBackCallbackRegistered) return
+        if (shouldIntercept) {
+            ignoreErr {
+                onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                    backCallback
+                )
+                isBackCallbackRegistered = true
+            }
         } else {
-            moveTaskToBack(true)
+            ignoreErr {
+                onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backCallback)
+                isBackCallbackRegistered = false
+            }
         }
     }
 
@@ -394,10 +443,7 @@ class TermuxActivity : Activity() {
         }
 
         requestHighRefreshRate()
-        onBackInvokedDispatcher.registerOnBackInvokedCallback(
-            OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-            backCallback
-        )
+        syncBackCallbackRegistration()
 
         rootLayout = FrameLayout(this).apply {
             setBackgroundColor(COLOR_AMOLED_BG)
@@ -999,7 +1045,10 @@ class TermuxActivity : Activity() {
             ignoreErr { unregisterReceiver(termuxCommandReceiver) }
             termuxCommandReceiverRegistered = false
         }
-        ignoreErr { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backCallback) }
+        if (isBackCallbackRegistered) {
+            ignoreErr { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backCallback) }
+            isBackCallbackRegistered = false
+        }
         nativeRegisterSurface(null)
         super.onDestroy()
     }
@@ -1420,6 +1469,47 @@ class TermuxActivity : Activity() {
         }
         dlg.setOnShowListener {
             dlg.window?.setLayout(targetW, WC)
+        }
+        val sheetBackCallback = object : OnBackAnimationCallback {
+            override fun onBackStarted(backEvent: BackEvent) {
+                sheet.animate().cancel()
+            }
+
+            override fun onBackProgressed(backEvent: BackEvent) {
+                val ep = predictiveDecelerateInterpolator.getInterpolation(backEvent.progress.coerceIn(0f, 1f))
+                val dir = if (backEvent.swipeEdge == BackEvent.EDGE_RIGHT) -1f else 1f
+                ensureCenteredPivot(sheet)
+                val scale = 1f - (0.10f * ep)
+                sheet.scaleX = scale
+                sheet.scaleY = scale
+                sheet.translationX = dir * dpF(16f) * ep
+                sheet.alpha = 1f - (0.35f * ep)
+            }
+
+            override fun onBackCancelled() {
+                ensureCenteredPivot(sheet)
+                animEngine.morph(
+                    sheet,
+                    alpha = 1f,
+                    tx = 0f,
+                    ty = 0f,
+                    sx = 1f,
+                    sy = 1f,
+                    durationMs = 200L,
+                    interp = aosp17SpatialInterpolator
+                )
+            }
+
+            override fun onBackInvoked() {
+                triggerHaptic(0.65f)
+                ignoreErr { dlg.dismiss() }
+            }
+        }
+        ignoreErr {
+            dlg.onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                sheetBackCallback
+            )
         }
         animateCenteredDialogAppear(sheet)
         return dlg to sheet
@@ -3245,6 +3335,7 @@ class TermuxActivity : Activity() {
             } catch (_: Throwable) {
                 null
             }
+            syncBackCallbackRegistration()
         }
 
         internal fun stopTextSelection(): Boolean {
@@ -3254,8 +3345,12 @@ class TermuxActivity : Activity() {
             val mode = actionMode
             actionMode = null
             ignoreErr { mode?.finish() }
-            if (!nativeIsSelectingText()) return false
+            if (!nativeIsSelectingText()) {
+                syncBackCallbackRegistration()
+                return false
+            }
             val stopped = nativeStopTextSelection()
+            syncBackCallbackRegistration()
             invalidateAllRows()
             return stopped
         }
