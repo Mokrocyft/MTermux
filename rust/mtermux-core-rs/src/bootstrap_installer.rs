@@ -831,6 +831,10 @@ pub fn initialize_environment(native_lib_dir: &str, just_extracted: bool) {
     let dst_so = PathBuf::from(lib_path()).join("libmtermux-redirect.so");
 
     normalize_dpkg_database_paths(Path::new(prefix_path()));
+    let _ = crate::dpkg::cleanup_stale_dpkg_locks(
+        Path::new(prefix_path()),
+        Some(Path::new(app_root_path().as_str())),
+    );
     if let Ok(entries) = fs::read_dir(Path::new(prefix_path()).join("var/lib/dpkg/info")) {
         for entry in entries.flatten() {
             let p = entry.path();

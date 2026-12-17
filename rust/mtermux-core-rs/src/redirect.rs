@@ -3,7 +3,7 @@
 //! Uses direct Linux syscalls to prevent `LD_PRELOAD` recursion.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_void};
-use std::sync::atomic::{AtomicI8, Ordering};
+use std::sync::atomic::{AtomicI8, AtomicU64, Ordering};
 
 pub const OLD_FILES_16: &[u8; 16] = b"com.termux/files";
 pub const NEW_FILES_16: &[u8; 16] = b"com.mtermux/file";
@@ -43,12 +43,38 @@ mod sys_nr {
     pub const FCHMODAT: c_long = 53;
     pub const OPENAT: c_long = 56;
     pub const READLINKAT: c_long = 78;
+    pub const FSTAT: c_long = 80;
     pub const EXECVE: c_long = 221;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct KernelStat {
+        pub st_dev: u64,
+        pub st_ino: u64,
+        pub st_mode: u32,
+        pub st_nlink: u32,
+        pub st_uid: u32,
+        pub st_gid: u32,
+        pub st_rdev: u64,
+        pub __pad1: u64,
+        pub st_size: i64,
+        pub st_blksize: i32,
+        pub __pad2: i32,
+        pub st_blocks: i64,
+        pub st_atime: i64,
+        pub st_atime_nsec: i64,
+        pub st_mtime: i64,
+        pub st_mtime_nsec: i64,
+        pub st_ctime: i64,
+        pub st_ctime_nsec: i64,
+        pub __unused: [u32; 2],
+    }
 }
 
 #[cfg(not(target_arch = "aarch64"))]
 mod sys_nr {
     use std::ffi::c_long;
+    pub const FSTAT: c_long = 5;
     pub const EXECVE: c_long = 59;
     pub const OPENAT: c_long = 257;
     pub const MKDIRAT: c_long = 258;
@@ -58,6 +84,29 @@ mod sys_nr {
     pub const READLINKAT: c_long = 267;
     pub const FCHMODAT: c_long = 268;
     pub const FACCESSAT: c_long = 269;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct KernelStat {
+        pub st_dev: u64,
+        pub st_ino: u64,
+        pub st_nlink: u64,
+        pub st_mode: u32,
+        pub st_uid: u32,
+        pub st_gid: u32,
+        pub __pad0: u32,
+        pub st_rdev: u64,
+        pub st_size: i64,
+        pub st_blksize: i64,
+        pub st_blocks: i64,
+        pub st_atime: i64,
+        pub st_atime_nsec: i64,
+        pub st_mtime: i64,
+        pub st_mtime_nsec: i64,
+        pub st_ctime: i64,
+        pub st_ctime_nsec: i64,
+        pub __unused: [i64; 3],
+    }
 }
 
 unsafe extern "C" {
@@ -125,6 +174,47 @@ unsafe fn raw_execve(
 #[inline]
 unsafe fn raw_fchmodat(dirfd: c_int, path: *const c_char, mode: c_uint) -> c_int {
     unsafe { syscall(sys_nr::FCHMODAT, dirfd, path, mode, 0 as c_int) as c_int }
+}
+
+#[inline]
+unsafe fn raw_fstat(fd: c_int, st: *mut sys_nr::KernelStat) -> c_int {
+    unsafe { syscall(sys_nr::FSTAT, fd, st) as c_int }
+}
+
+const PATCH_CACHE_SLOTS: usize = 256;
+static PATCH_CACHE: [AtomicU64; PATCH_CACHE_SLOTS] =
+    [const { AtomicU64::new(0) }; PATCH_CACHE_SLOTS];
+
+#[inline]
+fn patch_fingerprint(st: &sys_nr::KernelStat) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for v in [
+        st.st_dev,
+        st.st_ino,
+        st.st_mtime as u64,
+        st.st_mtime_nsec as u64,
+        st.st_size as u64,
+    ] {
+        h ^= v;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    // SplitMix64 finalizer for uniform slot distribution; reserve 0 as empty sentinel.
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    h ^= h >> 27;
+    h = h.wrapping_mul(0x94d0_49bb_1331_11eb);
+    h ^= h >> 31;
+    if h == 0 { 1 } else { h }
+}
+
+#[inline]
+fn patch_cache_contains(fp: u64) -> bool {
+    PATCH_CACHE[(fp as usize) & (PATCH_CACHE_SLOTS - 1)].load(Ordering::Relaxed) == fp
+}
+
+#[inline]
+fn patch_cache_insert(fp: u64) {
+    PATCH_CACHE[(fp as usize) & (PATCH_CACHE_SLOTS - 1)].store(fp, Ordering::Relaxed);
 }
 
 fn read_all_fd(fd: c_int, buf: &mut [u8]) -> bool {
@@ -273,47 +363,93 @@ pub fn rewrite_termux_path_into(input: &[u8], out_buf: &mut [u8]) -> Option<usiz
 /// and `com.termux` segments into `out_buf` (NUL-terminated).
 pub fn resolve_redirect_path_into(in_cstr: &CStr, out_buf: &mut [u8]) -> bool {
     let bytes = in_cstr.to_bytes();
-    if bytes.is_empty() || out_buf.len() < 2 {
+    // Shortest redirectable path is "/tmp" (4 bytes).
+    if bytes.len() < 4 || out_buf.len() < 2 {
         return false;
     }
 
-    if (bytes == b"/bin/sh" || bytes == b"/usr/bin/sh")
-        && unsafe { raw_access_at(AT_FDCWD, in_cstr.as_ptr(), F_OK) } != 0
-    {
-        return write_cstr_pair(crate::paths::get().sh_bin.as_bytes(), b"", out_buf).is_some();
-    }
-    if bytes == b"/system/bin/sh"
-        && unsafe { raw_access_at(AT_FDCWD, crate::paths::get().sh_cstr.as_ptr(), R_OK) }
-            == 0
-    {
-        return write_cstr_pair(crate::paths::get().sh_bin.as_bytes(), b"", out_buf).is_some();
-    }
-    if (bytes == b"/usr/bin/env" || bytes == b"/bin/env")
-        && unsafe { raw_access_at(AT_FDCWD, in_cstr.as_ptr(), F_OK) } != 0
-    {
-        return write_cstr_pair(crate::paths::get().env_bin.as_bytes(), b"", out_buf).is_some();
-    }
-    if let Some(rest) = bytes.strip_prefix(b"/bin/")
-        && !rest.is_empty()
-        && unsafe { raw_access_at(AT_FDCWD, in_cstr.as_ptr(), F_OK) } != 0
-    {
-        return write_cstr_pair(crate::paths::get().bin_slash.as_bytes(), rest, out_buf).is_some();
-    }
-    if let Some(rest) = bytes.strip_prefix(b"/usr/bin/")
-        && !rest.is_empty()
-        && unsafe { raw_access_at(AT_FDCWD, in_cstr.as_ptr(), F_OK) } != 0
-    {
-        return write_cstr_pair(crate::paths::get().bin_slash.as_bytes(), rest, out_buf).is_some();
-    }
-    if (bytes == b"/tmp" || bytes == b"/tmp/")
-        && unsafe { raw_access_at(AT_FDCWD, c"/tmp".as_ptr(), W_OK) } != 0
-    {
-        return write_cstr_pair(crate::paths::tmp_str().as_bytes(), b"", out_buf).is_some();
-    }
-    if let Some(rest) = bytes.strip_prefix(b"/tmp/")
-        && unsafe { raw_access_at(AT_FDCWD, c"/tmp".as_ptr(), W_OK) } != 0
-    {
-        return write_cstr_pair(crate::paths::get().tmp_slash.as_bytes(), rest, out_buf).is_some();
+    if bytes[0] == b'/' {
+        // Fast 2-byte prefix rejection for hot kernel/Android virtual trees that never
+        // contain Termux paths or require /bin|/usr/bin|/tmp|/system/bin/sh rewriting.
+        match bytes[1] {
+            b'p' if bytes.starts_with(b"/proc/") => return false,
+            b'a' if bytes.starts_with(b"/apex/") => return false,
+            b'v' if bytes.starts_with(b"/vendor/") => return false,
+            b'o' if bytes.starts_with(b"/odm/") => return false,
+            b'd' if bytes.starts_with(b"/dev/") => return false,
+            b'b' => {
+                if bytes == b"/bin/sh"
+                    && unsafe { raw_access_at(AT_FDCWD, in_cstr.as_ptr(), F_OK) } != 0
+                {
+                    return write_cstr_pair(crate::paths::get().sh_bin.as_bytes(), b"", out_buf)
+                        .is_some();
+                }
+                if bytes == b"/bin/env"
+                    && unsafe { raw_access_at(AT_FDCWD, in_cstr.as_ptr(), F_OK) } != 0
+                {
+                    return write_cstr_pair(crate::paths::get().env_bin.as_bytes(), b"", out_buf)
+                        .is_some();
+                }
+                if let Some(rest) = bytes.strip_prefix(b"/bin/")
+                    && !rest.is_empty()
+                    && unsafe { raw_access_at(AT_FDCWD, in_cstr.as_ptr(), F_OK) } != 0
+                {
+                    return write_cstr_pair(crate::paths::get().bin_slash.as_bytes(), rest, out_buf)
+                        .is_some();
+                }
+            }
+            b'u' => {
+                if bytes == b"/usr/bin/sh"
+                    && unsafe { raw_access_at(AT_FDCWD, in_cstr.as_ptr(), F_OK) } != 0
+                {
+                    return write_cstr_pair(crate::paths::get().sh_bin.as_bytes(), b"", out_buf)
+                        .is_some();
+                }
+                if bytes == b"/usr/bin/env"
+                    && unsafe { raw_access_at(AT_FDCWD, in_cstr.as_ptr(), F_OK) } != 0
+                {
+                    return write_cstr_pair(crate::paths::get().env_bin.as_bytes(), b"", out_buf)
+                        .is_some();
+                }
+                if let Some(rest) = bytes.strip_prefix(b"/usr/bin/")
+                    && !rest.is_empty()
+                    && unsafe { raw_access_at(AT_FDCWD, in_cstr.as_ptr(), F_OK) } != 0
+                {
+                    return write_cstr_pair(crate::paths::get().bin_slash.as_bytes(), rest, out_buf)
+                        .is_some();
+                }
+            }
+            b't' => {
+                if (bytes == b"/tmp" || bytes == b"/tmp/")
+                    && unsafe { raw_access_at(AT_FDCWD, c"/tmp".as_ptr(), W_OK) } != 0
+                {
+                    return write_cstr_pair(crate::paths::tmp_str().as_bytes(), b"", out_buf)
+                        .is_some();
+                }
+                if let Some(rest) = bytes.strip_prefix(b"/tmp/")
+                    && unsafe { raw_access_at(AT_FDCWD, c"/tmp".as_ptr(), W_OK) } != 0
+                {
+                    return write_cstr_pair(crate::paths::get().tmp_slash.as_bytes(), rest, out_buf)
+                        .is_some();
+                }
+            }
+            b's' => {
+                if bytes.starts_with(b"/sys/")
+                    || bytes.starts_with(b"/system/lib")
+                    || bytes.starts_with(b"/system/framework")
+                {
+                    return false;
+                }
+                if bytes == b"/system/bin/sh"
+                    && unsafe { raw_access_at(AT_FDCWD, crate::paths::get().sh_cstr.as_ptr(), R_OK) }
+                        == 0
+                {
+                    return write_cstr_pair(crate::paths::get().sh_bin.as_bytes(), b"", out_buf)
+                        .is_some();
+                }
+            }
+            _ => {}
+        }
     }
 
     rewrite_termux_path_into(bytes, out_buf).is_some()
@@ -549,6 +685,13 @@ pub fn patch_installed_file_at(dirfd: c_int, path: &CStr, orig_perms: u32, file_
     if rfd < 0 {
         return;
     }
+    let mut st: sys_nr::KernelStat = unsafe { std::mem::zeroed() };
+    let has_stat = unsafe { raw_fstat(rfd, &mut st) } == 0;
+    let fp = if has_stat { patch_fingerprint(&st) } else { 0 };
+    if fp != 0 && patch_cache_contains(fp) {
+        unsafe { close(rfd) };
+        return;
+    }
     let mut data = vec![0u8; file_size];
     let ok = read_all_fd(rfd, &mut data);
     unsafe { close(rfd) };
@@ -573,9 +716,15 @@ pub fn patch_installed_file_at(dirfd: c_int, path: &CStr, orig_perms: u32, file_
             }
             unsafe {
                 fchmod(wfd, restored);
+                let mut post_st: sys_nr::KernelStat = std::mem::zeroed();
+                if raw_fstat(wfd, &mut post_st) == 0 {
+                    patch_cache_insert(patch_fingerprint(&post_st));
+                }
                 close(wfd);
             }
         }
+    } else if fp != 0 {
+        patch_cache_insert(fp);
     }
 }
 
@@ -1040,5 +1189,52 @@ echo /data/data/com.termux/cache/x
         let linker_out = sanitize_env_entries(&env, Some("/system/bin/linker64"));
         assert!(linker_out.iter().any(|e| e.starts_with("LD_LIBRARY_PATH=")));
         assert!(linker_out.iter().any(|e| e.starts_with("LD_PRELOAD=")));
+    }
+
+    #[test]
+    fn fast_reject_skips_virtual_and_native_paths() {
+        let mut out = [0u8; 4096];
+        for p in [
+            "/proc/self/stat",
+            "/dev/null",
+            "/sys/devices/system/cpu/online",
+            "/apex/com.android.runtime/lib64/bionic/libc.so",
+            "/vendor/lib64/libEGL.so",
+            "/system/lib64/libc.so",
+            "/data/data/com.mtermux/file/usr/bin/ls",
+            "a",
+        ] {
+            let c = CString::new(p).unwrap();
+            assert!(!resolve_redirect_path_into(&c, &mut out), "should reject {p}");
+        }
+    }
+
+    #[test]
+    fn patch_cache_records_and_invalidates_on_file_change() {
+        let dir = std::env::temp_dir().join("com.mtermux/file/usr/bin");
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("mtermux_patch_cache_test.sh");
+        let clean = b"#!/data/data/com.mtermux/file/usr/bin/sh\necho clean\n";
+        std::fs::write(&file, clean).unwrap();
+        let cpath = CString::new(file.to_string_lossy().as_ref()).unwrap();
+
+        // First scan populates PATCH_CACHE for this (ino, mtime, size)
+        patch_installed_file_at(AT_FDCWD, &cpath, 0o644, clean.len());
+        let rfd = unsafe { raw_open_at(AT_FDCWD, cpath.as_ptr(), O_RDONLY | O_CLOEXEC, 0) };
+        assert!(rfd >= 0);
+        let mut st: sys_nr::KernelStat = unsafe { std::mem::zeroed() };
+        assert_eq!(unsafe { raw_fstat(rfd, &mut st) }, 0);
+        unsafe { close(rfd) };
+        let fp1 = patch_fingerprint(&st);
+        assert!(patch_cache_contains(fp1));
+
+        // Rewrite with different size containing old token -> fingerprint changes -> gets patched!
+        let dirty = b"#!/data/data/com.termux/files/usr/bin/sh\necho needs_patch_now\n";
+        std::fs::write(&file, dirty).unwrap();
+        patch_installed_file_at(AT_FDCWD, &cpath, 0o644, dirty.len());
+        let after = std::fs::read(&file).unwrap();
+        assert!(after.windows(16).any(|w| w == NEW_FILES_16));
+        assert!(!after.windows(16).any(|w| w == OLD_FILES_16));
+        let _ = std::fs::remove_file(&file);
     }
 }

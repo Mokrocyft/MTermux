@@ -1,6 +1,7 @@
 //! Pure Rust PTY, Session Manager, Bootstrap Worker, Input Dispatcher, and Native Core State.
 //! Native PTY session manager, event loop, selection, and zero-copy frame packing.
 
+use std::collections::VecDeque;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_short, c_uint, c_ulong, c_ushort, c_void};
 use std::os::unix::fs::MetadataExt;
@@ -56,6 +57,7 @@ mod sys {
     pub const SIGWINCH: c_int = 28;
     pub const SIG_UNBLOCK: c_int = 1;
     pub const POLLIN: c_short = 0x0001;
+    pub const POLLOUT: c_short = 0x0004;
     pub const POLLERR: c_short = 0x0008;
     pub const POLLHUP: c_short = 0x0010;
     pub const EFD_CLOEXEC: c_int = 0o2000000;
@@ -205,44 +207,8 @@ fn notify_surface() {
     }
 }
 
-#[inline]
-fn write_all_fd(fd: c_int, data: &[u8]) {
-    if fd < 0 || data.is_empty() {
-        return;
-    }
-    let mut written = 0usize;
-    let mut retries = 0usize;
-    while written < data.len() {
-        let n = unsafe {
-            sys::write(
-                fd,
-                data[written..].as_ptr() as *const c_void,
-                data.len() - written,
-            )
-        };
-        if n > 0 {
-            written += n as usize;
-            retries = 0;
-        } else if n < 0 {
-            let e = sys::last_errno();
-            if e == sys::EINTR {
-                continue;
-            }
-            if e == sys::EAGAIN {
-                retries += 1;
-                if retries > 400 {
-                    break;
-                }
-                let mut pfd = sys::PollFd { fd, events: 0x0004, revents: 0 };
-                let _ = unsafe { sys::poll(&mut pfd, 1, 25) };
-                continue;
-            }
-            break;
-        } else {
-            break;
-        }
-    }
-}
+const MAX_PTY_WRITE_QUEUE_BYTES: usize = 4 * 1024 * 1024;
+const VT_LOCK_CHUNK_BYTES: usize = 4096;
 
 fn path_accessible(path: &str, mode: c_int) -> bool {
     CString::new(path)
@@ -270,6 +236,8 @@ pub struct TerminalSession {
     exit_code: AtomicI32,
     cell_w: AtomicI32,
     cell_h: AtomicI32,
+    write_queue: Mutex<VecDeque<u8>>,
+    has_pending_write: AtomicBool,
     reader_handle: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -286,6 +254,8 @@ impl TerminalSession {
             exit_code: AtomicI32::new(0),
             cell_w: AtomicI32::new(18),
             cell_h: AtomicI32::new(36),
+            write_queue: Mutex::new(VecDeque::with_capacity(4096)),
+            has_pending_write: AtomicBool::new(false),
             reader_handle: Mutex::new(None),
         }
     }
@@ -296,14 +266,101 @@ impl TerminalSession {
         }
     }
 
+    #[inline]
+    fn wake_reader(&self) {
+        let wake = self.wake_event_fd.load(Ordering::Acquire);
+        if wake >= 0 {
+            let one: u64 = 1;
+            unsafe {
+                let _ = sys::write(wake, &one as *const u64 as *const c_void, 8);
+            }
+        }
+    }
+
+    /// Non-blocking PTY write: attempts an immediate non-blocking write when the queue is
+    /// empty, and buffers any remainder in `write_queue` for `reader_loop` `POLLOUT` draining
+    /// so large pastes or stalled foreground processes never block the calling UI/JNI thread.
     pub fn write_to_pty(&self, data: &[u8]) {
-        if !self.running.load(Ordering::Relaxed) {
+        if !self.running.load(Ordering::Acquire) || data.is_empty() {
             return;
         }
         let fd = self.pty_fd.load(Ordering::Acquire);
-        if fd >= 0 {
-            write_all_fd(fd, data);
+        if fd < 0 {
+            return;
         }
+        let Ok(mut q) = self.write_queue.lock() else {
+            return;
+        };
+        let mut written = 0usize;
+        if q.is_empty() {
+            while written < data.len() {
+                let n = unsafe {
+                    sys::write(
+                        fd,
+                        data[written..].as_ptr() as *const c_void,
+                        data.len() - written,
+                    )
+                };
+                if n > 0 {
+                    written += n as usize;
+                } else if n < 0 {
+                    let e = sys::last_errno();
+                    if e == sys::EINTR {
+                        continue;
+                    }
+                    if e == sys::EAGAIN {
+                        break;
+                    }
+                    return;
+                } else {
+                    return;
+                }
+            }
+            if written >= data.len() {
+                return;
+            }
+        }
+        let rem = &data[written..];
+        let avail = MAX_PTY_WRITE_QUEUE_BYTES.saturating_sub(q.len());
+        if avail > 0 {
+            let take = rem.len().min(avail);
+            q.extend(&rem[..take]);
+            self.has_pending_write.store(true, Ordering::Release);
+            drop(q);
+            self.wake_reader();
+        }
+    }
+
+    /// Drains queued PTY writes on `POLLOUT` or wakeup without blocking.
+    fn flush_write_queue(&self, fd: c_int) {
+        if fd < 0 {
+            return;
+        }
+        let Ok(mut q) = self.write_queue.lock() else {
+            return;
+        };
+        while !q.is_empty() {
+            let (s1, s2) = q.as_slices();
+            let slice = if !s1.is_empty() { s1 } else { s2 };
+            let n = unsafe { sys::write(fd, slice.as_ptr() as *const c_void, slice.len()) };
+            if n > 0 {
+                q.drain(..n as usize);
+            } else if n < 0 {
+                let e = sys::last_errno();
+                if e == sys::EINTR {
+                    continue;
+                }
+                if e == sys::EAGAIN {
+                    break;
+                }
+                q.clear();
+                break;
+            } else {
+                q.clear();
+                break;
+            }
+        }
+        self.has_pending_write.store(!q.is_empty(), Ordering::Release);
     }
 
     pub fn resize(&self, new_rows: i32, new_cols: i32, cell_w: i32, cell_h: i32) {
@@ -317,7 +374,7 @@ impl TerminalSession {
             vt.resize(r, c, cw, ch);
         }
         let fd = self.pty_fd.load(Ordering::Acquire);
-        let pid = self.shell_pid.swap(-1, Ordering::AcqRel);
+        let pid = self.shell_pid.load(Ordering::Acquire);
         if fd >= 0 {
             let sz = sys::WinSize {
                 ws_row: r as u16,
@@ -407,6 +464,10 @@ impl TerminalSession {
         if wake >= 0 {
             unsafe { sys::close(wake) };
         }
+        self.has_pending_write.store(false, Ordering::Release);
+        if let Ok(mut q) = self.write_queue.lock() {
+            q.clear();
+        }
         let pid = self.shell_pid.swap(-1, Ordering::AcqRel);
         if pid > 0 {
             let mut st: c_int = 0;
@@ -424,8 +485,12 @@ impl TerminalSession {
             if fd < 0 {
                 break;
             }
+            let mut pty_events = sys::POLLIN | sys::POLLERR | sys::POLLHUP;
+            if self.has_pending_write.load(Ordering::Acquire) {
+                pty_events |= sys::POLLOUT;
+            }
             let mut pfds = [
-                sys::PollFd { fd, events: sys::POLLIN | sys::POLLERR | sys::POLLHUP, revents: 0 },
+                sys::PollFd { fd, events: pty_events, revents: 0 },
                 sys::PollFd { fd: wake_fd, events: sys::POLLIN, revents: 0 },
             ];
             let nfds = if wake_fd >= 0 { 2 } else { 1 };
@@ -443,7 +508,19 @@ impl TerminalSession {
                 break;
             }
             if nfds == 2 && (pfds[1].revents & sys::POLLIN) != 0 {
-                break;
+                let mut counter: u64 = 0;
+                unsafe {
+                    let _ = sys::read(wake_fd, &mut counter as *mut u64 as *mut c_void, 8);
+                }
+                if !self.running.load(Ordering::Acquire) {
+                    break;
+                }
+                if self.has_pending_write.load(Ordering::Acquire) {
+                    self.flush_write_queue(fd);
+                }
+            }
+            if (pfds[0].revents & sys::POLLOUT) != 0 {
+                self.flush_write_queue(fd);
             }
             if prc == 0 {
                 let need_notify = if let Ok(mut vt) = self.vt.write() {
@@ -482,25 +559,32 @@ impl TerminalSession {
                     }
                 }
                 reply.clear();
-                let should_wake = if let Ok(mut vt) = self.vt.write() {
-                    reply.extend_from_slice(&vt.process_stream(&buf[..n as usize]));
-                    for _ in 0..dec.max_drain_batches {
-                        let mut bpfd = sys::PollFd { fd, events: sys::POLLIN, revents: 0 };
-                        if unsafe { sys::poll(&mut bpfd, 1, 0) } <= 0 || (bpfd.revents & sys::POLLIN) == 0 {
-                            break;
-                        }
-                        let bn = unsafe { sys::read(fd, buf.as_mut_ptr() as *mut c_void, buf.len()) };
-                        if bn <= 0 {
-                            break;
-                        }
-                        reply.extend_from_slice(&vt.process_stream(&buf[..bn as usize]));
+                let mut sync_active = false;
+                for chunk in buf[..n as usize].chunks(VT_LOCK_CHUNK_BYTES) {
+                    if let Ok(mut vt) = self.vt.write() {
+                        reply.extend_from_slice(&vt.process_stream(chunk));
+                        sync_active = (vt.modes & MODE_SYNC_OUTPUT) != 0;
                     }
-                    dec.notify_ui != 0 && (vt.modes & MODE_SYNC_OUTPUT) == 0
-                } else {
-                    false
-                };
+                }
+                for _ in 0..dec.max_drain_batches {
+                    let mut bpfd = sys::PollFd { fd, events: sys::POLLIN, revents: 0 };
+                    if unsafe { sys::poll(&mut bpfd, 1, 0) } <= 0 || (bpfd.revents & sys::POLLIN) == 0 {
+                        break;
+                    }
+                    let bn = unsafe { sys::read(fd, buf.as_mut_ptr() as *mut c_void, buf.len()) };
+                    if bn <= 0 {
+                        break;
+                    }
+                    for chunk in buf[..bn as usize].chunks(VT_LOCK_CHUNK_BYTES) {
+                        if let Ok(mut vt) = self.vt.write() {
+                            reply.extend_from_slice(&vt.process_stream(chunk));
+                            sync_active = (vt.modes & MODE_SYNC_OUTPUT) != 0;
+                        }
+                    }
+                }
+                let should_wake = dec.notify_ui != 0 && !sync_active;
                 if !reply.is_empty() {
-                    write_all_fd(fd, &reply);
+                    self.write_to_pty(&reply);
                 }
                 if should_wake {
                     notify_surface();
@@ -754,7 +838,7 @@ impl TerminalSession {
                 sys::close(ptm);
                 sys::setsid();
                 sys::umask(0o022);
-                let pts = sys::open(devname_buf.as_ptr(), sys::O_RDWR);
+                let pts = sys::open(devname_buf.as_ptr(), sys::O_RDWR | sys::O_CLOEXEC);
                 if pts < 0 {
                     sys::_exit(127);
                 }
@@ -1034,11 +1118,13 @@ pub extern "C" fn mtermux_rs_mgr_consume_frame_dirty(index: i32) -> bool {
         .unwrap_or(false)
 }
 
+pub fn consume_osc52_string() -> Option<String> {
+    active_session().and_then(|s| s.vt.write().ok().and_then(|mut vt| vt.consume_osc52_clipboard()))
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_consume_osc52() -> *mut c_char {
-    let Some(s) = active_session() else { return std::ptr::null_mut() };
-    let clip = s.vt.write().ok().and_then(|mut vt| vt.consume_osc52_clipboard());
-    match clip {
+    match consume_osc52_string() {
         Some(text) => CString::new(text).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut()),
         None => std::ptr::null_mut(),
     }
@@ -1119,12 +1205,17 @@ pub extern "C" fn mtermux_rs_mgr_select_all(scroll_offset: i32) {
         }
 }
 
+pub fn get_selected_text_string() -> String {
+    active_session()
+        .and_then(|s| s.vt.read().ok().map(|vt| vt.extract_selected_text()))
+        .unwrap_or_default()
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_get_selected_text() -> *mut c_char {
-    let text = active_session()
-        .and_then(|s| s.vt.read().ok().map(|vt| vt.extract_selected_text()))
-        .unwrap_or_default();
-    CString::new(text).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    CString::new(get_selected_text_string())
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
@@ -1492,12 +1583,17 @@ pub extern "C" fn mtermux_rs_mgr_set_pre_delete_count(count: i32) {
         }
 }
 
+pub fn get_input_line_before_cursor_string() -> String {
+    active_session()
+        .and_then(|s| s.vt.read().ok().map(|vt| vt.get_input_line_before_cursor()))
+        .unwrap_or_default()
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_get_input_line_before_cursor() -> *mut c_char {
-    let line = active_session()
-        .and_then(|s| s.vt.read().ok().map(|vt| vt.get_input_line_before_cursor()))
-        .unwrap_or_default();
-    CString::new(line).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    CString::new(get_input_line_before_cursor_string())
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
@@ -1514,12 +1610,17 @@ pub extern "C" fn mtermux_rs_mgr_get_modes_mask() -> i32 {
         .unwrap_or(0)
 }
 
+pub fn get_transcript_text_string() -> String {
+    active_session()
+        .and_then(|s| s.vt.read().ok().map(|vt| vt.get_transcript_text()))
+        .unwrap_or_default()
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_get_transcript_text() -> *mut c_char {
-    let text = active_session()
-        .and_then(|s| s.vt.read().ok().map(|vt| vt.get_transcript_text()))
-        .unwrap_or_default();
-    CString::new(text).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    CString::new(get_transcript_text_string())
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
@@ -1530,35 +1631,46 @@ pub extern "C" fn mtermux_rs_mgr_should_auto_release_wakelock() -> bool {
 
 /// Searches the active terminal scrollback + screen for `query` (case-insensitive).
 /// Returns newline-separated `logicalRow\tstartCol\tlength` entries (newest-first).
-#[unsafe(no_mangle)]
-pub extern "C" fn mtermux_rs_mgr_search_terminal(query_ptr: *const c_char, max_matches: i32) -> *mut c_char {
-    if query_ptr.is_null() {
-        return c"".to_owned().into_raw();
-    }
-    let query = unsafe { CStr::from_ptr(query_ptr) }.to_string_lossy();
+pub fn search_terminal_string(query: &str, max_matches: i32) -> String {
     let Some(s) = active_session() else {
-        return c"".to_owned().into_raw();
+        return String::new();
     };
     let hits = s
         .vt
         .read()
-        .map(|vt| vt.search_text(&query, max_matches.clamp(1, 500) as usize))
+        .map(|vt| vt.search_text(query, max_matches.clamp(1, 500) as usize))
         .unwrap_or_default();
     let mut out = String::with_capacity(hits.len() * 16);
     for (r, c, l) in hits {
         use std::fmt::Write;
         let _ = writeln!(out, "{r}\t{c}\t{l}");
     }
-    CString::new(out).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    out
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mtermux_rs_mgr_search_terminal(query_ptr: *const c_char, max_matches: i32) -> *mut c_char {
+    if query_ptr.is_null() {
+        return c"".to_owned().into_raw();
+    }
+    let query = unsafe { CStr::from_ptr(query_ptr) }.to_string_lossy();
+    CString::new(search_terminal_string(&query, max_matches))
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// Extracts an `http://` or `https://` URL at `(scroll_offset, screen_row, col)` in the active session.
+pub fn get_url_at_cell_string(scroll_offset: i32, screen_row: i32, col: i32) -> String {
+    active_session()
+        .and_then(|s| s.vt.read().ok().and_then(|vt| vt.url_at_cell(scroll_offset, screen_row, col)))
+        .unwrap_or_default()
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn mtermux_rs_mgr_get_url_at_cell(scroll_offset: i32, screen_row: i32, col: i32) -> *mut c_char {
-    let url = active_session()
-        .and_then(|s| s.vt.read().ok().and_then(|vt| vt.url_at_cell(scroll_offset, screen_row, col)))
-        .unwrap_or_default();
-    CString::new(url).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    CString::new(get_url_at_cell_string(scroll_offset, screen_row, col))
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// Lists a local directory with automatic root `su` fallback for protected paths (`/`, `/data`, `/system`).
@@ -1678,4 +1790,64 @@ pub extern "C" fn mtermux_rs_mgr_build_ssh_command_full(
         &startup_cmd,
     );
     CString::new(built).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[cfg(test)]
+mod pty_queue_tests {
+    use super::*;
+
+    unsafe extern "C" {
+        fn pipe2(fds: *mut c_int, flags: c_int) -> c_int;
+    }
+
+    #[test]
+    fn nonblocking_write_queue_buffers_and_flushes_without_blocking() {
+        let mut fds = [-1 as c_int; 2];
+        assert_eq!(unsafe { pipe2(fds.as_mut_ptr(), sys::O_NONBLOCK | sys::O_CLOEXEC) }, 0);
+        let (rfd, wfd) = (fds[0], fds[1]);
+
+        let sess = TerminalSession::new(24, 80, 1000, 0, false);
+        sess.pty_fd.store(wfd, Ordering::Release);
+        sess.running.store(true, Ordering::Release);
+
+        // Write 256 KB (> kernel pipe buffer ~64 KB) — must return immediately and queue remainder
+        let payload: Vec<u8> = (0..(256 * 1024)).map(|i| (i % 251) as u8).collect();
+        sess.write_to_pty(&payload);
+        assert!(sess.has_pending_write.load(Ordering::Acquire));
+
+        let mut received = Vec::with_capacity(payload.len());
+        let mut rbuf = [0u8; 8192];
+        for _ in 0..256 {
+            loop {
+                let n = unsafe { sys::read(rfd, rbuf.as_mut_ptr() as *mut c_void, rbuf.len()) };
+                if n > 0 {
+                    received.extend_from_slice(&rbuf[..n as usize]);
+                } else {
+                    break;
+                }
+            }
+            if !sess.has_pending_write.load(Ordering::Acquire) {
+                break;
+            }
+            sess.flush_write_queue(wfd);
+        }
+        // Final drain after last flush
+        loop {
+            let n = unsafe { sys::read(rfd, rbuf.as_mut_ptr() as *mut c_void, rbuf.len()) };
+            if n > 0 {
+                received.extend_from_slice(&rbuf[..n as usize]);
+            } else {
+                break;
+            }
+        }
+
+        assert!(!sess.has_pending_write.load(Ordering::Acquire));
+        assert_eq!(received.len(), payload.len());
+        assert_eq!(received, payload);
+
+        unsafe {
+            sys::close(rfd);
+            sys::close(wfd);
+        }
+    }
 }

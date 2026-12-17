@@ -304,7 +304,7 @@ class TermuxActivity : Activity() {
     internal var altLocked = false
 
     @Volatile
-    internal var backKeyBehavior: String = "back"
+    internal var termuxProps: TermuxProperties = TermuxProperties()
     private var termuxCommandReceiverRegistered = false
 
     private val termuxCommandReceiver = object : android.content.BroadcastReceiver() {
@@ -323,6 +323,7 @@ class TermuxActivity : Activity() {
                 ACTION_RELOAD_SETTINGS -> {
                     safeRunOnUiThread {
                         reloadTermuxProperties()
+                        terminalSurface.reloadTerminalFont()
                         rebuildExtraKeysBar()
                         terminalSurface.invalidateAllRows()
                         toast(tr("Настройки перезагружены", "Settings reloaded"))
@@ -333,24 +334,11 @@ class TermuxActivity : Activity() {
     }
 
     internal fun reloadTermuxProperties() {
-        var backVal = "back"
-        try {
-            val propFile = File(File(appRootDir, "home"), ".termux/termux.properties")
-            if (propFile.isFile) {
-                for (raw in propFile.readLines()) {
-                    val line = raw.substringBefore('#').trim()
-                    val eq = line.indexOf('=')
-                    if (eq <= 0) continue
-                    val k = line.substring(0, eq).trim().lowercase()
-                    val v = line.substring(eq + 1).trim().lowercase()
-                    if (k == "back-key" && (v == "escape" || v == "back")) {
-                        backVal = v
-                    }
-                }
-            }
-        } catch (_: Throwable) {
+        val loaded = TermuxProperties.load(File(appRootDir, "home"))
+        termuxProps = loaded
+        loaded.terminalCursorStyle?.let { style ->
+            ignoreErr { nativeSetDefaultCursorShape(style.coerceIn(0, 2)) }
         }
-        backKeyBehavior = backVal
     }
 
     internal val backCallback = OnBackInvokedCallback {
@@ -358,7 +346,7 @@ class TermuxActivity : Activity() {
             terminalSurface.stopTextSelection()
         } else if (isExtraKeysScrollHidden) {
             setExtraKeysScrollHidden(false)
-        } else if (backKeyBehavior == "escape") {
+        } else if (termuxProps.backKey == "escape") {
             nativeSendKeyEvent(KeyEvent.KEYCODE_ESCAPE, 0, 0)
             terminalSurface.resetScrollAndBlink()
         } else {
@@ -3072,8 +3060,11 @@ class TermuxActivity : Activity() {
             val customPath = prefs.getString(KEY_CUSTOM_FONT_PATH, "") ?: ""
             val ligs = prefs.getBoolean(KEY_FONT_LIGATURES, false)
 
+            val termuxFontFile = TermuxProperties.findTermuxStylingFont(File(appRootDir, "home"))
             baseTypeface = try {
-                when (preset) {
+                if (termuxFontFile != null && preset != 7) {
+                    Typeface.createFromFile(termuxFontFile)
+                } else when (preset) {
                     0 -> Typeface.DEFAULT // Android System UI Default Font
                     1 -> Typeface.MONOSPACE // Android System Monospace Font
                     2 -> Typeface.Builder(context.assets, "fonts/JetBrainsMono.ttf")
@@ -3144,113 +3135,11 @@ class TermuxActivity : Activity() {
             stopTextSelection()
         }
 
-        internal fun showTranscriptCopyDialog() {
-            if (isFinishing || isDestroyed) return
-            val fullText = nativeGetTranscriptText()
-            val previewLimit = 100_000
-            val previewText = when {
-                fullText.isEmpty() -> tr("Буфер пуст.", "Buffer is empty.")
-                fullText.length > previewLimit -> tr(
-                    "[Показаны последние 100К символов из ${fullText.length}]\n\n",
-                    "[Showing last 100K chars of ${fullText.length}]\n\n"
-                ) + fullText.substring(fullText.length - previewLimit)
-                else -> fullText
-            }
-            val tv = context.tv(sp = 12f, color = COLOR_TEXT_BRIGHT, mono = true) {
-                text = previewText
-                setTextIsSelectable(true)
-                setPadding(dp(16), dp(12), dp(16), dp(12))
-            }
-            val scroll = ScrollView(context).apply { addView(tv) }
-            ignoreErr {
-                AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle(tr("История сессии", "Session history"))
-                    .setView(scroll)
-                    .setPositiveButton(tr("Копировать всё", "Copy all")) { _, _ ->
-                        copyToClipboard(fullText, true)
-                    }
-                    .setNeutralButton(tr("Вставить", "Paste")) { _, _ ->
-                        pasteFromClipboard()
-                    }
-                    .setNegativeButton(tr("Закрыть", "Close"), null)
-                    .show()
-            }
-        }
+        internal fun showTranscriptCopyDialog() = showTranscriptCopyDialogAsync()
 
         private var detectedSelectionUrl: String = ""
 
-        internal fun showTerminalSearchDialog() {
-            val (dlg, sheet) = createSheetDialog(380)
-            sheet.addView(tv(tr("Поиск в терминале", "Search in terminal"), sp = 17f, color = COLOR_TEXT_BRIGHT, bold = true) {
-                setPadding(dp(4), 0, dp(4), dp(10))
-            })
-            val statusTv = tv(tr("Введите текст для поиска по буферу", "Enter text to search scrollback"), sp = 12f, color = COLOR_TEXT_DIM) {
-                setPadding(dp(4), 0, dp(4), dp(8))
-            }
-            val input = EditText(this@TermuxActivity).apply {
-                hint = tr("Поиск…", "Search…")
-                setHintTextColor(COLOR_TEXT_DIM)
-                setTextColor(COLOR_TEXT_BRIGHT)
-                sp(14f)
-                setSingleLine(true)
-                setPadding(dp(14), dp(10), dp(14), dp(10))
-                background = tonalBg(uiSurfaceHigh, dp(14))
-                layoutParams = llp(b = dp(10))
-            }
-            sheet.addView(input)
-            sheet.addView(statusTv)
-
-            var matches: List<Triple<Int, Int, Int>> = emptyList()
-            var matchIdx = 0
-
-            fun jumpToMatch(idx: Int) {
-                if (matches.isEmpty()) return
-                matchIdx = ((idx % matches.size) + matches.size) % matches.size
-                val (logicalY, col, _) = matches[matchIdx]
-                val maxSb = nativeGetActiveScrollback()
-                val targetOff = (-(logicalY - (rows / 3))).coerceIn(0, max(0, maxSb))
-                scrollOffset = targetOff
-                val screenRow = (logicalY + scrollOffset).coerceIn(0, max(0, rows - 1))
-                nativeStartTextSelection(scrollOffset, col, screenRow)
-                invalidateAllRows()
-                statusTv.text = tr("Совпадение ${matchIdx + 1} из ${matches.size}", "Match ${matchIdx + 1} of ${matches.size}")
-            }
-
-            fun runSearch() {
-                val q = input.text?.toString()?.trim().orEmpty()
-                if (q.isEmpty()) {
-                    matches = emptyList()
-                    statusTv.text = tr("Введите текст для поиска", "Enter search query")
-                    return
-                }
-                val raw = nativeSearchTerminal(q, 200)
-                matches = raw.lineSequence().mapNotNull { line ->
-                    val p = line.split('	')
-                    if (p.size >= 3) Triple(p[0].toIntOrNull() ?: 0, p[1].toIntOrNull() ?: 0, p[2].toIntOrNull() ?: 1) else null
-                }.toList()
-                if (matches.isEmpty()) {
-                    statusTv.text = tr("Ничего не найдено", "No matches found")
-                } else {
-                    jumpToMatch(0)
-                }
-            }
-
-            val btnRow = row(Gravity.END) { layoutParams = llp(t = dp(4)) }
-            fun addBtn(label: String, accent: Boolean = false, onClick: () -> Unit) {
-                btnRow.addView(tv(label, sp = 13f, color = if (accent) uiOnAccent else COLOR_TEXT_BRIGHT, bold = true) {
-                    setPadding(dp(14), dp(9), dp(14), dp(9))
-                    background = tonalBg(if (accent) uiAccent else uiSurfaceHigh, dp(14))
-                    layoutParams = llp(WC, WC, s = dp(8))
-                    setOnClickListener { triggerHaptic(0.8f); onClick() }
-                })
-            }
-            addBtn(tr("Назад", "Prev")) { if (matches.isEmpty()) runSearch() else jumpToMatch(matchIdx + 1) }
-            addBtn(tr("Вперёд", "Next")) { if (matches.isEmpty()) runSearch() else jumpToMatch(matchIdx - 1) }
-            addBtn(tr("Найти", "Find"), true) { runSearch() }
-            sheet.addView(btnRow)
-            dlg.show()
-            input.requestFocus()
-        }
+        internal fun showTerminalSearchDialog() = showTerminalSearchDialogAsync()
 
         private fun showFloatingSelectionMenu() {
             if (isFinishing || isDestroyed || !isAttachedToWindow) return
@@ -3460,6 +3349,105 @@ class TermuxActivity : Activity() {
         private var lastObservedSplitFocusTop: Boolean? = null
         private var splitFocusAnimator: ValueAnimator? = null
         private val splitCornerPath = Path()
+        private val splitBoundsBuf = FloatArray(6)
+        private val splitSegRadii = FloatArray(8)
+        private val splitGlyphTopRadii = FloatArray(8)
+        private val splitGlyphBotRadii = FloatArray(8)
+        private var cachedSplitTopIdx = -1
+        private var cachedSplitTopRoot = false
+        private var cachedSplitTopLabel = "$ 1"
+        private var cachedSplitBotIdx = -1
+        private var cachedSplitBotRoot = false
+        private var cachedSplitBotLabel = "$ 2"
+
+        private fun drawSegmentedRect(
+            canvas: Canvas,
+            l: Float,
+            t: Float,
+            r: Float,
+            bRect: Float,
+            leftRad: Float,
+            rightRad: Float,
+            fillColor: Int
+        ) {
+            splitCornerPath.reset()
+            cursorRectF.set(l, t, r, bRect)
+            val rad = splitSegRadii
+            rad[0] = leftRad; rad[1] = leftRad
+            rad[2] = rightRad; rad[3] = rightRad
+            rad[4] = rightRad; rad[5] = rightRad
+            rad[6] = leftRad; rad[7] = leftRad
+            splitCornerPath.addRoundRect(cursorRectF, rad, Path.Direction.CW)
+            bgPaint.style = Paint.Style.FILL
+            bgPaint.color = fillColor
+            canvas.drawPath(splitCornerPath, bgPaint)
+        }
+
+        private fun drawM3SplitScreenGlyph(
+            canvas: Canvas,
+            cx: Float,
+            cy: Float,
+            isTop: Boolean,
+            tintCol: Int,
+            isFocused: Boolean
+        ) {
+            val gw = dpF(11.2f)
+            val gh = dpF(11.2f)
+            val gap = dpF(1.6f)
+            val paneH = (gh - gap) * 0.5f
+            val left = cx - gw * 0.5f
+            val topY = cy - gh * 0.5f
+            val botY = topY + paneH + gap
+
+            val outR = dpF(2.8f)
+            val inR = dpF(0.9f)
+            val topRadii = splitGlyphTopRadii
+            topRadii[0] = outR; topRadii[1] = outR; topRadii[2] = outR; topRadii[3] = outR
+            topRadii[4] = inR; topRadii[5] = inR; topRadii[6] = inR; topRadii[7] = inR
+            val botRadii = splitGlyphBotRadii
+            botRadii[0] = inR; botRadii[1] = inR; botRadii[2] = inR; botRadii[3] = inR
+            botRadii[4] = outR; botRadii[5] = outR; botRadii[6] = outR; botRadii[7] = outR
+
+            val baseRgb = tintCol and 0x00FFFFFF
+            val fillAlpha = if (isFocused) 255 else 210
+            val strokeAlpha = if (isFocused) 185 else 135
+            val subFillAlpha = if (isFocused) 42 else 24
+
+            handlePaint.style = Paint.Style.STROKE
+            handlePaint.strokeWidth = dpF(1.15f)
+
+            val tIn = if (isTop) 0f else dpF(0.45f)
+            cursorRectF.set(left + tIn, topY + tIn, left + gw - tIn, topY + paneH - tIn)
+            splitCornerPath.reset()
+            splitCornerPath.addRoundRect(cursorRectF, topRadii, Path.Direction.CW)
+            if (isTop) {
+                bgPaint.style = Paint.Style.FILL
+                bgPaint.color = (fillAlpha shl 24) or baseRgb
+                canvas.drawPath(splitCornerPath, bgPaint)
+            } else {
+                bgPaint.style = Paint.Style.FILL
+                bgPaint.color = (subFillAlpha shl 24) or baseRgb
+                canvas.drawPath(splitCornerPath, bgPaint)
+                handlePaint.color = (strokeAlpha shl 24) or baseRgb
+                canvas.drawPath(splitCornerPath, handlePaint)
+            }
+
+            val bIn = if (!isTop) 0f else dpF(0.45f)
+            cursorRectF.set(left + bIn, botY + bIn, left + gw - bIn, botY + paneH - bIn)
+            splitCornerPath.reset()
+            splitCornerPath.addRoundRect(cursorRectF, botRadii, Path.Direction.CW)
+            if (!isTop) {
+                bgPaint.style = Paint.Style.FILL
+                bgPaint.color = (fillAlpha shl 24) or baseRgb
+                canvas.drawPath(splitCornerPath, bgPaint)
+            } else {
+                bgPaint.style = Paint.Style.FILL
+                bgPaint.color = (subFillAlpha shl 24) or baseRgb
+                canvas.drawPath(splitCornerPath, bgPaint)
+                handlePaint.color = (strokeAlpha shl 24) or baseRgb
+                canvas.drawPath(splitCornerPath, handlePaint)
+            }
+        }
 
         internal fun isDualPaneActive(): Boolean {
             val cnt = nativeGetSessionCount()
@@ -3514,7 +3502,13 @@ class TermuxActivity : Activity() {
             val topPaneH = (usableH * ratio).coerceAtLeast(cellHeight * 2f)
             val divTopY = topOff + topPaneH
             val divBotY = divTopY + divH
-            return floatArrayOf(topOff, divTopY, divTopY, divBotY, divBotY, activeBotY)
+            splitBoundsBuf[0] = topOff
+            splitBoundsBuf[1] = divTopY
+            splitBoundsBuf[2] = divTopY
+            splitBoundsBuf[3] = divBotY
+            splitBoundsBuf[4] = divBotY
+            splitBoundsBuf[5] = activeBotY
+            return splitBoundsBuf
         }
 
         internal fun syncSizeForUnoccludedHeight() {
@@ -3877,77 +3871,6 @@ class TermuxActivity : Activity() {
                 // 3. Render Material 3 Split Divider Bar & Connected Segmented Capsules
                 val divCy = (divTop + divBot) * 0.5f
 
-                // Helper to draw a rounded rectangle with asymmetric left & right corner radii
-                fun drawSegmentedRect(l: Float, t: Float, r: Float, bRect: Float, leftRad: Float, rightRad: Float, fillColor: Int) {
-                    splitCornerPath.reset()
-                    cursorRectF.set(l, t, r, bRect)
-                    splitCornerPath.addRoundRect(
-                        cursorRectF,
-                        floatArrayOf(leftRad, leftRad, rightRad, rightRad, rightRad, rightRad, leftRad, leftRad),
-                        Path.Direction.CW
-                    )
-                    bgPaint.style = Paint.Style.FILL
-                    bgPaint.color = fillColor
-                    canvas.drawPath(splitCornerPath, bgPaint)
-                }
-
-                // Helper to draw authentic Material Design asymmetric splitscreen glyph inside a divider segment
-                fun drawM3SplitScreenGlyph(cx: Float, cy: Float, isTop: Boolean, tintCol: Int, isFocused: Boolean) {
-                    val gw = dpF(11.2f)
-                    val gh = dpF(11.2f)
-                    val gap = dpF(1.6f)
-                    val paneH = (gh - gap) * 0.5f
-                    val left = cx - gw * 0.5f
-                    val topY = cy - gh * 0.5f
-                    val botY = topY + paneH + gap
-
-                    val outR = dpF(2.8f)
-                    val inR = dpF(0.9f)
-                    val topRadii = floatArrayOf(outR, outR, outR, outR, inR, inR, inR, inR)
-                    val botRadii = floatArrayOf(inR, inR, inR, inR, outR, outR, outR, outR)
-
-                    val baseRgb = tintCol and 0x00FFFFFF
-                    val fillAlpha = if (isFocused) 255 else 210
-                    val strokeAlpha = if (isFocused) 185 else 135
-                    val subFillAlpha = if (isFocused) 42 else 24
-
-                    handlePaint.style = Paint.Style.STROKE
-                    handlePaint.strokeWidth = dpF(1.15f)
-
-                    // Top window pane
-                    val tIn = if (isTop) 0f else dpF(0.45f)
-                    cursorRectF.set(left + tIn, topY + tIn, left + gw - tIn, topY + paneH - tIn)
-                    splitCornerPath.reset()
-                    splitCornerPath.addRoundRect(cursorRectF, topRadii, Path.Direction.CW)
-                    if (isTop) {
-                        bgPaint.style = Paint.Style.FILL
-                        bgPaint.color = (fillAlpha shl 24) or baseRgb
-                        canvas.drawPath(splitCornerPath, bgPaint)
-                    } else {
-                        bgPaint.style = Paint.Style.FILL
-                        bgPaint.color = (subFillAlpha shl 24) or baseRgb
-                        canvas.drawPath(splitCornerPath, bgPaint)
-                        handlePaint.color = (strokeAlpha shl 24) or baseRgb
-                        canvas.drawPath(splitCornerPath, handlePaint)
-                    }
-
-                    // Bottom window pane
-                    val bIn = if (!isTop) 0f else dpF(0.45f)
-                    cursorRectF.set(left + bIn, botY + bIn, left + gw - bIn, botY + paneH - bIn)
-                    splitCornerPath.reset()
-                    splitCornerPath.addRoundRect(cursorRectF, botRadii, Path.Direction.CW)
-                    if (!isTop) {
-                        bgPaint.style = Paint.Style.FILL
-                        bgPaint.color = (fillAlpha shl 24) or baseRgb
-                        canvas.drawPath(splitCornerPath, bgPaint)
-                    } else {
-                        bgPaint.style = Paint.Style.FILL
-                        bgPaint.color = (subFillAlpha shl 24) or baseRgb
-                        canvas.drawPath(splitCornerPath, bgPaint)
-                        handlePaint.color = (strokeAlpha shl 24) or baseRgb
-                        canvas.drawPath(splitCornerPath, handlePaint)
-                    }
-                }
 
                 // Subtle horizontal divider track line spanning the background
                 bgPaint.style = Paint.Style.FILL
@@ -3963,10 +3886,18 @@ class TermuxActivity : Activity() {
                 textPaint.textSize = dpF(11.4f)
                 textPaint.textAlign = Paint.Align.LEFT
 
-                val topSym = if (topIsRoot) "# " else "$ "
-                val botSym = if (botIsRoot) "# " else "$ "
-                val topTxt = "$topSym${splitTopSessionIdx + 1}"
-                val botTxt = "$botSym${splitBottomSessionIdx + 1}"
+                if (cachedSplitTopIdx != splitTopSessionIdx || cachedSplitTopRoot != topIsRoot) {
+                    cachedSplitTopIdx = splitTopSessionIdx
+                    cachedSplitTopRoot = topIsRoot
+                    cachedSplitTopLabel = if (topIsRoot) "# ${splitTopSessionIdx + 1}" else "$ ${splitTopSessionIdx + 1}"
+                }
+                if (cachedSplitBotIdx != splitBottomSessionIdx || cachedSplitBotRoot != botIsRoot) {
+                    cachedSplitBotIdx = splitBottomSessionIdx
+                    cachedSplitBotRoot = botIsRoot
+                    cachedSplitBotLabel = if (botIsRoot) "# ${splitBottomSessionIdx + 1}" else "$ ${splitBottomSessionIdx + 1}"
+                }
+                val topTxt = cachedSplitTopLabel
+                val botTxt = cachedSplitBotLabel
 
                 val segPadH = dpF(2.5f)
                 val segGap = dpF(2f)
@@ -3996,7 +3927,7 @@ class TermuxActivity : Activity() {
                 val seg1RightR = segInnerR + (segOuterR - segInnerR) * topSelF
                 val seg1ActiveFill = if (topIsRoot) COLOR_ROOT_CONTAINER else uiAccentContainer
                 val seg1Fill = blendColor(uiSurfaceContainer, seg1ActiveFill, topSelF)
-                drawSegmentedRect(seg1Left, segTopY, seg1Right, segBotY, segOuterR, seg1RightR, seg1Fill)
+                drawSegmentedRect(canvas, seg1Left, segTopY, seg1Right, segBotY, segOuterR, seg1RightR, seg1Fill)
 
                 val seg1TxtCol = blendColor(
                     if (topIsRoot) COLOR_ROOT else COLOR_TEXT_BRIGHT,
@@ -4006,7 +3937,7 @@ class TermuxActivity : Activity() {
                 val seg1TxtW = textPaint.measureText(topTxt)
                 val seg1ContentW = dpF(11.2f) + dpF(4.5f) + seg1TxtW
                 val seg1StartX = (seg1Left + seg1Right - seg1ContentW) * 0.5f
-                drawM3SplitScreenGlyph(seg1StartX + dpF(5.6f), divCy, isTop = true, tintCol = seg1TxtCol, isFocused = topSelF > 0.45f)
+                drawM3SplitScreenGlyph(canvas, seg1StartX + dpF(5.6f), divCy, isTop = true, tintCol = seg1TxtCol, isFocused = topSelF > 0.45f)
                 textPaint.color = seg1TxtCol
                 val fm = textPaint.fontMetrics
                 val txtBaseY = divCy - (fm.ascent + fm.descent) * 0.5f
@@ -4018,7 +3949,7 @@ class TermuxActivity : Activity() {
                 val seg2LeftR = segInnerR + (segOuterR - segInnerR) * botSelF
                 val seg2ActiveFill = if (botIsRoot) COLOR_ROOT_CONTAINER else uiAccentContainer
                 val seg2Fill = blendColor(uiSurfaceContainer, seg2ActiveFill, botSelF)
-                drawSegmentedRect(seg2Left, segTopY, seg2Right, segBotY, seg2LeftR, segOuterR, seg2Fill)
+                drawSegmentedRect(canvas, seg2Left, segTopY, seg2Right, segBotY, seg2LeftR, segOuterR, seg2Fill)
 
                 val seg2TxtCol = blendColor(
                     if (botIsRoot) COLOR_ROOT else COLOR_TEXT_BRIGHT,
@@ -4028,7 +3959,7 @@ class TermuxActivity : Activity() {
                 val seg2TxtW = textPaint.measureText(botTxt)
                 val seg2ContentW = dpF(11.2f) + dpF(4.5f) + seg2TxtW
                 val seg2StartX = (seg2Left + seg2Right - seg2ContentW) * 0.5f
-                drawM3SplitScreenGlyph(seg2StartX + dpF(5.6f), divCy, isTop = false, tintCol = seg2TxtCol, isFocused = botSelF > 0.45f)
+                drawM3SplitScreenGlyph(canvas, seg2StartX + dpF(5.6f), divCy, isTop = false, tintCol = seg2TxtCol, isFocused = botSelF > 0.45f)
                 textPaint.color = seg2TxtCol
                 canvas.drawText(botTxt, seg2StartX + dpF(15.7f), txtBaseY, textPaint)
 
@@ -4075,7 +4006,7 @@ class TermuxActivity : Activity() {
                 val swRight = swLeft + actSegW
                 val swRightR = if (pressingSwap) segOuterR else segInnerR
                 val swFill = if (pressingSwap) uiAccentContainer else uiSurfaceContainer
-                drawSegmentedRect(swLeft, segTopY, swRight, segBotY, segOuterR, swRightR, swFill)
+                drawSegmentedRect(canvas, swLeft, segTopY, swRight, segBotY, segOuterR, swRightR, swFill)
 
                 val swCenterX = (swLeft + swRight) * 0.5f
                 handlePaint.style = Paint.Style.STROKE
@@ -4107,7 +4038,7 @@ class TermuxActivity : Activity() {
                 val clRight = clLeft + actSegW
                 val clLeftR = if (pressingClose) segOuterR else segInnerR
                 val clFill = if (pressingClose) COLOR_ROOT_CONTAINER else blendColor(uiSurfaceContainer, COLOR_ROOT_CONTAINER, 0.34f)
-                drawSegmentedRect(clLeft, segTopY, clRight, segBotY, clLeftR, segOuterR, clFill)
+                drawSegmentedRect(canvas, clLeft, segTopY, clRight, segBotY, clLeftR, segOuterR, clFill)
 
                 val clCenterX = (clLeft + clRight) * 0.5f
                 handlePaint.color = COLOR_PASTEL_RED
@@ -5354,14 +5285,14 @@ class TermuxActivity : Activity() {
                 pasteFromClipboard()
                 return true
             }
-            if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && termuxProps.volumeKeys == "virtual") {
                 if (event.repeatCount == 0) {
                     val mask = nativeDispatchCustomKey("CTRL")
                     syncModifierButtons(mask)
                 }
                 return true
             }
-            if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && termuxProps.volumeKeys == "virtual") {
                 if (event.repeatCount == 0) {
                     val mask = nativeDispatchCustomKey("ALT")
                     syncModifierButtons(mask)

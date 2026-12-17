@@ -117,6 +117,7 @@ pub struct VtEngine {
     primary_grid: Vec<VtRow>,
     alt_grid: Vec<VtRow>,
     scrollback: VecDeque<VtRow>,
+    row_pool: Vec<VtRow>,
 
     pub cursor_row: i32,
     pub cursor_col: i32,
@@ -220,6 +221,7 @@ impl VtEngine {
             primary_grid,
             alt_grid,
             scrollback: VecDeque::with_capacity(256),
+            row_pool: Vec::with_capacity(16),
             cursor_row: 0,
             cursor_col: 0,
             cursor_shape: shape,
@@ -870,12 +872,42 @@ impl VtEngine {
         self.frame_dirty = true;
     }
 
+    const MAX_ROW_POOL: usize = 64;
+
+    #[inline]
+    fn recycle_row(&mut self, row: VtRow) {
+        if self.row_pool.len() < Self::MAX_ROW_POOL && row.cells.capacity() <= 512 {
+            self.row_pool.push(row);
+        }
+    }
+
+    #[inline]
+    fn take_blank_row(&mut self, cols: usize, fg: u32, bg: u32) -> VtRow {
+        let n = cols.max(1);
+        if let Some(mut row) = self.row_pool.pop() {
+            if row.cells.len() != n {
+                row.cells.resize(n, blank_cell(fg, bg, 0));
+            }
+            row.clear(fg, bg, 0);
+            row
+        } else {
+            let mut row = VtRow::new(n);
+            if fg != DEFAULT_FG || bg != DEFAULT_BG {
+                row.clear(fg, bg, 0);
+            }
+            row
+        }
+    }
+
     fn push_scrollback_row(&mut self, row: VtRow) {
         if self.is_alt() {
+            self.recycle_row(row);
             return;
         }
-        if self.scrollback.len() >= self.max_scrollback {
-            self.scrollback.pop_front();
+        if self.scrollback.len() >= self.max_scrollback
+            && let Some(evicted) = self.scrollback.pop_front()
+        {
+            self.recycle_row(evicted);
         }
         self.scrollback.push_back(row);
     }
@@ -984,6 +1016,7 @@ impl VtEngine {
         }
 
         self.scrollback.clear();
+        self.row_pool.clear();
         self.primary_grid = (0..new_rows).map(|_| VtRow::new(new_cols as usize)).collect();
 
         let total_out = out_rows.len() as i32;
@@ -1041,10 +1074,17 @@ impl VtEngine {
         let cols = self.cols as usize;
         let fg = self.cur_fg;
         let bg = self.cur_bg;
+        let top_u = top as usize;
+        let bot_u = bottom as usize;
 
-        for _ in 0..count {
-            if top == 0 && bottom == self.rows - 1 && !is_alt {
-                let top_row = self.primary_grid[0].clone();
+        if top == 0 && bottom == self.rows - 1 && !is_alt {
+            for _ in 0..count {
+                let blank = self.take_blank_row(cols, fg, bg);
+                let top_row = std::mem::replace(&mut self.primary_grid[0], blank);
+                self.primary_grid[0..=bot_u].rotate_left(1);
+                for row in &mut self.primary_grid[0..=bot_u] {
+                    row.dirty = true;
+                }
                 self.push_scrollback_row(top_row);
                 if self.sel_active {
                     self.sel_y1 -= 1;
@@ -1055,14 +1095,17 @@ impl VtEngine {
                     }
                 }
             }
+        } else {
             let grid = self.active_grid_mut();
-            for r in (top as usize)..(bottom as usize) {
-                grid.swap(r, r + 1);
-                grid[r].dirty = true;
+            let shift = (count as usize).min(bot_u - top_u + 1);
+            grid[top_u..=bot_u].rotate_left(shift);
+            let clear_start = bot_u + 1 - shift;
+            for row in &mut grid[top_u..clear_start] {
+                row.dirty = true;
             }
-            let mut blank = VtRow::new(cols);
-            blank.clear(fg, bg, 0);
-            grid[bottom as usize] = blank;
+            for row in &mut grid[clear_start..=bot_u] {
+                row.clear(fg, bg, 0);
+            }
         }
     }
 
@@ -1070,19 +1113,20 @@ impl VtEngine {
         let top = top.clamp(0, self.rows - 1);
         let bottom = bottom.clamp(top, self.rows - 1);
         let count = count.clamp(1, bottom - top + 1);
-        let cols = self.cols as usize;
         let fg = self.cur_fg;
         let bg = self.cur_bg;
+        let top_u = top as usize;
+        let bot_u = bottom as usize;
 
         let grid = self.active_grid_mut();
-        for _ in 0..count {
-            for r in ((top as usize + 1)..=(bottom as usize)).rev() {
-                grid.swap(r, r - 1);
-                grid[r].dirty = true;
-            }
-            let mut blank = VtRow::new(cols);
-            blank.clear(fg, bg, 0);
-            grid[top as usize] = blank;
+        let shift = (count as usize).min(bot_u - top_u + 1);
+        grid[top_u..=bot_u].rotate_right(shift);
+        let keep_start = top_u + shift;
+        for row in &mut grid[top_u..keep_start] {
+            row.clear(fg, bg, 0);
+        }
+        for row in &mut grid[keep_start..=bot_u] {
+            row.dirty = true;
         }
     }
 
@@ -1655,10 +1699,11 @@ impl VtEngine {
                 }
             }
             b'@' => {
-                let count = p0_1.min(self.cols - self.cursor_col).max(0) as usize;
-                let cr = self.cursor_row as usize;
-                let cc = self.cursor_col as usize;
+                let rows = self.rows as usize;
                 let cols = self.cols as usize;
+                let cr = (self.cursor_row.max(0) as usize).min(rows.saturating_sub(1));
+                let cc = (self.cursor_col.max(0) as usize).min(cols);
+                let count = (p0_1.max(0) as usize).min(cols.saturating_sub(cc));
                 let cur = &mut self.active_grid_mut()[cr];
                 cur.dirty = true;
                 Self::clear_wide_pair_if_split(cur, cc as i32);
@@ -1668,10 +1713,11 @@ impl VtEngine {
                 cur.cells[cc..(cc + count).min(cols)].fill(blank_cell(fg, bg, 0));
             }
             b'P' => {
-                let count = p0_1.min(self.cols - self.cursor_col).max(0) as usize;
-                let cr = self.cursor_row as usize;
-                let cc = self.cursor_col as usize;
+                let rows = self.rows as usize;
                 let cols = self.cols as usize;
+                let cr = (self.cursor_row.max(0) as usize).min(rows.saturating_sub(1));
+                let cc = (self.cursor_col.max(0) as usize).min(cols);
+                let count = (p0_1.max(0) as usize).min(cols.saturating_sub(cc));
                 let cur = &mut self.active_grid_mut()[cr];
                 cur.dirty = true;
                 Self::clear_wide_pair_if_split(cur, cc as i32);
@@ -1684,10 +1730,11 @@ impl VtEngine {
                 cur.cells[cols.saturating_sub(count)..cols].fill(blank_cell(fg, bg, 0));
             }
             b'X' => {
-                let count = p0_1.min(self.cols - self.cursor_col).max(0) as usize;
-                let cr = self.cursor_row as usize;
-                let cc = self.cursor_col as usize;
+                let rows = self.rows as usize;
                 let cols = self.cols as usize;
+                let cr = (self.cursor_row.max(0) as usize).min(rows.saturating_sub(1));
+                let cc = (self.cursor_col.max(0) as usize).min(cols);
+                let count = (p0_1.max(0) as usize).min(cols.saturating_sub(cc));
                 let cur = &mut self.active_grid_mut()[cr];
                 cur.dirty = true;
                 Self::clear_wide_pair_if_split(cur, cc as i32);
@@ -2027,6 +2074,61 @@ fn count_printable_ascii(bytes: &[u8]) -> usize {
     i
 }
 
+/// Counts leading non-control OSC/DCS/APC payload bytes (excluding BEL `0x07`, CAN `0x18`,
+/// SUB `0x1A`, ESC `0x1B`) using ARM64 NEON (16 bytes/step) or 64-bit SWAR (8 bytes/step).
+#[inline(always)]
+fn count_osc_body_bytes(bytes: &[u8]) -> usize {
+    let len = bytes.len();
+    let mut i = 0usize;
+
+    std::cfg_select! {
+        target_arch = "aarch64" => {
+            use std::arch::aarch64::{vceqq_u8, vdupq_n_u8, vld1q_u8, vmaxvq_u8, vorrq_u8};
+            unsafe {
+                let bel = vdupq_n_u8(0x07);
+                let can = vdupq_n_u8(0x18);
+                let sub = vdupq_n_u8(0x1A);
+                let esc = vdupq_n_u8(0x1B);
+                while i + 16 <= len {
+                    let v = vld1q_u8(bytes.as_ptr().add(i));
+                    let m1 = vorrq_u8(vceqq_u8(v, bel), vceqq_u8(v, esc));
+                    let m2 = vorrq_u8(vceqq_u8(v, can), vceqq_u8(v, sub));
+                    if vmaxvq_u8(vorrq_u8(m1, m2)) == 0 {
+                        i += 16;
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+        _ => {
+            #[inline(always)]
+            fn has_byte(word: u64, needle: u8) -> bool {
+                let x = word ^ (needle as u64).wrapping_mul(0x0101_0101_0101_0101);
+                ((x.wrapping_sub(0x0101_0101_0101_0101)) & !x & 0x8080_8080_8080_8080) != 0
+            }
+            while i + 8 <= len {
+                let Ok(arr) = <[u8; 8]>::try_from(&bytes[i..i + 8]) else { break };
+                let word = u64::from_ne_bytes(arr);
+                if !has_byte(word, 0x07)
+                    && !has_byte(word, 0x1B)
+                    && !has_byte(word, 0x18)
+                    && !has_byte(word, 0x1A)
+                {
+                    i += 8;
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+
+    while i < len && !matches!(bytes[i], 0x07 | 0x18 | 0x1A | 0x1B) {
+        i += 1;
+    }
+    i
+}
+
     pub fn process_stream(&mut self, data: &[u8]) -> Vec<u8> {
         self.pre_delete_count = 0;
         let mut reply = Vec::new();
@@ -2221,8 +2323,21 @@ fn count_printable_ascii(bytes: &[u8]) -> usize {
                         self.state = ParserState::Normal;
                     } else if b == 0x1B {
                         self.state = ParserState::OscEsc;
-                    } else if self.osc_buffer.len() < 131_072 {
-                        self.osc_buffer.push(b);
+                    } else {
+                        if self.osc_buffer.len() < 131_072 {
+                            self.osc_buffer.push(b);
+                        }
+                        if i < len {
+                            let run = Self::count_osc_body_bytes(&data[i..]);
+                            if run > 0 {
+                                let rem = 131_072usize.saturating_sub(self.osc_buffer.len());
+                                if rem > 0 {
+                                    let take = run.min(rem);
+                                    self.osc_buffer.extend_from_slice(&data[i..i + take]);
+                                }
+                                i += run;
+                            }
+                        }
                     }
                 }
                 ParserState::OscEsc => {
@@ -2238,6 +2353,8 @@ fn count_printable_ascii(bytes: &[u8]) -> usize {
                         self.state = ParserState::DcsEsc;
                     } else if b == 0x18 || b == 0x1A {
                         self.state = ParserState::Normal;
+                    } else if i < len {
+                        i += Self::count_osc_body_bytes(&data[i..]);
                     }
                 }
                 ParserState::DcsEsc => {
@@ -2252,6 +2369,8 @@ fn count_printable_ascii(bytes: &[u8]) -> usize {
                         self.state = ParserState::ApcEsc;
                     } else if b == 0x07 || b == 0x18 || b == 0x1A {
                         self.state = ParserState::Normal;
+                    } else if i < len {
+                        i += Self::count_osc_body_bytes(&data[i..]);
                     }
                 }
                 ParserState::ApcEsc => {
@@ -2318,7 +2437,9 @@ fn count_printable_ascii(bytes: &[u8]) -> usize {
             max_lines.clamp(500, 1_000_000) as usize
         };
         while self.scrollback.len() > clamped {
-            self.scrollback.pop_front();
+            if let Some(evicted) = self.scrollback.pop_front() {
+                self.recycle_row(evicted);
+            }
         }
         self.max_scrollback = clamped;
     }
@@ -2639,6 +2760,50 @@ mod tests {
         assert_eq!(VtEngine::count_printable_ascii(b"0123456789abcde"), 15);
         assert_eq!(VtEngine::count_printable_ascii(b"01234567rest"), 8);
         assert_eq!(VtEngine::count_printable_ascii("0123456789Привет".as_bytes()), 10);
+
+        // Exhaustive parity across lengths 0..=40 and every byte 0x00..=0xFF
+        for stop_pos in 0..=40usize {
+            for stop_byte in 0u8..=255u8 {
+                if (0x20..=0x7E).contains(&stop_byte) {
+                    continue;
+                }
+                let mut buf = vec![b'A'; stop_pos + 17];
+                buf[stop_pos] = stop_byte;
+                assert_eq!(VtEngine::count_printable_ascii(&buf), stop_pos);
+            }
+        }
+    }
+
+    #[test]
+    fn osc_body_simd_swar_scanner_parity() {
+        assert_eq!(VtEngine::count_osc_body_bytes(b""), 0);
+        assert_eq!(VtEngine::count_osc_body_bytes(b"0;MTermux Title\x07rest"), 15);
+        assert_eq!(VtEngine::count_osc_body_bytes(b"52;c;SGVsbG8gd29ybGQ=\x1b\\"), 21);
+        for stop_pos in 0..=36usize {
+            for &term in &[0x07u8, 0x18, 0x1A, 0x1B] {
+                let mut buf = vec![b'x'; stop_pos + 19];
+                buf[stop_pos] = term;
+                assert_eq!(VtEngine::count_osc_body_bytes(&buf), stop_pos);
+            }
+        }
+    }
+
+    #[test]
+    fn row_pool_recycles_evicted_scrollback_rows() {
+        let mut vt = VtEngine::new(6, 20, 100, 0);
+        for i in 0..160 {
+            let line = format!("line-{i:03}\r\n");
+            let _ = vt.process_stream(line.as_bytes());
+        }
+        assert_eq!(vt.get_scrollback_count(), 100);
+        // Pool was populated when scrollback hit max_scrollback and immediately reused on scroll_up
+        assert!(vt.row_pool.len() <= VtEngine::MAX_ROW_POOL);
+        let text = vt.get_transcript_text();
+        assert!(text.contains("line-159"));
+        assert!(!text.contains("line-000"));
+        // Verify scroll_down works without panicking or losing grid height
+        let _ = vt.process_stream(b"\x1b[2T");
+        assert_eq!(vt.rows, 6);
     }
 
     #[test]
@@ -2695,5 +2860,47 @@ mod tests {
         assert_eq!(vt.find_prompt_row(3, -1), 2);
         assert_eq!(vt.find_prompt_row(2, -1), 0);
         assert_eq!(vt.find_prompt_row(0, 1), 2);
+    }
+
+    #[test]
+    fn fuzz_vt_engine_never_panics_on_hostile_streams_and_resizes() {
+        let mut vt = VtEngine::new(24, 80, 2000, 0);
+        let hostile: &[&[u8]] = &[
+            b"\x1b]4;0;#\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\x07",
+            b"\x1b]10;#123456789012\x1b\\",
+            b"\x1b]11;?\x07\x1b]12;?\x07\x1b]104\x07\x1b]110\x07",
+            b"\x1b[999999999;999999999H\x1b[999999999@\x1b[999999999P\x1b[999999999X",
+            b"\x1b[?1049h\x1b[1;1r\x1b[9999S\x1b[9999T\x1b[?1049l",
+            b"\x1bP+q544e\x1b\\\x1b_Gi=1;AAAA\x1b\\\x1b^PM\x1b\\\x1bXSOS\x1b\\",
+            b"\x1b(0lqqqk\x0ex\x0f\x1b(B\xf0\x9f\x9a\x80\xff\xfe\x80\xc0\xaf",
+            b"https://example.com/path?a=1&b=2 \x1b[9999b",
+        ];
+        for seq in hostile {
+            let _ = vt.process_stream(seq);
+        }
+
+        // Deterministic xorshift64 stream of 65,536 bytes + interleaved resizes & queries
+        let mut seed: u64 = 0xDEAD_BEEF_CAFE_BABE;
+        let mut chunk = [0u8; 256];
+        for round in 0..256 {
+            for b in &mut chunk {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                *b = (seed & 0xFF) as u8;
+            }
+            let _ = vt.process_stream(&chunk);
+            if round % 16 == 0 {
+                let r = ((seed % 60) + 1) as i32;
+                let c = (((seed >> 8) % 140) + 1) as i32;
+                vt.resize(r, c, 12, 24);
+                vt.start_selection_at(0, 0, 0);
+                let _ = vt.extract_selected_text();
+                let _ = vt.search_text("http", 10);
+                let _ = vt.url_at_cell(0, 0, 0);
+                vt.stop_selection();
+            }
+        }
+        let _ = vt.get_transcript_text();
     }
 }

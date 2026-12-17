@@ -184,6 +184,10 @@ jobs:
             -Dorg.gradle.java.installations.paths="${JAVA_HOME_27_X64:-},${JAVA_HOME_25_X64:-}" \
             --build-cache --parallel --no-daemon
 
+          ./gradlew :app:lintRelease \
+            -Dorg.gradle.java.installations.paths="${JAVA_HOME_27_X64:-},${JAVA_HOME_25_X64:-}" \
+            --no-daemon || echo "::warning::Android lint reported warnings (see build/reports)" 
+
           mkdir -p dist
           RELEASE_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
           RELEASE_IDSIG=$(find app/build/outputs/apk/release -name "*.apk.idsig" | head -n 1)

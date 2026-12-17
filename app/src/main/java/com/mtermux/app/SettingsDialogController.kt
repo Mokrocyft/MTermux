@@ -1685,7 +1685,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                 subtitle = tr("Спец. доступ ко всем файлам и обычное разрешение хранилища", "All files special access and standard storage permission"),
                 icon = M3Icon.STORAGE,
                 index = 0,
-                total = 3
+                total = 4
             ) { showStoragePermissionsModal { rebuildHomeMenu() } }
         )
 
@@ -1697,9 +1697,21 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                 else tr("Разрешить работу в фоне без ограничений батареи", "Allow background activity without battery restrictions"),
                 icon = M3Icon.PING,
                 index = 1,
-                total = 3
+                total = 4
             ) {
                 requestIgnoreBatteryOptimizationsPermission()
+            }
+        )
+
+        homeContainer.addView(
+            makeMainSettingsNavCard(
+                title = tr("Диагностика и краш-логи", "Diagnostics & crash logs"),
+                subtitle = tr("Просмотр и копирование ~/.mtermux_crash.log и событий", "View and copy ~/.mtermux_crash.log and diagnostic events"),
+                icon = M3Icon.FILE,
+                index = 2,
+                total = 4
+            ) {
+                showCrashDiagnosticsDialog()
             }
         )
 
@@ -1708,8 +1720,8 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
                 title = tr("Бэкап и восстановление (JSON)", "Backup & restore (JSON)"),
                 subtitle = tr("Экспорт и импорт настроек, клавиш и SSH-профилей", "Export and import settings, extra keys, and SSH profiles"),
                 icon = M3Icon.DOWNLOAD,
-                index = 2,
-                total = 3
+                index = 3,
+                total = 4
             ) {
                 val (bDlg, bSheet) = createSheetDialog(360)
                 val backupFile = run {

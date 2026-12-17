@@ -25,7 +25,9 @@ const RTLD_NEXT: *mut c_void = (-1isize) as *mut c_void;
 const AT_FDCWD: c_int = -100;
 const AT_SYMLINK_NOFOLLOW: c_int = 0x100;
 const AT_REMOVEDIR: c_int = 0x200;
+const O_RDONLY: c_int = 0;
 const O_CREAT: c_int = 0o100;
+const O_CLOEXEC: c_int = 0o200_0000;
 const S_IFMT: u32 = 0o170000;
 const S_IFREG: u32 = 0o100000;
 const ENOSYS: c_int = 38;
@@ -140,6 +142,8 @@ pub struct TimeSpec {
 unsafe extern "C" {
     static environ: *const *mut c_char;
     fn syscall(num: c_long, ...) -> c_long;
+    fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
+    fn close(fd: c_int) -> c_int;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
     fn fork() -> c_int;
     fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
@@ -586,18 +590,40 @@ pub unsafe extern "C" fn symlink(target: *const c_char, linkpath: *const c_char)
     unsafe { symlinkat(target, AT_FDCWD, linkpath) }
 }
 
-#[cfg_attr(not(test), unsafe(no_mangle))]
-fn real_exe_under_linker64() -> Option<Vec<u8>> {
-    let cmdline = std::fs::read("/proc/self/cmdline").ok()?;
-    let mut parts = cmdline.split(|&b| b == 0).filter(|s| !s.is_empty());
+/// Stack-only, direct-syscall `/proc/self/cmdline` inspection (zero heap allocation,
+/// zero `LD_PRELOAD` recursion) to recover the real executable path when launched via `linker64`.
+fn read_real_exe_under_linker64(dst: &mut [u8]) -> Option<usize> {
+    let fd = unsafe {
+        syscall(
+            sys_nr::SYS_OPENAT,
+            AT_FDCWD,
+            c"/proc/self/cmdline".as_ptr(),
+            O_RDONLY | O_CLOEXEC,
+            0 as c_uint,
+        ) as c_int
+    };
+    if fd < 0 {
+        return None;
+    }
+    let mut raw = [0u8; PATH_BUF_LEN];
+    let n = unsafe { read(fd, raw.as_mut_ptr().cast::<c_void>(), raw.len()) };
+    unsafe { close(fd) };
+    if n <= 0 {
+        return None;
+    }
+    let slice = &raw[..n as usize];
+    let mut parts = slice.split(|&b| b == 0).filter(|s| !s.is_empty());
     let arg0 = parts.next()?;
     let arg1 = parts.next()?;
     if (arg0.ends_with(b"/linker64") || arg0 == b"linker64") && arg1.starts_with(b"/") {
-        return Some(arg1.to_vec());
+        let take = arg1.len().min(dst.len());
+        dst[..take].copy_from_slice(&arg1[..take]);
+        return Some(take);
     }
     None
 }
 
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn readlinkat(
     dfd: c_int,
     path: *const c_char,
@@ -606,14 +632,11 @@ pub unsafe extern "C" fn readlinkat(
 ) -> isize {
     if !path.is_null() && !out_buf.is_null() && bufsiz > 0 {
         let p_bytes = unsafe { CStr::from_ptr(path) }.to_bytes();
-        if p_bytes == b"/proc/self/exe"
-            && let Some(real) = real_exe_under_linker64()
-        {
-            let n = real.len().min(bufsiz);
-            unsafe {
-                std::ptr::copy_nonoverlapping(real.as_ptr(), out_buf.cast::<u8>(), n);
+        if p_bytes == b"/proc/self/exe" {
+            let dst = unsafe { std::slice::from_raw_parts_mut(out_buf.cast::<u8>(), bufsiz) };
+            if let Some(n) = read_real_exe_under_linker64(dst) {
+                return n as isize;
             }
-            return n as isize;
         }
     }
     let mut pb = [0u8; PATH_BUF_LEN];

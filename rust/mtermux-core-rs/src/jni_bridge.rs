@@ -6,7 +6,8 @@
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 
 use crate::{
     anim, app_logic, archive_extract, dpkg, fs_ops, fs_utils, geometry, i18n, icons, net_utils,
@@ -103,10 +104,38 @@ struct SurfaceState {
 }
 
 static G_JVM: AtomicPtr<JavaVM> = AtomicPtr::new(ptr::null_mut());
+static LAST_NOTIFY_MS: AtomicU64 = AtomicU64::new(0);
 static G_SURFACE: Mutex<SurfaceState> = Mutex::new(SurfaceState {
     view: 0,
     post_invalidate_id: 0,
 });
+
+struct ThreadJniAttachment {
+    vm: *mut JavaVM,
+    attached_by_us: bool,
+}
+
+impl Drop for ThreadJniAttachment {
+    fn drop(&mut self) {
+        if self.attached_by_us && !self.vm.is_null() {
+            unsafe {
+                let detach: extern "C" fn(*mut JavaVM) -> JInt =
+                    vm_fn(self.vm, VM_DETACH_CURRENT_THREAD);
+                let _ = detach(self.vm);
+            }
+        }
+    }
+}
+
+thread_local! {
+    static THREAD_JNI_ATTACH: Cell<Option<*mut JNIEnv>> = const { Cell::new(None) };
+    static THREAD_JNI_GUARD: std::cell::RefCell<Option<ThreadJniAttachment>> = const { std::cell::RefCell::new(None) };
+}
+
+fn monotonic_ms_fast() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
 
 #[inline]
 unsafe fn env_fn<T: Copy>(env: *mut JNIEnv, idx: usize) -> T {
@@ -230,16 +259,6 @@ unsafe fn take_rust_string(env: *mut JNIEnv, ptr: *mut c_char, fallback: &str) -
     res
 }
 
-unsafe fn take_rust_string_nullable(env: *mut JNIEnv, ptr: *mut c_char) -> JString {
-    if ptr.is_null() {
-        return ptr::null_mut();
-    }
-    let cow = unsafe { CStr::from_ptr(ptr) }.to_string_lossy();
-    let res = unsafe { to_jstring_safe(env, &cow) };
-    unsafe { let _ = CString::from_raw(ptr); }
-    res
-}
-
 unsafe fn new_int_array_from_slice(env: *mut JNIEnv, data: &[i32]) -> JIntArray {
     unsafe {
         let new_arr: extern "C" fn(*mut JNIEnv, JSize) -> JIntArray =
@@ -287,23 +306,46 @@ extern "C" fn notify_surface_from_native() {
     if vm.is_null() || power::is_background_mode() {
         return;
     }
+    // Coalesce bursty PTY output to at most one Choreographer wakeup every 4ms
+    let now_ms = monotonic_ms_fast();
+    let prev = LAST_NOTIFY_MS.load(Ordering::Relaxed);
+    if now_ms.saturating_sub(prev) < 4 {
+        return;
+    }
+    LAST_NOTIFY_MS.store(now_ms, Ordering::Relaxed);
+
     unsafe {
-        let mut env_raw: *mut c_void = ptr::null_mut();
-        let get_env: extern "C" fn(*mut JavaVM, *mut *mut c_void, JInt) -> JInt =
-            vm_fn(vm, VM_GET_ENV);
-        let status = get_env(vm, &mut env_raw, JNI_VERSION_1_6);
-        let mut attached_here = false;
-        if status != JNI_OK || env_raw.is_null() {
+        let env: *mut JNIEnv = THREAD_JNI_ATTACH.with(|slot| {
+            if let Some(cached) = slot.get() {
+                return cached;
+            }
+            let mut env_raw: *mut c_void = ptr::null_mut();
+            let get_env: extern "C" fn(*mut JavaVM, *mut *mut c_void, JInt) -> JInt =
+                vm_fn(vm, VM_GET_ENV);
+            let status = get_env(vm, &mut env_raw, JNI_VERSION_1_6);
+            if status == JNI_OK && !env_raw.is_null() {
+                let e = env_raw as *mut JNIEnv;
+                slot.set(Some(e));
+                return e;
+            }
             let attach: extern "C" fn(*mut JavaVM, *mut *mut c_void, *mut c_void) -> JInt =
                 vm_fn(vm, VM_ATTACH_CURRENT_THREAD);
             if attach(vm, &mut env_raw, ptr::null_mut()) == JNI_OK && !env_raw.is_null() {
-                attached_here = true;
+                let e = env_raw as *mut JNIEnv;
+                slot.set(Some(e));
+                THREAD_JNI_GUARD.with(|g| {
+                    *g.borrow_mut() = Some(ThreadJniAttachment {
+                        vm,
+                        attached_by_us: true,
+                    });
+                });
+                return e;
             }
-        }
-        if env_raw.is_null() {
+            ptr::null_mut()
+        });
+        if env.is_null() {
             return;
         }
-        let env = env_raw as *mut JNIEnv;
 
         let (local_view, mid) = {
             let guard = match G_SURFACE.lock() {
@@ -335,11 +377,6 @@ extern "C" fn notify_surface_from_native() {
             }
             let del_local: extern "C" fn(*mut JNIEnv, JObject) = env_fn(env, ENV_DELETE_LOCAL_REF);
             del_local(env, local_view);
-        }
-
-        if attached_here {
-            let detach: extern "C" fn(*mut JavaVM) -> JInt = vm_fn(vm, VM_DETACH_CURRENT_THREAD);
-            let _ = detach(vm);
         }
     }
 }
@@ -513,7 +550,10 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeConsumeOsc52Clipboar
     env: *mut JNIEnv,
     _clazz: JClass,
 ) -> JString {
-    unsafe { take_rust_string_nullable(env, session_mgr::mtermux_rs_mgr_consume_osc52()) }
+    match session_mgr::consume_osc52_string() {
+        Some(text) => unsafe { to_jstring_safe(env, &text) },
+        None => ptr::null_mut(),
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -628,7 +668,11 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeGetSelectedText(
     env: *mut JNIEnv,
     _clazz: JClass,
 ) -> JString {
-    unsafe { take_rust_string(env, session_mgr::mtermux_rs_mgr_get_selected_text(), "") }
+    let text = session_mgr::get_selected_text_string();
+    unsafe {
+        let res = to_jstring_safe(env, &text);
+        if res.is_null() { to_jstring_safe(env, "") } else { res }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -792,12 +836,10 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeGetInputLineBeforeCu
     env: *mut JNIEnv,
     _clazz: JClass,
 ) -> JString {
+    let text = session_mgr::get_input_line_before_cursor_string();
     unsafe {
-        take_rust_string(
-            env,
-            session_mgr::mtermux_rs_mgr_get_input_line_before_cursor(),
-            "",
-        )
+        let res = to_jstring_safe(env, &text);
+        if res.is_null() { to_jstring_safe(env, "") } else { res }
     }
 }
 
@@ -1024,7 +1066,11 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeGetTranscriptText(
     env: *mut JNIEnv,
     _clazz: JClass,
 ) -> JString {
-    unsafe { take_rust_string(env, session_mgr::mtermux_rs_mgr_get_transcript_text(), "") }
+    let text = session_mgr::get_transcript_text_string();
+    unsafe {
+        let res = to_jstring_safe(env, &text);
+        if res.is_null() { to_jstring_safe(env, "") } else { res }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -1036,11 +1082,9 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeSearchTerminal(
 ) -> JString {
     unsafe {
         let q = JUtfGuard::new(env, j_query);
-        take_rust_string(
-            env,
-            session_mgr::mtermux_rs_mgr_search_terminal(q.as_ptr(), max_matches),
-            "",
-        )
+        let out = session_mgr::search_terminal_string(q.as_str(), max_matches);
+        let res = to_jstring_safe(env, &out);
+        if res.is_null() { to_jstring_safe(env, "") } else { res }
     }
 }
 
@@ -1052,12 +1096,10 @@ pub extern "C" fn Java_com_mtermux_app_TermuxActivity_nativeGetUrlAtCell(
     screen_row: JInt,
     col: JInt,
 ) -> JString {
+    let url = session_mgr::get_url_at_cell_string(scroll_offset, screen_row, col);
     unsafe {
-        take_rust_string(
-            env,
-            session_mgr::mtermux_rs_mgr_get_url_at_cell(scroll_offset, screen_row, col),
-            "",
-        )
+        let res = to_jstring_safe(env, &url);
+        if res.is_null() { to_jstring_safe(env, "") } else { res }
     }
 }
 
