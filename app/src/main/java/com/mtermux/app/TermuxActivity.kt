@@ -1449,28 +1449,34 @@ class TermuxActivity : Activity() {
 
     internal fun createSheetDialog(maxWidthDp: Int = 430): Pair<Dialog, LinearLayout> {
         val targetW = min(resources.displayMetrics.widthPixels - dp(28), dp(maxWidthDp))
-        val dlg = Dialog(this)
-        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val sheet = col {
             minimumWidth = targetW
             setPadding(dp(22), dp(20), dp(22), dp(18))
             background = tonalBg(uiSurfaceHigh, dp(28))
             layoutParams = ViewGroup.LayoutParams(targetW, WC)
         }
-        dlg.setContentView(sheet, ViewGroup.LayoutParams(targetW, WC))
-        dlg.window?.apply {
-            setBackgroundDrawable(ColorDrawable(0))
-            setLayout(targetW, WC)
-            attributes = attributes.apply {
-                width = targetW
-                dimAmount = 0.65f
+        var sheetBackCallback: OnBackAnimationCallback? = null
+        val dlg = object : Dialog(this) {
+            override fun onStart() {
+                super.onStart()
+                sheetBackCallback?.let { cb ->
+                    ignoreErr {
+                        onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                            OnBackInvokedDispatcher.PRIORITY_OVERLAY,
+                            cb
+                        )
+                    }
+                }
             }
-            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+
+            override fun onStop() {
+                sheetBackCallback?.let { cb ->
+                    ignoreErr { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb) }
+                }
+                super.onStop()
+            }
         }
-        dlg.setOnShowListener {
-            dlg.window?.setLayout(targetW, WC)
-        }
-        val sheetBackCallback = object : OnBackAnimationCallback {
+        sheetBackCallback = object : OnBackAnimationCallback {
             override fun onBackStarted(backEvent: BackEvent) {
                 sheet.animate().cancel()
             }
@@ -1505,11 +1511,19 @@ class TermuxActivity : Activity() {
                 ignoreErr { dlg.dismiss() }
             }
         }
-        ignoreErr {
-            dlg.onBackInvokedDispatcher.registerOnBackInvokedCallback(
-                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                sheetBackCallback
-            )
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dlg.setContentView(sheet, ViewGroup.LayoutParams(targetW, WC))
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(0))
+            setLayout(targetW, WC)
+            attributes = attributes.apply {
+                width = targetW
+                dimAmount = 0.65f
+            }
+            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        }
+        dlg.setOnShowListener {
+            dlg.window?.setLayout(targetW, WC)
         }
         animateCenteredDialogAppear(sheet)
         return dlg to sheet

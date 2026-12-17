@@ -233,10 +233,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
         }
     }
 
-    dlg.onBackInvokedDispatcher.registerOnBackInvokedCallback(
-        OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-        predictiveBackCallback
-    )
+
     dlg.setOnKeyListener { _, keyCode, event ->
         if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
             if (inSubPage) {
@@ -1875,5 +1872,14 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
     rebuildHomeMenu()
     animateCenteredDialogAppear(pageRoot)
     dlg.setContentView(pageRoot)
+    dlg.setOnDismissListener {
+        ignoreErr { dlg.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(predictiveBackCallback) }
+    }
     dlg.show()
+    ignoreErr {
+        dlg.onBackInvokedDispatcher.registerOnBackInvokedCallback(
+            OnBackInvokedDispatcher.PRIORITY_OVERLAY,
+            predictiveBackCallback
+        )
+    }
 }

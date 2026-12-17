@@ -1862,10 +1862,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             }
         }
     }
-    dlg.onBackInvokedDispatcher.registerOnBackInvokedCallback(
-        OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-        hubPredictiveBack
-    )
+
 
 
 
@@ -5645,6 +5642,15 @@ prefs.edit().putString(KEY_SFTP_LAST_SAVED_PATH, localCurrentDir.absolutePath).a
 
     renderActiveTab()
     dlg.setContentView(root)
+    dlg.setOnDismissListener {
+        ignoreErr { dlg.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(hubPredictiveBack) }
+    }
     animateCenteredDialogAppear(root)
     dlg.show()
+    ignoreErr {
+        dlg.onBackInvokedDispatcher.registerOnBackInvokedCallback(
+            OnBackInvokedDispatcher.PRIORITY_OVERLAY,
+            hubPredictiveBack
+        )
+    }
 }
