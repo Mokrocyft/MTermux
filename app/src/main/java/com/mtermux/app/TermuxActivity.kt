@@ -1326,6 +1326,9 @@ class TermuxActivity : Activity() {
         }
     }
 
+    internal val activityBackdropView: View?
+        get() = if (::rootLayout.isInitialized) rootLayout else null
+
     internal fun resetActivityBackdropAfterPredictiveBack() {
         if (!::rootLayout.isInitialized) return
         rootLayout.animate().cancel()

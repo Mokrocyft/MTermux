@@ -1819,8 +1819,8 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             root.animate().cancel()
             mainCol.animate().cancel()
             subPageLayer.animate().cancel()
-            if (!inHubSubPage && ::rootLayout.isInitialized) {
-                rootLayout.animate().cancel()
+            if (!inHubSubPage) {
+                activityBackdropView?.animate()?.cancel()
             }
         }
 
@@ -1828,7 +1828,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             if (inHubSubPage) {
                 applyPredictiveBackPreview(subPageLayer, mainCol, backEvent)
             } else {
-                val backdrop = if (::rootLayout.isInitialized) rootLayout else null
+                val backdrop = activityBackdropView
                 applyPredictiveBackPreview(root, backdrop, backEvent)
             }
         }
@@ -1837,7 +1837,7 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             if (inHubSubPage) {
                 cancelPredictiveBackPreview(subPageLayer, mainCol)
             } else {
-                val backdrop = if (::rootLayout.isInitialized) rootLayout else null
+                val backdrop = activityBackdropView
                 cancelPredictiveBackPreview(root, backdrop, restoreBackgroundToFull = true)
             }
         }
@@ -1863,27 +1863,27 @@ internal fun TermuxActivity.showWorkspaceHubDialog(initialTab: Int = 0) {
             } else if (activeTab == 1 && selectedSftpPaths.isNotEmpty()) {
                 trashConfirmExpanded = false
                 selectedSftpPaths.clear()
-                cancelPredictiveBackPreview(root, if (::rootLayout.isInitialized) rootLayout else null, restoreBackgroundToFull = true)
+                cancelPredictiveBackPreview(root, activityBackdropView, restoreBackgroundToFull = true)
                 rebuildUniversalTermPill(true)
                 activeSftpPopulateRowsCallback?.invoke(null, lastRenderedEntries)
             } else if (activeTab == 2 && selectedPackageNames.isNotEmpty()) {
                 trashConfirmExpanded = false
                 selectedPackageNames.clear()
-                cancelPredictiveBackPreview(root, if (::rootLayout.isInitialized) rootLayout else null, restoreBackgroundToFull = true)
+                cancelPredictiveBackPreview(root, activityBackdropView, restoreBackgroundToFull = true)
                 rebuildUniversalTermPill(true)
                 activePackagesPopulateCallback?.invoke()
             } else if (termDrawerExpanded) {
                 termDrawerExpanded = false
-                cancelPredictiveBackPreview(root, if (::rootLayout.isInitialized) rootLayout else null, restoreBackgroundToFull = true)
+                cancelPredictiveBackPreview(root, activityBackdropView, restoreBackgroundToFull = true)
                 rebuildUniversalTermPill(true)
             } else if (activeTab == 1 && sftpSearchActive) {
-                cancelPredictiveBackPreview(root, if (::rootLayout.isInitialized) rootLayout else null, restoreBackgroundToFull = true)
+                cancelPredictiveBackPreview(root, activityBackdropView, restoreBackgroundToFull = true)
                 activeCloseSftpSearchCallback?.invoke()
             } else {
                 ensureCenteredPivot(root)
-                if (::rootLayout.isInitialized) {
-                    ensureCenteredPivot(rootLayout)
-                    animEngine.morph(rootLayout, alpha = 1f, tx = 0f, ty = 0f, sx = 1f, sy = 1f, durationMs = 180L, interp = predictiveCommitInterpolator)
+                activityBackdropView?.let { backdrop ->
+                    ensureCenteredPivot(backdrop)
+                    animEngine.morph(backdrop, alpha = 1f, tx = 0f, ty = 0f, sx = 1f, sy = 1f, durationMs = 180L, interp = predictiveCommitInterpolator)
                 }
                 animEngine.morph(root, alpha = 0f, sx = 0.86f, sy = 0.86f, durationMs = 180L, interp = predictiveCommitInterpolator) {
                     root.visibility = View.INVISIBLE

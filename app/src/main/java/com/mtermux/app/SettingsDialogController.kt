@@ -170,9 +170,9 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
     fun navigateBackToHomeMenu() {
         if (!inSubPage) {
             ensureCenteredPivot(pageRoot)
-            if (::rootLayout.isInitialized) {
-                ensureCenteredPivot(rootLayout)
-                animEngine.morph(rootLayout, alpha = 1f, tx = 0f, ty = 0f, sx = 1f, sy = 1f, durationMs = 190L, interp = predictiveCommitInterpolator)
+            activityBackdropView?.let { backdrop ->
+                ensureCenteredPivot(backdrop)
+                animEngine.morph(backdrop, alpha = 1f, tx = 0f, ty = 0f, sx = 1f, sy = 1f, durationMs = 190L, interp = predictiveCommitInterpolator)
             }
             pageRoot.animate()
                 .scaleX(0.86f)
@@ -235,8 +235,8 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             homeScroll.animate().cancel()
             detailScroll.animate().cancel()
             pageRoot.animate().cancel()
-            if (!inSubPage && ::rootLayout.isInitialized) {
-                rootLayout.animate().cancel()
+            if (!inSubPage) {
+                activityBackdropView?.animate()?.cancel()
             }
         }
 
@@ -244,7 +244,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             if (inSubPage) {
                 applyPredictiveBackPreview(detailScroll, homeScroll, backEvent)
             } else {
-                val backdrop = if (::rootLayout.isInitialized) rootLayout else null
+                val backdrop = activityBackdropView
                 applyPredictiveBackPreview(pageRoot, backdrop, backEvent)
             }
         }
@@ -253,7 +253,7 @@ internal fun TermuxActivity.showCategorizedSettingsDialog() {
             if (inSubPage) {
                 cancelPredictiveBackPreview(detailScroll, homeScroll)
             } else {
-                val backdrop = if (::rootLayout.isInitialized) rootLayout else null
+                val backdrop = activityBackdropView
                 cancelPredictiveBackPreview(pageRoot, backdrop, restoreBackgroundToFull = true)
             }
         }
